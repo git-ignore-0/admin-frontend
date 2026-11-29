@@ -426,7 +426,6 @@ const vi = {
     backLabel: "Người dùng",
     detailTitle: "Chi tiết người dùng",
     statuses: {
-      pending_activation: "Chờ kích hoạt",
       active: "Đang hoạt động",
       suspended: "Tạm khóa",
       deletion_requested: "Đã yêu cầu xóa",
@@ -435,7 +434,6 @@ const vi = {
     accountActions: {
       title: "Quản trị tài khoản",
       create: "Tạo tài khoản",
-      activate: "Kích hoạt",
       suspend: "Khóa",
       reactivate: "Mở khóa",
       "reset-password": "Đặt lại mật khẩu",
@@ -446,7 +444,8 @@ const vi = {
         "Tối thiểu 12 ký tự. Không dùng mật khẩu phổ biến, chỉ gồm chữ số hoặc quá giống thông tin tài khoản.",
       confirmPassword: "Nhập lại mật khẩu",
       saving: "Đang lưu…",
-      suspendNotice: "Người dùng sẽ mất quyền truy cập khi tài khoản bị khóa.",
+      suspendNotice:
+        "Tài khoản sẽ bị khóa và mất quyền truy cập. Thông tin xác thực Core hiện có sẽ bị thu hồi. Sau khi mở khóa, người dùng cần đăng nhập lại.",
       resetNotice: "Đặt lại mật khẩu sẽ kết thúc các phiên đăng nhập hiện có của tài khoản.",
       emailRecovery: "Hướng dẫn người dùng chọn Quên mật khẩu và dùng email đã xác minh.",
       protected: "Tài khoản được bảo vệ. Django đã từ chối thao tác.",
@@ -457,7 +456,7 @@ const vi = {
       passwordMismatch: "Mật khẩu nhập lại không khớp.",
       success: "Đã cập nhật tài khoản.",
       resetSuccess: "Đã đặt lại mật khẩu.",
-      created: "Đã tạo tài khoản chờ kích hoạt.",
+      created: "Đã tạo tài khoản.",
     },
     shippingAddress: {
       title: "Địa chỉ",
@@ -1958,7 +1957,6 @@ const en: AdminDictionary = {
     backLabel: "Users",
     detailTitle: "User details",
     statuses: {
-      pending_activation: "Pending activation",
       active: "Active",
       suspended: "Suspended",
       deletion_requested: "Deletion requested",
@@ -1967,7 +1965,6 @@ const en: AdminDictionary = {
     accountActions: {
       title: "Account administration",
       create: "Create account",
-      activate: "Activate",
       suspend: "Suspend",
       reactivate: "Reactivate",
       "reset-password": "Reset password",
@@ -1978,7 +1975,8 @@ const en: AdminDictionary = {
         "Use at least 12 characters. Avoid common passwords, passwords made only of numbers, and passwords too similar to account information.",
       confirmPassword: "Confirm password",
       saving: "Saving…",
-      suspendNotice: "The user will lose access when this account is suspended.",
+      suspendNotice:
+        "The account will be suspended and lose access. Existing Core credentials will be revoked. After reactivation, the user must sign in again.",
       resetNotice: "Resetting the password ends existing sessions for this account.",
       emailRecovery: "Ask the user to choose Forgot password with their verified email.",
       protected: "This is a protected account. Django denied the action.",
@@ -1989,7 +1987,7 @@ const en: AdminDictionary = {
       passwordMismatch: "Passwords do not match.",
       success: "Account updated.",
       resetSuccess: "Password reset.",
-      created: "Account created and pending activation.",
+      created: "Account created.",
     },
     shippingAddress: {
       title: "Address",

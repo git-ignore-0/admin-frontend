@@ -448,6 +448,14 @@ export type MembershipUsage = {
   }>;
 };
 
+export const adminUserStatuses = [
+  "active",
+  "suspended",
+  "deletion_requested",
+  "anonymized",
+] as const;
+export type AdminUserStatus = (typeof adminUserStatuses)[number];
+
 export type AdminUserListItem = {
   id: string;
   name: string;
@@ -459,7 +467,7 @@ export type AdminUserListItem = {
   ward_code: string;
   address: string;
   has_csa_customer: boolean;
-  status: string;
+  status: AdminUserStatus;
   date_joined: string;
   points_balance: number;
 };
@@ -509,11 +517,11 @@ export type InvitedAdminUser = {
   id: string;
   name: string;
   email: string | null;
-  status: string;
+  status: AdminUserStatus;
   referred_at: string;
 };
 
-export type AdminUserAccountAction = "activate" | "suspend" | "reactivate" | "reset-password";
+export type AdminUserAccountAction = "suspend" | "reactivate" | "reset-password";
 
 export type UserShippingAddress = {
   id: string;

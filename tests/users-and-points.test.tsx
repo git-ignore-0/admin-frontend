@@ -128,7 +128,7 @@ const user = {
   ward_code: "26734",
   address: "12 Main Street",
   has_csa_customer: false,
-  status: "active",
+  status: "active" as const,
   date_joined: "2026-07-20T02:00:00Z",
   points_balance: 50,
 };
@@ -216,17 +216,15 @@ describe("users and points", () => {
         { ...user, has_csa_customer: true },
         {
           ...user,
-          id: "pending",
-          name: "Pending Member",
+          id: "suspended",
+          name: "Suspended Member",
           email_verified: false,
-          status: "pending_activation",
+          status: "suspended",
         },
-        { ...user, id: "suspended", name: "Suspended Member", status: "suspended" },
         { ...user, id: "deletion", name: "Deletion Member", status: "deletion_requested" },
         { ...user, id: "anonymized", name: "Anonymized Member", email: null, status: "anonymized" },
-        { ...user, id: "unknown", name: "Unknown Member", status: "external_review" },
       ],
-      meta: { page: 1, page_size: 30, total: 6 },
+      meta: { page: 1, page_size: 30, total: 4 },
     });
     providers(<UserDirectory />);
 
@@ -238,13 +236,13 @@ describe("users and points", () => {
     expect(headings[0]).toHaveClass("mantine-VisuallyHidden-root");
 
     const active = within(within(table).getByRole("row", { name: /Green Member/ }));
-    const pending = within(within(table).getByRole("row", { name: /Pending Member/ }));
+    const suspended = within(within(table).getByRole("row", { name: /Suspended Member/ }));
     expect(active.getByLabelText(/verified/i)).toBeInTheDocument();
-    expect(pending.queryByLabelText(/verified/i)).toBeNull();
+    expect(suspended.queryByLabelText(/verified/i)).toBeNull();
     expect(active.getByRole("cell", { name: "Has a CSA customer profile" })).toBeInTheDocument();
-    expect(pending.getByRole("cell", { name: "No CSA customer profile" })).toBeInTheDocument();
+    expect(suspended.getByRole("cell", { name: "No CSA customer profile" })).toBeInTheDocument();
     expect(active.getAllByRole("cell")[1].querySelector("svg")).toBeInTheDocument();
-    expect(pending.getAllByRole("cell")[1].querySelector("svg")).toBeNull();
+    expect(suspended.getAllByRole("cell")[1].querySelector("svg")).toBeNull();
     const indicator = active.getByRole("img", { name: "Has a CSA customer profile" });
     expect(indicator).toHaveAttribute("tabindex", "0");
     fireEvent.focus(indicator);
@@ -255,11 +253,9 @@ describe("users and points", () => {
     expect(active.queryByText("50")).toBeNull();
     for (const status of [
       "Active",
-      "Pending activation",
       "Suspended",
       "Deletion requested",
       "Anonymized",
-      "external_review",
     ]) {
       expect(within(table).getByText(status)).toBeVisible();
     }
@@ -725,7 +721,7 @@ describe("users and points", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
     const dialog = screen.getByRole("dialog", { name: "Create account" });
     const fields = within(dialog);
-    const name = "Pending Member";
+    const name = "New Member";
     const password = "Strong-Harvest-42!";
     fireEvent.change(fields.getByLabelText("Full name"), { target: { value: name } });
     fireEvent.change(fields.getByRole("textbox", { name: "Phone number" }), {
@@ -761,12 +757,12 @@ describe("users and points", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("link", { name: /Green Member/ })).toBeVisible();
     await act(async () =>
-      finishCreate({ id: "04d465b7-8245-4123-b1a5-4cf28e13e4d5", status: "pending_activation" }),
+      finishCreate({ id: "04d465b7-8245-4123-b1a5-4cf28e13e4d5", status: "active" }),
     );
     expect(router.push).not.toHaveBeenCalled();
-    expect(screen.queryByText("Account created and pending activation.")).toBeNull();
+    expect(screen.queryByText("Account created.")).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Create account" })).toBeNull();
-    expect(screen.queryByRole("link", { name: /Pending Member/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /New Member/ })).toBeNull();
     expect(apiEnvelope).toHaveBeenCalledTimes(3);
     expect(api).toHaveBeenCalledOnce();
   });

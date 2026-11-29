@@ -375,7 +375,7 @@ type StatusDomain =
   | "companion-delivery";
 type LegacyStatusColor = "green" | "yellow" | "orange" | "red" | "blue" | "gray";
 const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
-  user: { active: "green", pending_activation: "orange", suspended: "red", anonymized: "gray" },
+  user: { active: "green", suspended: "red", anonymized: "gray" },
   membership: {
     scheduled: "yellow",
     active: "green",

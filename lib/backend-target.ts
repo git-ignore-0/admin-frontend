@@ -265,7 +265,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (action === "shipping-address") return normalizedMethod === "PUT";
     return (
       normalizedMethod === "POST" &&
-      ["activate", "suspend", "reactivate", "reset-password"].includes(action)
+      ["suspend", "reactivate", "reset-password"].includes(action)
     );
   }
 

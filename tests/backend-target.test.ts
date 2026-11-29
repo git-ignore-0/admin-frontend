@@ -22,10 +22,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 134 canonical route shapes and 188 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(134);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(134);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(188);
+  it("covers the 133 canonical route shapes and 187 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(133);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(133);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(187);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -90,6 +90,28 @@ describe("backend API target", () => {
     expect(buildBackendTarget(origin, path, "").pathname).toBe(
       `/api/v1/admin/users/${id.toLowerCase()}`,
     );
+  });
+
+  it("rejects retired User activation while preserving the remaining exact User routes", () => {
+    const base = ["admin", "users"];
+    for (const method of methods) {
+      expect(isAllowedBackendRequest(method, [...base, uuid, "activate"])).toBe(false);
+    }
+    for (const { suffix, allowed } of [
+      { suffix: [], allowed: ["GET", "POST"] },
+      { suffix: [uuid], allowed: ["GET"] },
+      { suffix: [uuid, "points"], allowed: ["GET", "POST"] },
+      { suffix: [uuid, "shipping-address"], allowed: ["PUT"] },
+      { suffix: [uuid, "suspend"], allowed: ["POST"] },
+      { suffix: [uuid, "reactivate"], allowed: ["POST"] },
+      { suffix: [uuid, "reset-password"], allowed: ["POST"] },
+    ]) {
+      for (const method of methods) {
+        expect(isAllowedBackendRequest(method, [...base, ...suffix])).toBe(
+          allowed.includes(method),
+        );
+      }
+    }
   });
 
   it("allowlists voucher administration by exact method and UUID path", () => {

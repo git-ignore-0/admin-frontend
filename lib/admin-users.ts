@@ -2,6 +2,7 @@ import type { AdminDictionary, AdminLocale } from "@/lib/admin-i18n";
 import { requireResponseEntity } from "@/lib/api-response";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { formatVietnamPhone } from "@/lib/phone-number";
+import { adminUserStatuses } from "@/lib/types";
 import {
   apiErrorFields,
   type ClientApiError,
@@ -19,15 +20,13 @@ import type {
 } from "@/lib/types";
 
 const statusAfterAction = {
-  create: "pending_activation",
-  activate: "active",
+  create: "active",
   suspend: "suspended",
   reactivate: "active",
 } as const;
 
 type AccountAction = AdminUserAccountAction | "create";
 const userAccountActions = new Set<AdminUserAccountAction>([
-  "activate",
   "suspend",
   "reactivate",
   "reset-password",
@@ -41,7 +40,7 @@ export function requireAccountActionResult(
   const { id, status } = requireResponseEntity(data);
   const expected =
     action === "reset-password"
-      ? ["pending_activation", "active", "suspended"].includes(status)
+      ? status === "active" || status === "suspended"
       : status === statusAfterAction[action];
   if (!UUID_PATH_SEGMENT.test(id) || (userId !== undefined && id !== userId) || !expected) {
     throw invalidApiResponse();
@@ -53,6 +52,7 @@ function requireAccountIdentity(user: AdminUserListItem) {
   requireResponseEntity(user);
   if (
     typeof user.name !== "string" ||
+    !adminUserStatuses.some((status) => status === user.status) ||
     (user.email !== null && typeof user.email !== "string") ||
     (user.login_phone_number !== null && typeof user.login_phone_number !== "string")
   ) {
@@ -63,7 +63,6 @@ function requireAccountIdentity(user: AdminUserListItem) {
 export function requireAdminUserRecord(user: AdminUserListItem) {
   requireAccountIdentity(user);
   if (
-    typeof user.status !== "string" ||
     typeof user.date_joined !== "string" ||
     typeof user.email_verified !== "boolean" ||
     !Number.isFinite(user.points_balance) ||
@@ -77,7 +76,7 @@ export function requireInvitedUserRecord(invitee: InvitedAdminUser) {
   requireResponseEntity(invitee);
   if (
     typeof invitee.name !== "string" ||
-    typeof invitee.status !== "string" ||
+    !adminUserStatuses.some((status) => status === invitee.status) ||
     (invitee.email !== null && typeof invitee.email !== "string") ||
     (invitee.referred_at != null && typeof invitee.referred_at !== "string")
   ) {

@@ -161,12 +161,12 @@ function UserDetailView({ userId, intercepted }: { userId: string; intercepted: 
     return refreshUsers(userId);
   }
 
-  async function changeStatus(action: "activate" | "reactivate") {
+  async function reactivate() {
     if (
       pendingSubmission.current ||
       navigationBlocked ||
       readUnavailable ||
-      action !== statusActionFor(currentDetail)
+      statusActionFor(currentDetail) !== "reactivate"
     ) {
       return;
     }
@@ -179,12 +179,12 @@ function UserDetailView({ userId, intercepted }: { userId: string; intercepted: 
     setActionError("");
     try {
       const result = await api<Pick<AdminAccountSummary, "id" | "status">>(
-        `admin/users/${encodeURIComponent(userId)}/${action}`,
+        `admin/users/${encodeURIComponent(userId)}/reactivate`,
         { method: "POST", headers: { "Accept-Language": locale }, body: "{}" },
         { shouldRedirectToLogin: isCurrent },
       );
       if (!isCurrent()) return;
-      requireAccountActionResult(result, action, userId);
+      requireAccountActionResult(result, "reactivate", userId);
       toast(copy.success);
       await refreshUsers(userId);
     } catch (caught) {
@@ -331,7 +331,7 @@ function UserDetailView({ userId, intercepted }: { userId: string; intercepted: 
               variant="filled"
               loading={busy}
               disabled={buttonsDisabled}
-              onClick={() => void changeStatus(statusAction)}
+              onClick={() => void reactivate()}
             >
               {copy[statusAction]}
             </Button>

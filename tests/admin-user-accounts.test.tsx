@@ -12,7 +12,9 @@ import { ToastProvider } from "@/components/toast-provider";
 import { UserDetail } from "@/components/user-detail";
 import { UserDirectory } from "@/components/user-directory";
 import { adminDictionaries } from "@/lib/admin-i18n";
+import { requireAccountActionResult } from "@/lib/admin-users";
 import { ADMIN_SESSION_CHANGED_EVENT } from "@/lib/client-api";
+import type { AdminUserStatus } from "@/lib/types";
 import { selectOption } from "./select-option";
 
 const router = vi.hoisted(() => ({
@@ -39,7 +41,7 @@ const legacyUser = {
   email_verified: false,
   phone: "0987654321",
   date_joined: "2026-07-20T02:00:00Z",
-  status: "pending_activation",
+  status: "active" as const,
   points_balance: 50,
   has_csa_customer: false,
   referral_code: "NFV1234567",
@@ -47,13 +49,11 @@ const legacyUser = {
   referrer: null,
   invited_count: 1,
   invited_users: [
-    { id: "invitee", name: "Invited Member", email: null, status: "pending_activation" },
+    { id: "invitee", name: "Invited Member", email: null, status: "active" },
   ],
 };
-function account(status: string, fields: Partial<typeof legacyUser> = {}) {
-  const action = { pending_activation: "activate", active: "suspend", suspended: "reactivate" }[
-    status as "pending_activation" | "active" | "suspended"
-  ];
+function account(status: AdminUserStatus, fields: Partial<typeof legacyUser> = {}) {
+  const action = { active: "suspend", suspended: "reactivate" }[status as "active" | "suspended"];
   return {
     ...legacyUser,
     ...fields,
@@ -63,7 +63,7 @@ function account(status: string, fields: Partial<typeof legacyUser> = {}) {
     shipping_address: null,
   };
 }
-const user = account("pending_activation");
+const user = account("active");
 const displayedLoginPhone = "0912345678";
 const otherUser = { ...user, id: otherUserId, name: "Orchard Member" };
 const referralUser = {
@@ -173,7 +173,37 @@ afterEach(() => {
 describe("CMS account administration", () => {
   const invalidResponseMessage = adminDictionaries.en.common.invalidResponse;
 
-  it.each([{}, { id: "invalid-id", status: "pending_activation" }])(
+  it.each([
+    ["create", "active"],
+    ["suspend", "suspended"],
+    ["reactivate", "active"],
+    ["reset-password", "active"],
+    ["reset-password", "suspended"],
+  ] as const)("validates the %s response and exact account UUID for %s", (action, status) => {
+    expect(requireAccountActionResult({ id: userId, status }, action, userId)).toBe(userId);
+    expect(() => requireAccountActionResult({ id: otherUserId, status }, action, userId)).toThrow(
+      "invalid_response",
+    );
+    expect(() => requireAccountActionResult({ id: "invalid-id", status }, action)).toThrow(
+      "invalid_response",
+    );
+  });
+
+  it.each(["pending_activation", "deletion_requested", "anonymized", "external_review"])(
+    "rejects %s as a successful password reset result",
+    (status) => {
+      const result = { id: userId, status } as Parameters<typeof requireAccountActionResult>[0];
+      expect(() => requireAccountActionResult(result, "reset-password", userId)).toThrow(
+        "invalid_response",
+      );
+    },
+  );
+
+  it.each([
+    {},
+    { id: "invalid-id", status: "active" },
+    { id: userId, status: "pending_activation" },
+  ])(
     "keeps an invalid create response in the dialog without navigating (%j)",
     async (data) => {
       const fetcher = vi.fn(async (_path: string, init?: RequestInit) =>
@@ -204,27 +234,32 @@ describe("CMS account administration", () => {
   it.each([
     ["Suspend", "active", { id: userId, status: "active" }],
     ["Reset password", "active", { id: otherUserId, status: "active" }],
-    ["Activate", "pending_activation", {}],
+    ["Reactivate", "suspended", {}],
     ["Reactivate", "suspended", { id: userId }],
-  ])("keeps the loaded account state on a malformed %s response", async (action, status, data) => {
-    const fetcher = vi.fn(async (_path: string, init?: RequestInit) =>
-      Response.json({ data: init?.method === "POST" ? data : account(status) }),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    show(<UserDetail userId={userId} />);
-    fireEvent.click(await screen.findByRole("button", { name: action }));
-    const dialog = screen.queryByRole("dialog");
-    const inputs = dialog && action === "Reset password" ? passwords(dialog) : null;
-    if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: action }));
-    expect(await screen.findByText(invalidResponseMessage)).toBeVisible();
-    if (dialog) expect(dialog).toBeVisible();
-    if (inputs) expect(inputs.password1).toHaveValue(password);
-    const copy = adminDictionaries.en.users.accountActions;
-    expect(screen.queryByText(copy.success)).toBeNull();
-    expect(screen.queryByText(copy.resetSuccess)).toBeNull();
-    expect(push).not.toHaveBeenCalled();
-    expect(fetcher.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "POST"]);
-  });
+    ["Reactivate", "suspended", { id: otherUserId, status: "active" }],
+    ["Reset password", "active", { id: userId, status: "pending_activation" }],
+  ] as const)(
+    "keeps the loaded account state on a malformed %s response",
+    async (action, status, data) => {
+      const fetcher = vi.fn(async (_path: string, init?: RequestInit) =>
+        Response.json({ data: init?.method === "POST" ? data : account(status) }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      show(<UserDetail userId={userId} />);
+      fireEvent.click(await screen.findByRole("button", { name: action }));
+      const dialog = screen.queryByRole("dialog");
+      const inputs = dialog && action === "Reset password" ? passwords(dialog) : null;
+      if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: action }));
+      expect(await screen.findByText(invalidResponseMessage)).toBeVisible();
+      if (dialog) expect(dialog).toBeVisible();
+      if (inputs) expect(inputs.password1).toHaveValue(password);
+      const copy = adminDictionaries.en.users.accountActions;
+      expect(screen.queryByText(copy.success)).toBeNull();
+      expect(screen.queryByText(copy.resetSuccess)).toBeNull();
+      expect(push).not.toHaveBeenCalled();
+      expect(fetcher.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "POST"]);
+    },
+  );
 
   it.each([null, {}, { ...user, name: {} }, { ...user, has_csa_customer: "false" }])(
     "rejects a malformed Users refresh before replacing the last valid rows (%j)",
@@ -267,7 +302,7 @@ describe("CMS account administration", () => {
     expect(screen.getByRole("button", { name: "Confirm link" })).toBeDisabled();
   });
 
-  it("shows Chờ kích hoạt and displays one account phone even when contact data differs", async () => {
+  it("shows an active account and displays one account phone even when contact data differs", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string) =>
@@ -278,7 +313,8 @@ describe("CMS account administration", () => {
     );
     const directory = show(<UserDirectory />, "vi");
     const row = await screen.findByRole("row", { name: /Garden Member/ });
-    expect(within(row).getByText("Chờ kích hoạt")).toBeVisible();
+    expect(within(row).getByText(adminDictionaries.vi.users.statuses.active)).toBeVisible();
+    expect(screen.queryByText("Chờ kích hoạt")).toBeNull();
     expect(within(row).getByText("Chưa có email")).toBeVisible();
     expect(within(row).queryByText(displayedLoginPhone)).toBeNull();
     expect(within(row).queryByText(user.phone)).toBeNull();
@@ -335,64 +371,74 @@ describe("CMS account administration", () => {
     },
   );
 
-  it("creates a phone-only account from a formatted paste and preserves the POST password", async () => {
-    let resolveCreate!: (response: Response) => void;
-    const create = new Promise<Response>((resolve) => {
-      resolveCreate = resolve;
-    });
-    let created = false;
-    const fetcher = vi.fn(async (_path: string, init?: RequestInit) =>
-      init?.method === "POST"
-        ? create
-        : Response.json({
-            data: created ? [user] : [],
-            meta: { ...listMeta, page: 2, total: 31 },
-          }),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    window.history.replaceState(null, "", "/users?page=2&search=garden&status=pending_activation");
-    show(<UserDirectory />);
-    const dialog = await openCreateAccount();
-    fireEvent.change(within(dialog).getByLabelText(/^Full name/i), {
-      target: { value: user.name },
-    });
-    const phone = within(dialog).getByRole("textbox", { name: "Phone number" });
-    fireEvent.paste(phone, { clipboardData: { getData: () => "(0912) 345-678" } });
-    expect(phone).toHaveValue(displayedLoginPhone);
-    passwords(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
-    expect(within(dialog).getByRole("button", { name: /saving/i })).toBeDisabled();
-    fireEvent.submit(dialog.querySelector("form")!);
-    expect(fetcher.mock.calls.filter(([, request]) => request?.method === "POST")).toHaveLength(1);
-    created = true;
-    resolveCreate(
-      Response.json({ data: { id: userId, status: "pending_activation" } }, { status: 201 }),
-    );
-    await waitFor(() => expect(push).toHaveBeenCalledOnce());
-    const destination = new URL(String(push.mock.calls[0][0]), window.location.origin);
-    expect(destination.pathname).toBe(`/users/${userId}`);
-    expect(Object.fromEntries(destination.searchParams)).toEqual({
-      page: "2",
-      search: "garden",
-      status: "pending_activation",
-    });
-    expect(await screen.findByRole("link", { name: /Garden Member/ })).toBeVisible();
-    expect(
-      fetcher.mock.calls.filter(([, request]) => request?.method !== "POST").map(([path]) => path),
-    ).toEqual([
-      "/api/backend/admin/users?page=2&search=garden&status=pending_activation",
-      "/api/backend/admin/users?page=2&search=garden&status=pending_activation",
-    ]);
-    const [path, init] = fetcher.mock.calls.find(([, request]) => request?.method === "POST")!;
-    expect(path).toBe("/api/backend/admin/users");
-    expect(JSON.parse(String(init?.body))).toEqual({
-      name: user.name,
-      login_phone_number: "+84912345678",
-      password1: password,
-      password2: password,
-    });
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
+  it.each([undefined, "unverified@example.com"])(
+    "creates an active account with optional email %s from a formatted phone paste",
+    async (email) => {
+      let resolveCreate!: (response: Response) => void;
+      const create = new Promise<Response>((resolve) => {
+        resolveCreate = resolve;
+      });
+      let created = false;
+      const fetcher = vi.fn(async (_path: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? create
+          : Response.json({
+              data: created ? [user] : [],
+              meta: { ...listMeta, page: 2, total: 31 },
+            }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      window.history.replaceState(null, "", "/users?page=2&search=garden&status=active");
+      show(<UserDirectory />);
+      const dialog = await openCreateAccount();
+      fireEvent.change(within(dialog).getByLabelText(/^Full name/i), {
+        target: { value: user.name },
+      });
+      const phone = within(dialog).getByRole("textbox", { name: "Phone number" });
+      fireEvent.paste(phone, { clipboardData: { getData: () => "(0912) 345-678" } });
+      expect(phone).toHaveValue(displayedLoginPhone);
+      const emailInput = within(dialog).getByLabelText(/^Email/i);
+      expect(emailInput).not.toBeRequired();
+      if (email) fireEvent.change(emailInput, { target: { value: email } });
+      passwords(dialog);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
+      expect(within(dialog).getByRole("button", { name: /saving/i })).toBeDisabled();
+      fireEvent.submit(dialog.querySelector("form")!);
+      expect(fetcher.mock.calls.filter(([, request]) => request?.method === "POST")).toHaveLength(1);
+      created = true;
+      resolveCreate(Response.json({ data: { id: userId, status: "active" } }, { status: 201 }));
+      await waitFor(() => expect(push).toHaveBeenCalledOnce());
+      const destination = new URL(String(push.mock.calls[0][0]), window.location.origin);
+      expect(destination.pathname).toBe(`/users/${userId}`);
+      expect(Object.fromEntries(destination.searchParams)).toEqual({
+        page: "2",
+        search: "garden",
+        status: "active",
+      });
+      expect(await screen.findByRole("link", { name: /Garden Member/ })).toBeVisible();
+      expect(
+        fetcher.mock.calls.filter(([, request]) => request?.method !== "POST").map(([path]) => path),
+      ).toEqual([
+        "/api/backend/admin/users?page=2&search=garden&status=active",
+        "/api/backend/admin/users?page=2&search=garden&status=active",
+      ]);
+      const [path, init] = fetcher.mock.calls.find(([, request]) => request?.method === "POST")!;
+      expect(path).toBe("/api/backend/admin/users");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        name: user.name,
+        login_phone_number: "+84912345678",
+        ...(email ? { email } : {}),
+        password1: password,
+        password2: password,
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText(adminDictionaries.en.users.accountActions.created)).toBeVisible();
+      expect(screen.queryByText(/pending activation/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
+      expect(fetcher.mock.calls.filter(([, request]) => request?.method === "POST")).toHaveLength(1);
+      expect(fetcher.mock.calls.some(([url]) => url.endsWith("/activate"))).toBe(false);
+    },
+  );
 
   it("requires a phone number and restores focus when closing the create dialog", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: [], meta: listMeta }));
@@ -555,7 +601,7 @@ describe("CMS account administration", () => {
     expect(email).toHaveAccessibleDescription(copy.emailError);
   });
 
-  it("synchronizes Users and detail after activating, confirming suspension, and reactivating", async () => {
+  it("synchronizes Users and detail after confirming suspension and reactivating", async () => {
     let status = user.status;
     const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
       if (init?.method === "POST") {
@@ -579,60 +625,84 @@ describe("CMS account administration", () => {
     );
     const list = await screen.findByRole("table", { name: "Users" });
     for (const [action, urlAction, nextStatus] of [
-      ["Activate", "activate", "Active"],
       ["Suspend", "suspend", "Suspended"],
       ["Reactivate", "reactivate", "Active"],
     ]) {
       const path = `/api/backend/admin/users/${userId}/${urlAction}`;
       expect(fetcher.mock.calls.some(([url]) => url === path)).toBe(false);
-      fireEvent.click(await screen.findByRole("button", { name: action }));
+      const trigger = await screen.findByRole("button", { name: action });
+      trigger.focus();
+      fireEvent.click(trigger);
       if (urlAction === "suspend") {
         expect(fetcher.mock.calls.some(([url]) => url === path)).toBe(false);
-        const dialog = screen.getByRole("dialog", { name: action });
-        fireEvent.click(within(dialog).getByRole("button", { name: action }));
+        const confirmation = screen.getByRole("dialog", { name: action });
+        expect(
+          within(confirmation).getByText(adminDictionaries.en.users.accountActions.suspendNotice),
+        ).toBeVisible();
+        fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(trigger).toHaveFocus());
+        expect(fetcher.mock.calls.some(([url]) => url === path)).toBe(false);
+        fireEvent.click(trigger);
+        const confirm = within(screen.getByRole("dialog", { name: action })).getByRole("button", {
+          name: action,
+        });
+        fireEvent.click(confirm);
+        fireEvent.click(confirm);
+      } else {
+        fireEvent.click(trigger);
       }
       expect(await within(list).findByText(nextStatus)).toBeVisible();
-      await waitFor(() => expect(screen.getAllByText(nextStatus)).toHaveLength(2));
+      const heading = screen.getByRole("heading", { name: user.name });
+      await waitFor(() =>
+        expect(within(heading.parentElement!).getByText(nextStatus)).toBeVisible(),
+      );
       expect(fetcher).toHaveBeenCalledWith(
         path,
         expect.objectContaining({ method: "POST", body: "{}" }),
       );
+      expect(
+        fetcher.mock.calls.filter(([url, request]) => url === path && request?.method === "POST"),
+      ).toHaveLength(1);
       expect(screen.getByText("NFV1234567")).toBeVisible();
       expect(screen.getByText("People invited (1)")).toBeVisible();
       expect(screen.getByText("50")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
     }
-    expect(fetcher.mock.calls.filter(([path]) => path.includes("?invited_page="))).toHaveLength(4);
+    expect(fetcher.mock.calls.filter(([path]) => path.includes("?invited_page="))).toHaveLength(3);
     expect(
       fetcher.mock.calls.filter(([path]) => path.startsWith("/api/backend/admin/users?")),
-    ).toHaveLength(4);
+    ).toHaveLength(3);
+    expect(fetcher.mock.calls.some(([path]) => path.endsWith("/activate"))).toBe(false);
   });
 
   it.each([
     ["leaving User detail", null, 200],
     ["switching to another user", otherUserId, 200],
     ["switching users before a conflict response", otherUserId, 409],
-  ] as const)("ignores a late activation response after %s", async (_scenario, nextId, status) => {
-    const activation = deferredResponse();
+  ] as const)("ignores a late reactivation response after %s", async (_scenario, nextId, status) => {
+    const reactivation = deferredResponse();
+    const suspendedUser = account("suspended");
+    const suspendedOtherUser = { ...suspendedUser, id: otherUserId, name: otherUser.name };
     const nextPath = `/api/backend/admin/users/${otherUserId}?invited_page=1`;
     const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
-      if (init?.method === "POST") return activation.promise;
-      return Response.json({ data: path === nextPath ? otherUser : user });
+      if (init?.method === "POST") return reactivation.promise;
+      return Response.json({ data: path === nextPath ? suspendedOtherUser : suspendedUser });
     });
     vi.stubGlobal("fetch", fetcher);
     const view = show(<UserDetail userId={userId} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Activate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
     expect(fetcher).toHaveBeenCalledWith(
-      `/api/backend/admin/users/${userId}/activate`,
+      `/api/backend/admin/users/${userId}/reactivate`,
       expect.objectContaining({ method: "POST" }),
     );
 
     view.rerender(scene(nextId ? <UserDetail userId={nextId} /> : <p>Another screen</p>));
     if (nextId) {
       await screen.findByText(/^Orchard Member/);
-      expect(screen.getByRole("button", { name: "Activate" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Reactivate" })).toBeEnabled();
     }
     await act(async () => {
-      activation.resolve(
+      reactivation.resolve(
         status === 409
           ? Response.json({ errors: [{ code: "account_state_conflict" }] }, { status })
           : Response.json({ data: { id: userId, status: "active" } }),
@@ -641,10 +711,10 @@ describe("CMS account administration", () => {
 
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    if (nextId) expect(screen.getByRole("button", { name: "Activate" })).toBeEnabled();
+    if (nextId) expect(screen.getByRole("button", { name: "Reactivate" })).toBeEnabled();
     expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
       `/api/backend/admin/users/${userId}?invited_page=1`,
-      `/api/backend/admin/users/${userId}/activate`,
+      `/api/backend/admin/users/${userId}/reactivate`,
       ...(nextId ? [nextPath] : []),
     ]);
   });
@@ -652,21 +722,23 @@ describe("CMS account administration", () => {
   it.each([
     ["current", false],
     ["abandoned", true],
-  ] as const)("handles session expiry on the %s activation screen", async (_scenario, leave) => {
-    const activation = deferredResponse();
+  ] as const)("handles session expiry on the %s reactivation screen", async (_scenario, leave) => {
+    const reactivation = deferredResponse();
     const assign = vi.fn();
     vi.stubGlobal("location", { pathname: `/users/${userId}`, assign });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (_path: string, init?: RequestInit) =>
-        init?.method === "POST" ? activation.promise : Response.json({ data: user }),
+        init?.method === "POST"
+          ? reactivation.promise
+          : Response.json({ data: account("suspended") }),
       ),
     );
     const view = show(<UserDetail userId={userId} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Activate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
     if (leave) view.rerender(scene(<p>Another screen</p>));
 
-    await act(async () => activation.resolve(Response.json({}, { status: 401 })));
+    await act(async () => reactivation.resolve(Response.json({}, { status: 401 })));
 
     if (leave) expect(assign).not.toHaveBeenCalled();
     else expect(assign).toHaveBeenCalledWith(`/login?returnTo=%2Fusers%2F${userId}`);
@@ -704,7 +776,7 @@ describe("CMS account administration", () => {
     ]);
   });
 
-  it.each(["pending_activation", "active", "suspended"])(
+  it.each(["active", "suspended"] as const)(
     "resets a %s account without verified email and clears password inputs on success",
     async (status) => {
       const fetcher = vi.fn(async (_path: string, init?: RequestInit) =>
@@ -729,6 +801,10 @@ describe("CMS account administration", () => {
         }),
       );
       expect(screen.getByText("NFV1234567")).toBeVisible();
+      const heading = screen.getByRole("heading", { name: user.name });
+      expect(
+        within(heading.parentElement!).getByText(adminDictionaries.en.users.statuses[status]),
+      ).toBeVisible();
       const resetButton = screen.getByRole("button", { name: "Reset password" });
       await waitFor(() => expect(resetButton).toBeEnabled());
       fireEvent.click(resetButton);
@@ -751,10 +827,36 @@ describe("CMS account administration", () => {
     expect(screen.queryByRole("button", { name: "Reset password" })).toBeNull();
   });
 
+  it("uses only the server account actions and removes stale reset authority after refresh", async () => {
+    let verified = false;
+    const fetcher = vi.fn(async () =>
+      Response.json({
+        data: {
+          ...account("active", { email: "member@example.com", email_verified: verified }),
+          account_actions: verified ? [] : ["reset-password"],
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    show(<UserDetail userId={userId} />);
+    expect(await screen.findByRole("button", { name: "Reset password" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Suspend" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
+
+    verified = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText("Verified")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /activate|suspend|reset password/i })).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     ["deletion_requested", "Deletion requested"],
     ["anonymized", "Anonymized"],
-  ])("shows %s details without account mutations", async (status, label) => {
+  ] as const)("shows %s details without account mutations", async (status, label) => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ data: account(status) })),
@@ -766,10 +868,9 @@ describe("CMS account administration", () => {
   });
 
   it.each([
-    ["pending_activation", "Pending activation"],
     ["active", "Active"],
     ["suspended", "Suspended"],
-  ])("keeps protected %s account details read-only", async (status, label) => {
+  ] as const)("keeps protected %s account details read-only", async (status, label) => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string) => {
@@ -796,21 +897,31 @@ describe("CMS account administration", () => {
     );
     show(<UserDetail userId={userId} />);
     const heading = await screen.findByRole("heading", { name: user.name });
-    expect(within(heading.parentElement!).getByText("Pending activation")).toBeVisible();
+    expect(within(heading.parentElement!).getByText("Active")).toBeVisible();
     expect(screen.getByText(displayedLoginPhone)).toBeVisible();
     expect(screen.queryByRole("button", { name: /activate|suspend|reset password/i })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Address" })).toBeNull();
   });
 
-  it("rejects a malformed capability instead of making it actionable", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json({ data: { ...user, account_actions: "activate" } })),
-    );
-    show(<UserDetail userId={userId} />);
-    expect(await screen.findByText(invalidResponseMessage)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
-  });
+  it.each([
+    { accountActions: "suspend" },
+    { accountActions: ["activate"] },
+    { accountActions: [null] },
+    { accountActions: ["unknown-action"] },
+    { accountActions: ["reactivate", {}] },
+  ])(
+    "rejects a malformed capability instead of making it actionable ($accountActions)",
+    async ({ accountActions }) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ data: { ...user, account_actions: accountActions } })),
+      );
+      show(<UserDetail userId={userId} />);
+      expect(await screen.findByText(invalidResponseMessage)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /reactivate|suspend|reset password/i })).toBeNull();
+    },
+  );
 
   it("shows one address when the user has both current and historical address data", async () => {
     vi.stubGlobal(
@@ -1341,7 +1452,7 @@ describe("CMS account administration", () => {
     );
     expect(invitees.queryByText("Invited Member")).toBeNull();
     expect(screen.getByText(referralUser.address)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Suspend" })).toBeDisabled();
 
     await act(async () => nextPage.resolve(Response.json({}, { status: 503 })));
     expect(await invitees.findByRole("alert")).toHaveTextContent(
@@ -1349,12 +1460,12 @@ describe("CMS account administration", () => {
     );
     expect(invitees.queryByRole("table")).toBeNull();
     expect(screen.getByRole("heading", { name: user.name })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Suspend" })).toBeDisabled();
     fireEvent.click(invitees.getByRole("button", { name: "Try again" }));
     expect(await invitees.findByText("Second Invited Member")).toBeVisible();
     expect(invitees.getByRole("navigation", { name: "Page 2/2" })).toBeVisible();
     expect(invitees.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Suspend" })).toBeEnabled();
     expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
       `/api/backend/admin/users/${userId}?invited_page=1`,
       `/api/backend/admin/users/${userId}?invited_page=2`,
@@ -1402,14 +1513,14 @@ describe("CMS account administration", () => {
     expect(invitees.queryByRole("status")).toBeNull();
     expect(invitees.queryByRole("table")).toBeNull();
     expect(screen.getByRole("heading", { name: user.name })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Suspend" })).toBeDisabled();
     expect(fetcher).toHaveBeenCalledTimes(1);
 
     act(() => onlineManager.setOnline(true));
     expect(await invitees.findByText("Second Invited Member")).toBeVisible();
     expect(invitees.queryByRole("alert")).toBeNull();
     expect(invitees.getByRole("navigation", { name: "Page 2/2" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Suspend" })).toBeEnabled();
     expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
       `/api/backend/admin/users/${userId}?invited_page=1`,
       `/api/backend/admin/users/${userId}?invited_page=2`,
@@ -1435,12 +1546,12 @@ describe("CMS account administration", () => {
     );
     expect(screen.getByText("People invited (31)")).toBeVisible();
     expect(screen.getByText(referralUser.address)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Suspend" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("People invited (32)")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Suspend" })).toBeEnabled();
   });
 
   it("discards the previous user detail when changing users during a refresh", async () => {
@@ -1579,7 +1690,8 @@ describe("CMS account administration", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText(displayedLoginPhone)).toBeVisible();
     expect(screen.getByText("NFV1234567")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Activate" }).closest("footer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Suspend" }).closest("footer")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
     const back = screen.getByRole("link", { name: "Users" });
     expect(back).toHaveAttribute("href", "/users?search=garden&page=2");
     fireEvent.click(back);
@@ -1694,7 +1806,7 @@ describe("CMS account administration", () => {
   });
 
   it.each([
-    ["Activate", "activate", "pending_activation", "suspended", "Suspended", "Reactivate"],
+    ["Reactivate", "reactivate", "suspended", "active", "Active", "Suspend"],
     ["Suspend", "suspend", "active", "suspended", "Suspended", "Reactivate"],
     [
       "Reset password",
@@ -1726,7 +1838,7 @@ describe("CMS account administration", () => {
       show(<UserDetail userId={userId} />);
       const oldButton = await screen.findByRole("button", { name: action });
       fireEvent.click(oldButton);
-      if (endpoint !== "activate") {
+      if (endpoint !== "reactivate") {
         const dialog = screen.getByRole("dialog", { name: action });
         if (endpoint === "reset-password") passwords(dialog);
         fireEvent.click(within(dialog).getByRole("button", { name: action }));
@@ -1742,7 +1854,8 @@ describe("CMS account administration", () => {
           data: account(newStatus, { email: "member@example.com", email_verified: true }),
         }),
       );
-      expect(await screen.findByText(statusLabel)).toBeVisible();
+      const heading = screen.getByRole("heading", { name: user.name });
+      expect(await within(heading.parentElement!).findByText(statusLabel)).toBeVisible();
       expect(screen.getByText("Verified")).toBeVisible();
       expect(screen.getByText(/account status has changed/i)).toBeVisible();
       expect(screen.queryByRole("button", { name: action })).toBeNull();
@@ -1755,7 +1868,7 @@ describe("CMS account administration", () => {
   it("retries only the detail GET if refreshing after a conflict fails", async () => {
     const load = vi
       .fn()
-      .mockResolvedValueOnce(Response.json({ data: user }))
+      .mockResolvedValueOnce(Response.json({ data: account("suspended") }))
       .mockResolvedValueOnce(Response.json({}, { status: 500 }))
       .mockResolvedValueOnce(Response.json({ data: account("active") }));
     const post = vi.fn(() =>
@@ -1768,10 +1881,10 @@ describe("CMS account administration", () => {
       ),
     );
     show(<UserDetail userId={userId} />);
-    const activate = await screen.findByRole("button", { name: "Activate" });
-    fireEvent.click(activate);
+    const reactivate = await screen.findByRole("button", { name: "Reactivate" });
+    fireEvent.click(reactivate);
     const retry = await screen.findByRole("button", { name: "Try again" });
-    expect(activate).toBeDisabled();
+    expect(reactivate).toBeDisabled();
     fireEvent.click(retry);
     expect(await screen.findByRole("button", { name: "Suspend" })).toBeEnabled();
     expect(screen.getByText(/account status has changed/i)).toBeVisible();
@@ -1844,7 +1957,7 @@ describe("CMS account administration", () => {
     },
   );
 
-  it.each(["Activate", "Reset password"])(
+  it.each(["Reactivate", "Reset password"])(
     "reloads target capabilities after %s is rejected because the account is protected",
     async (action) => {
       let protectedTarget = false;
@@ -1858,7 +1971,10 @@ describe("CMS account administration", () => {
               { status: 409 },
             );
           }
-          return Response.json({ data: protectedTarget ? { ...user, account_actions: [] } : user });
+          const target = account("suspended");
+          return Response.json({
+            data: protectedTarget ? { ...target, account_actions: [] } : target,
+          });
         }),
       );
       show(<UserDetail userId={userId} />);

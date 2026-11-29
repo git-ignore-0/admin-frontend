@@ -174,7 +174,6 @@ describe("admin backend proxy", () => {
         body: '{"name":"Nguyễn An", "login_phone_number":"0912345678", "password1":" p@ss Phrase! ", "password2":" p@ss Phrase! "}',
         status: 201,
       },
-      { name: "activate", suffix: [userId, "activate"], body: undefined, status: 200 },
       { name: "suspend", suffix: [userId, "suspend"], body: "{}", status: 200 },
       { name: "reactivate", suffix: [userId, "reactivate"], body: "{}", status: 200 },
       {
@@ -189,12 +188,12 @@ describe("admin backend proxy", () => {
       const upstream = vi.fn(async () => Response.json({ data: {} }));
       vi.stubGlobal("fetch", upstream);
       const response = await POST(
-        pageRequest(`${base}/${userId}/activate`, {
+        pageRequest(`${base}/${userId}/suspend`, {
           method: "POST",
           headers: { ...trustedHeaders, "x-nfv-admin-session": "outdated-render" },
           body: "{}",
         }),
-        { params: Promise.resolve({ path: ["admin", "users", userId, "activate"] }) },
+        { params: Promise.resolve({ path: ["admin", "users", userId, "suspend"] }) },
       );
 
       expect(response.status).toBe(409);
@@ -229,7 +228,7 @@ describe("admin backend proxy", () => {
         expect(init.method).toBe("POST");
         expect(init.headers.get("authorization")).toBe("Bearer access-token");
         expect(init.headers.get("content-type")).toBe("application/json");
-        expect(new TextDecoder().decode(init.body)).toBe(body ?? "");
+        expect(new TextDecoder().decode(init.body)).toBe(body);
         expect(response.headers.get("cache-control")).toBe("private, no-store");
       },
     );
@@ -285,11 +284,14 @@ describe("admin backend proxy", () => {
       ["PUT", []],
       ["DELETE", []],
       ["POST", [userId]],
+      ["POST", [userId, "activate"]],
       ["GET", [userId, "activate"]],
       ["GET", [userId, "suspend"]],
       ["GET", [userId, "reactivate"]],
       ["GET", [userId, "reset-password"]],
       ["PATCH", [userId, "activate"]],
+      ["PUT", [userId, "activate"]],
+      ["DELETE", [userId, "activate"]],
       ["PUT", [userId, "suspend"]],
       ["DELETE", [userId, "reset-password"]],
       ["GET", ["malformed-id"]],
@@ -354,6 +356,41 @@ describe("admin backend proxy", () => {
       expect(String(target)).toBe(`${upstreamBase}/${userId}/points`);
       expect(new TextDecoder().decode(init.body)).toBe(body);
     });
+  });
+
+  it.each([
+    { path: ["admin", "vouchers", membershipId] },
+    { path: ["admin", "csa-coupons", membershipId] },
+    {
+      path: ["admin", "membership-price-options", membershipId, "payment-plans", versionId],
+    },
+  ])("preserves non-User activation and deactivation for $path", async ({ path }) => {
+    const upstream = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(Response.json({ data: {} })));
+    vi.stubGlobal("fetch", upstream);
+    for (const action of ["activate", "deactivate"]) {
+      const actionPath = [...path, action];
+      const response = await POST(
+        pageRequest(`https://admin.example.test/api/backend/${actionPath.join("/")}`, {
+          method: "POST",
+          headers: {
+            origin: "https://admin.example.test",
+            "x-nfv-admin-request": "1",
+            "content-type": "application/json",
+          },
+          body: "{}",
+        }),
+        { params: Promise.resolve({ path: actionPath }) },
+      );
+
+      expect(response.status).toBe(200);
+      const [target, init] = upstream.mock.calls.at(-1)!;
+      expect(String(target)).toBe(`https://auth.example.test/api/v1/${actionPath.join("/")}`);
+      expect(init.method).toBe("POST");
+      expect(init.headers.get("authorization")).toBe("Bearer access-token");
+    }
+    expect(upstream).toHaveBeenCalledTimes(2);
   });
 
   it.each(["vouchers", "csa-coupons"])(

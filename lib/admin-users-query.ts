@@ -16,22 +16,17 @@ import {
 import { requirePaginatedList, requireResponseList } from "@/lib/api-response";
 import { apiEnvelope } from "@/lib/client-api";
 import { isProtectedDataError } from "@/lib/client-error";
+import { adminUserStatuses } from "@/lib/types";
 import type {
   AdminUserDetail,
   AdminUserListItem,
+  AdminUserStatus,
   PaginationMeta,
   UserShippingAddress,
 } from "@/lib/types";
 
-export const adminUserStatuses = [
-  "pending_activation",
-  "active",
-  "suspended",
-  "deletion_requested",
-  "anonymized",
-] as const;
-type AdminUserStatus = "" | (typeof adminUserStatuses)[number];
-type ListContext = { search: string; status: AdminUserStatus; page: number };
+export { adminUserStatuses } from "@/lib/types";
+type ListContext = { search: string; status: AdminUserStatus | ""; page: number };
 type SearchReader = Pick<URLSearchParams, "get">;
 const usersKey = ["users"] as const;
 const listKey = [...usersKey, "list"] as const;
@@ -67,7 +62,7 @@ export function adminUserHref(id: string, context: ListContext) {
 }
 
 export async function fetchAdminUsers(
-  { page, search, status = "" }: { page: number; search: string; status?: AdminUserStatus },
+  { page, search, status = "" }: { page: number; search: string; status?: AdminUserStatus | "" },
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ page: String(page), search });

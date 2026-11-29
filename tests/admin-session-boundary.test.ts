@@ -15,6 +15,7 @@ import {
   startSession,
   type AdminSession,
   writeOAuthFlow,
+  writeSession,
 } from "@/lib/session";
 
 type Jar = Map<string, string>;
@@ -180,6 +181,39 @@ describe("admin requests scoped to the rendered session", () => {
     );
   });
 
+  it.each([400, 401])(
+    "retires a revoked refresh credential returning HTTP %s and rejects a late family write",
+    async (status) => {
+      const browser: Jar = new Map();
+      const binding = await signIn(browser, "A", true);
+      const original = (await request(browser, readSession))!;
+      const upstream = vi
+        .fn()
+        .mockResolvedValue(Response.json({ error: "invalid_grant" }, { status }));
+      vi.stubGlobal("fetch", upstream);
+
+      const response = await request(browser, () => GET(page(binding), context));
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: "session_expired" });
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(upstream).toHaveBeenCalledExactlyOnceWith(
+        "https://auth.example.test/oauth/token",
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(await request(browser, readSession)).toBeNull();
+
+      await request(browser, () =>
+        writeSession({ ...original, accessToken: "late-access", expiresAt: Date.now() + 60_000 }),
+      );
+      expect(await request(browser, readSession)).toBeNull();
+      const retry = await request(browser, () => GET(page(binding), context));
+      expect(retry.status).toBe(401);
+      expect(await retry.json()).toEqual({ error: "unauthorized" });
+      expect(upstream).toHaveBeenCalledOnce();
+    },
+  );
+
   it("rejects an outdated page before sending any admin POST upstream", async () => {
     const browser: Jar = new Map();
     const a = await signIn(browser, "A");
@@ -220,6 +254,12 @@ describe("admin requests scoped to the rendered session", () => {
       200,
     ],
     ["an upstream 401", false, () => Response.json({}, { status: 401 }), 401],
+    [
+      "an invalid refresh credential",
+      true,
+      () => Response.json({ error: "invalid_grant" }, { status: 400 }),
+      401,
+    ],
   ] as const)("keeps the replacement session after %s", async (_, expired, result, status) => {
     const browser: Jar = new Map();
     const a = await signIn(browser, "A", expired);
