@@ -140,7 +140,9 @@ describe("admin OAuth", () => {
 
   it.each([400, 401])("rejects a revoked refresh credential returning HTTP %s", async (status) => {
     const before = { ...session, user: { ...session.user } };
-    const upstream = vi.fn().mockResolvedValue(Response.json({ error: "invalid_grant" }, { status }));
+    const upstream = vi
+      .fn()
+      .mockResolvedValue(Response.json({ error: "invalid_grant" }, { status }));
     vi.stubGlobal("fetch", upstream);
 
     await expect(refreshAccessToken(session)).rejects.toBeInstanceOf(AdminSessionInvalidError);

@@ -69,13 +69,15 @@ it.each(["pending_activation", "external_review", "", null, 1])(
   (status) => {
     const record = { ...user, status, phone: "0912345678", referred_at: "2026-07-20T00:00:00Z" };
     expect(() => requireAdminUserRecord(record as AdminUserListItem)).toThrow("invalid_response");
-    expect(() => requireAccountSearchRecord(record as AdminUserListItem)).toThrow("invalid_response");
+    expect(() => requireAccountSearchRecord(record as AdminUserListItem)).toThrow(
+      "invalid_response",
+    );
     expect(() => requireInvitedUserRecord(record as InvitedAdminUser)).toThrow("invalid_response");
   },
 );
 
 it("normalizes an old pending bookmark before fetching and keeps search and page in navigation", async () => {
-  const fetcher = vi.fn(async (_path: string) =>
+  const fetcher = vi.fn<(path: string) => Promise<Response>>(async () =>
     Response.json({ data: [user], meta: { ...meta, page: 3, total: 61 } }),
   );
   vi.stubGlobal("fetch", fetcher);
@@ -154,7 +156,9 @@ it.each([
   { id: "04d465b7-8245-4123-b1a5-4cf28e13e4d5" },
   { status: "pending_activation" },
   {
-    invited_users: [{ id: "invitee", name: "Old account", email: null, status: "pending_activation" }],
+    invited_users: [
+      { id: "invitee", name: "Old account", email: null, status: "pending_activation" },
+    ],
   },
   { account_actions: ["activate"] },
   { can_edit_shipping_address: "true" },
@@ -219,7 +223,7 @@ it("applies a saved address to every invited page and summary without overwritin
   await act(async () => {
     await result.current.detail.refetch();
   });
-  expect(result.current.detail.summary?.data.shipping_address).toEqual(newer);
+  await waitFor(() => expect(result.current.detail.summary?.data.shipping_address).toEqual(newer));
   act(() => result.current.detail.applyShippingAddress(saved, null));
   expect(result.current.detail.summary?.data.shipping_address).toEqual(newer);
   expect(result.current.detail.data?.data.shipping_address).toEqual(newer);
@@ -228,7 +232,7 @@ it("applies a saved address to every invited page and summary without overwritin
   await act(async () => {
     await result.current.detail.refetch();
   });
-  expect(result.current.detail.accessDenied).toBe(true);
+  await waitFor(() => expect(result.current.detail.accessDenied).toBe(true));
   act(() => result.current.detail.applyShippingAddress(saved, newer.updated_at));
   expect(result.current.detail.summary).toBeUndefined();
   expect(result.current.detail.data).toBeUndefined();

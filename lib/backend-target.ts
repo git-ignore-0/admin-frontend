@@ -264,8 +264,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (action === "points") return CRUD_COLLECTION.has(normalizedMethod);
     if (action === "shipping-address") return normalizedMethod === "PUT";
     return (
-      normalizedMethod === "POST" &&
-      ["suspend", "reactivate", "reset-password"].includes(action)
+      normalizedMethod === "POST" && ["suspend", "reactivate", "reset-password"].includes(action)
     );
   }
 

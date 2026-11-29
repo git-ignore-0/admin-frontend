@@ -296,9 +296,9 @@ describe("admin backend proxy", () => {
       ["DELETE", [userId, "reset-password"]],
       ["GET", ["malformed-id"]],
       ["GET", ["malformed-id", "points"]],
-      ["POST", ["malformed-id", "activate"]],
+      ["POST", ["malformed-id", "suspend"]],
       ["POST", [userId, "delete"]],
-      ["POST", [userId, "activate", "extra"]],
+      ["POST", [userId, "suspend", "extra"]],
     ])("returns 404 without forwarding %s %j", async (method, suffix) => {
       const path = ["admin", "users", ...suffix];
       const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
@@ -365,9 +365,7 @@ describe("admin backend proxy", () => {
       path: ["admin", "membership-price-options", membershipId, "payment-plans", versionId],
     },
   ])("preserves non-User activation and deactivation for $path", async ({ path }) => {
-    const upstream = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(Response.json({ data: {} })));
+    const upstream = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ data: {} })));
     vi.stubGlobal("fetch", upstream);
     for (const action of ["activate", "deactivate"]) {
       const actionPath = [...path, action];

@@ -251,12 +251,7 @@ describe("users and points", () => {
     expect(active.queryByText(user.login_phone_number)).toBeNull();
     expect(active.queryByText(user.phone)).toBeNull();
     expect(active.queryByText("50")).toBeNull();
-    for (const status of [
-      "Active",
-      "Suspended",
-      "Deletion requested",
-      "Anonymized",
-    ]) {
+    for (const status of ["Active", "Suspended", "Deletion requested", "Anonymized"]) {
       expect(within(table).getByText(status)).toBeVisible();
     }
     expect(within(table).getByText("No email")).toBeVisible();
