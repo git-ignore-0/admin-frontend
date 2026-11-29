@@ -6,6 +6,7 @@ import {
   formatAdminDate,
   formatAdminDateInputValue,
   formatAdminDateTime,
+  formatAdminDateTimeInZone,
   isoDateToAdminInput,
   membershipLastReceiptDate,
 } from "@/lib/admin-date";
@@ -40,10 +41,13 @@ describe("workshop timezone conversion", () => {
 describe("admin date display", () => {
   it("formats timestamps in the fixed Vietnam timezone", () => {
     expect(formatAdminDateTime("2026-08-01T08:21:00Z")).toBe("01/08/2026 15:21");
+    expect(formatAdminDateTime("2026-11-28T18:30:00Z")).toBe("29/11/2026 01:30");
+    expect(formatAdminDateTime("2026-11-28T17:00:00Z")).toBe("29/11/2026 00:00");
   });
 
   it("formats date-only values without timezone date shifts", () => {
     expect(formatAdminDate("2026-08-01")).toBe("01/08/2026");
+    expect(formatAdminDate("2026-03-09")).toBe("09/03/2026");
     expect(isoDateToAdminInput("2026-08-01")).toBe("01/08/2026");
   });
 
@@ -61,9 +65,16 @@ describe("admin date display", () => {
   });
 
   it("uses the requested fallback for missing or invalid values", () => {
+    expect(formatAdminDate(undefined)).toBe("—");
     expect(formatAdminDateTime(null)).toBe("—");
     expect(formatAdminDateTime("not-a-date")).toBe("—");
     expect(formatAdminDate("2026-02-30", "N/A")).toBe("N/A");
+  });
+
+  it("displays the original Workshop instant in the event timezone", () => {
+    const instant = "2026-11-28T17:00:00Z";
+    expect(formatAdminDateTimeInZone(instant, "Asia/Singapore")).toBe("29/11/2026 01:00");
+    expect(formatAdminDateTimeInZone(instant, "America/Los_Angeles")).toBe("28/11/2026 09:00");
   });
 
   it("does not change with the browser or process timezone", () => {

@@ -8,7 +8,7 @@ import { StoreOrderList } from "@/components/store-order-list";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation";
 import { apiEnvelope } from "@/lib/client-api";
-import { storeOrderFixture } from "@/tests/store-orders-fixture";
+import { historicalStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 let contentWidth = 1024;
@@ -29,9 +29,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function view() {
+function view(locale: "vi" | "en" = "vi") {
   return render(
-    <AdminI18nProvider initialLocale="vi">
+    <AdminI18nProvider initialLocale={locale}>
       <StoreOrderList />
     </AdminI18nProvider>,
   );
@@ -273,10 +273,10 @@ describe("Store order list", () => {
     );
     expect(loadingScroll).not.toHaveAttribute("tabindex");
     const loadingWidth = loadingScroll?.style.getPropertyValue("--table-min-width");
-    expect(loadingWidth).toBe("calc(45rem * var(--mantine-scale))");
-    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(4);
-    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(4);
-    expect(loadingScroll?.querySelector("tbody tr > :nth-child(3)")).toHaveStyle({
+    expect(loadingWidth).toBe("calc(50rem * var(--mantine-scale))");
+    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(5);
+    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(5);
+    expect(loadingScroll?.querySelector("tbody tr > :nth-child(4)")).toHaveStyle({
       textAlign: "right",
     });
     expect(loadingScroll?.querySelector("a, button, input, [tabindex]")).toBeNull();
@@ -290,7 +290,7 @@ describe("Store order list", () => {
     expect(scroll.style.getPropertyValue("--table-min-width")).toBe(loadingWidth);
     expect(paper.querySelectorAll("table")).toHaveLength(1);
     expect(scroll).toHaveAttribute("tabindex", "0");
-    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(4);
+    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(5);
     const next = within(paper as HTMLElement).getByRole("button", { name: "Sau" });
     expect(next.closest("footer")).not.toBeNull();
     expect(scroll).not.toContainElement(next);
@@ -461,18 +461,17 @@ describe("Store order list", () => {
     expect(zeroOrder.tagName).toBe("A");
     expect(zeroOrder).toHaveAttribute("href", "/store-orders/99999999-9999-4999-8999-999999999999");
     expect(zeroOrder.closest("tr")).not.toHaveAttribute("role", "link");
-    expect(within(zeroOrder.closest("tr")!).getAllByRole("cell")[2]).toHaveTextContent(/^0\s*₫$/u);
-    expect(screen.getAllByRole("columnheader")).toHaveLength(4);
+    expect(within(zeroOrder.closest("tr")!).getAllByRole("cell")[3]).toHaveTextContent(/^0\s*₫$/u);
     const paidOrder = screen.getByRole("link", { name: /NFV-STORE-001/u });
     const cells = within(paidOrder.closest("tr")!).getAllByRole("cell");
-    expect(cells).toHaveLength(4);
-    expect(cells[0]).toHaveTextContent("Tạo lúc:");
+    expect(cells).toHaveLength(5);
+    expect(cells[0]).not.toHaveTextContent("Tạo lúc:");
     expect(cells[0].querySelector("time")).toHaveAttribute(
       "dateTime",
       storeOrderFixture().created_at,
     );
-    expect(cells[3]).toHaveTextContent("Hạn xử lý:");
-    expect(cells[3].querySelector("time")).toHaveAttribute(
+    expect(cells[4]).toHaveTextContent("Hạn xử lý:");
+    expect(cells[4].querySelector("time")).toHaveAttribute(
       "dateTime",
       storeOrderFixture().expires_at,
     );
@@ -630,18 +629,94 @@ describe("Store order list", () => {
   });
 });
 
-it("shows saved retail delivery dates and a blank legacy date in secondary text", async () => {
-  vi.mocked(apiEnvelope).mockResolvedValue({
-    data: [
-      storeOrderFixture({ delivery_date: "2026-11-20" }),
-      storeOrderFixture({ id: "legacy", reference_code: "LEGACY", delivery_date: null }),
-    ],
-    meta: { page: 1, page_size: 20, total: 2 },
-  });
-  view();
-  expect(await screen.findByText("Ngày giao: 20/11/2026")).toHaveClass("mantine-Text-root");
-  expect(screen.getByText("Ngày giao: —")).toBeVisible();
-});
+it.each([
+  ["vi", ["Đơn hàng", "Người nhận", "Ngày giao", "Tổng phải trả", "Trạng thái"]],
+  ["en", ["Order", "Recipient", "Delivery date", "Amount due", "Status"]],
+] as const)(
+  "shows delivery in its own column with the same numeric date formats in %s",
+  async (locale, headers) => {
+    const order = storeOrderFixture({
+      delivery_date: "2026-11-20",
+      created_at: "2026-11-28T18:30:00Z",
+    });
+    const historical = historicalStoreOrderFixture({
+      id: "historical",
+      reference_code: "HISTORICAL",
+    });
+    const csa = storeOrderFixture({
+      id: "csa",
+      reference_code: "CSA-001",
+      delivery_date: "2026-11-19",
+      csa: {
+        round: {
+          id: "round",
+          name: "CSA December",
+          status: "closed",
+          sequence: 1,
+          opens_at: order.server_time,
+          closes_at: order.server_time,
+          delivery_date: "2026-12-01",
+          server_time: order.server_time,
+        },
+        selection: {
+          id: "selection",
+          round_id: "round",
+          order_id: "csa",
+          membership_id: "membership",
+          state: "locked",
+          revision: 1,
+          reopen_until: null,
+          server_time: order.server_time,
+          lines: [],
+        },
+      },
+    });
+    const legacy = storeOrderFixture({
+      id: "legacy",
+      reference_code: "LEGACY",
+      delivery_date: null,
+    });
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [order, historical, csa, legacy],
+      meta: { page: 1, page_size: 20, total: 4 },
+    });
+    view(locale);
+    const table = within(await screen.findByRole("table"));
+    const columns = table.getAllByRole("columnheader");
+    expect(columns.map((cell) => cell.textContent)).toEqual(headers);
+    expect(columns.every((cell) => cell.getAttribute("scope") === "col")).toBe(true);
+    for (const [item, label, iso] of [
+      [order, "20/11/2026", order.delivery_date],
+      [historical, "29/10/2026", historical.delivery_date],
+      [csa, "01/12/2026", csa.csa!.round.delivery_date],
+      [legacy, "—", null],
+    ] as const) {
+      const link = table.getByRole("link", { name: new RegExp(`^${item.reference_code}:`) });
+      const cells = within(link.closest("tr")!).getAllByRole("cell");
+      expect(cells).toHaveLength(5);
+      expect(cells[0]).toContainElement(link);
+      expect(cells[0].querySelectorAll("time")).toHaveLength(1);
+      expect(cells[0]).not.toHaveTextContent(headers[2]);
+      expect(cells[2].textContent).toBe(label);
+      if (iso) expect(cells[2].querySelector("time")).toHaveAttribute("datetime", iso);
+      else expect(cells[2].querySelector("time")).toBeNull();
+    }
+    const orderLink = table.getByRole("link", { name: /^NFV-STORE-001:/ });
+    const row = orderLink.closest("tr")!;
+    const [reference, recipient, delivery, amount] = within(row).getAllByRole("cell");
+    expect(reference.querySelector("time")).toHaveTextContent("29/11/2026 01:30");
+    expect(reference).not.toHaveTextContent("20/11/2026");
+    expect(recipient).toHaveTextContent("0901234567");
+    expect(delivery).toHaveStyle({ whiteSpace: "nowrap" });
+    expect(amount).toHaveStyle({ textAlign: "right" });
+    expect(orderLink).toHaveAttribute("href", `/store-orders/${order.id}`);
+    // Check click propagation without invoking JSDOM's unsupported document navigation.
+    fireEvent(orderLink, new Event("click", { bubbles: true }));
+    expect(navigation.push).not.toHaveBeenCalled();
+    fireEvent.click(row);
+    expect(navigation.push).toHaveBeenCalledExactlyOnceWith(`/store-orders/${order.id}`);
+  },
+);
 
 it("keeps six order states and shows an unverified refund claim alongside cancelled", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({

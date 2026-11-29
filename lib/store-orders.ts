@@ -694,10 +694,12 @@ export class IdempotencyKeyStore {
   }
 }
 
+export function storeDeliveryDate(order: Pick<StoreOrder, "csa" | "delivery_date">) {
+  return order.csa ? order.csa.round.delivery_date : order.delivery_date;
+}
+
 export function formatStoreDeliveryDate(order: Pick<StoreOrder, "csa" | "delivery_date">) {
-  return order.csa
-    ? formatAdminDate(order.csa.round.delivery_date)
-    : formatAdminDate(order.delivery_date);
+  return formatAdminDate(storeDeliveryDate(order));
 }
 
 export function formatStoreShippingBenefitDate(order: Pick<StoreOrder, "shipping_benefit">) {

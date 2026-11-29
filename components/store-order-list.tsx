@@ -1,5 +1,14 @@
 "use client";
-import { Box, Button, Divider, SegmentedControl, Stack, Table, Text } from "@mantine/core";
+import {
+  Box,
+  Button,
+  Divider,
+  SegmentedControl,
+  Stack,
+  Table,
+  Text,
+  VisuallyHidden,
+} from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { IconPlus } from "@tabler/icons-react";
 
@@ -23,6 +32,7 @@ import {
   formatStoreMoney,
   storeOrderHasDeadline,
   formatStoreDeliveryDate,
+  storeDeliveryDate,
   storeOrderDisplayStatuses,
   type StoreOrderDisplayStatus,
 } from "@/lib/store-orders";
@@ -86,7 +96,7 @@ export function StoreOrderList() {
   const table = (
     <Table.ScrollContainer
       type="native"
-      minWidth={720}
+      minWidth={800}
       role="region"
       aria-label={c.title}
       aria-hidden={initialLoading || undefined}
@@ -95,8 +105,9 @@ export function StoreOrderList() {
       <Table aria-label={c.title} aria-busy={loading || undefined} withRowBorders>
         <Table.Thead>
           <Table.Tr>
-            <Table.Th scope="col">{c.reference}</Table.Th>
+            <Table.Th scope="col">{c.orderColumn}</Table.Th>
             <Table.Th scope="col">{c.recipient}</Table.Th>
+            <Table.Th scope="col">{c.deliveryDate}</Table.Th>
             <Table.Th scope="col" ta="right">
               {c.total}
             </Table.Th>
@@ -106,62 +117,72 @@ export function StoreOrderList() {
         <Table.Tbody>
           {initialLoading ? (
             <TableSkeletonRows
-              columns={4}
+              columns={5}
               height={36}
-              alignments={[undefined, undefined, "right"]}
+              alignments={[undefined, undefined, undefined, "right"]}
             />
           ) : (
-            items?.map((item) => (
-              <Table.Tr
-                style={{ cursor: "pointer" }}
-                key={item.id}
-                onClick={() => router.push(`/store-orders/${item.id}`)}
-              >
-                <Table.Td>
-                  <Stack gap={4}>
-                    <DataListRecordLink
-                      component={Link}
-                      aria-label={`${item.reference_code}: ${item.shipping_address.recipient_name}`}
-                      href={`/store-orders/${item.id}`}
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      {item.reference_code}
-                    </DataListRecordLink>
-                    <Text size="sm" c="dimmed">
-                      {c.createdAt}:{" "}
-                      <time dateTime={item.created_at}>{formatAdminDateTime(item.created_at)}</time>
-                    </Text>
-                    <Text size="sm" c="dimmed">
-                      {c.deliveryDate}: {formatStoreDeliveryDate(item)}
-                    </Text>
-                  </Stack>
-                </Table.Td>
-                <Table.Td>
-                  <Stack gap={4}>
-                    <Text fw={600}>{item.shipping_address.recipient_name}</Text>
-                    <Text size="sm" c="dimmed">
-                      {formatVietnamPhone(item.shipping_address.phone_number) || "—"}
-                    </Text>
-                  </Stack>
-                </Table.Td>
-                <Table.Td ta="right" fw={600} style={{ fontVariantNumeric: "tabular-nums" }}>
-                  {formatStoreMoney(item.total_vnd, locale)}
-                </Table.Td>
-                <Table.Td>
-                  <Stack gap={4} align="flex-start">
-                    <StoreOrderStatusBadge order={item} />
-                    {storeOrderHasDeadline(item) ? (
+            items?.map((item) => {
+              const deliveryDate = storeDeliveryDate(item);
+              const formattedDeliveryDate = formatStoreDeliveryDate(item);
+              return (
+                <Table.Tr
+                  style={{ cursor: "pointer" }}
+                  key={item.id}
+                  onClick={() => router.push(`/store-orders/${item.id}`)}
+                >
+                  <Table.Td>
+                    <Stack gap={4}>
+                      <DataListRecordLink
+                        component={Link}
+                        aria-label={`${item.reference_code}: ${item.shipping_address.recipient_name}`}
+                        href={`/store-orders/${item.id}`}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        {item.reference_code}
+                      </DataListRecordLink>
                       <Text size="sm" c="dimmed">
-                        {c.deadline}:{" "}
-                        <time dateTime={item.expires_at ?? undefined}>
-                          {formatAdminDateTime(item.expires_at)}
+                        <VisuallyHidden component="span">{c.createdAt}</VisuallyHidden>{" "}
+                        <time dateTime={item.created_at}>
+                          {formatAdminDateTime(item.created_at)}
                         </time>
                       </Text>
-                    ) : null}
-                  </Stack>
-                </Table.Td>
-              </Table.Tr>
-            ))
+                    </Stack>
+                  </Table.Td>
+                  <Table.Td>
+                    <Stack gap={4}>
+                      <Text fw={600}>{item.shipping_address.recipient_name}</Text>
+                      <Text size="sm" c="dimmed">
+                        {formatVietnamPhone(item.shipping_address.phone_number) || "—"}
+                      </Text>
+                    </Stack>
+                  </Table.Td>
+                  <Table.Td style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                    {deliveryDate && formattedDeliveryDate !== "—" ? (
+                      <time dateTime={deliveryDate}>{formattedDeliveryDate}</time>
+                    ) : (
+                      formattedDeliveryDate
+                    )}
+                  </Table.Td>
+                  <Table.Td ta="right" fw={600} style={{ fontVariantNumeric: "tabular-nums" }}>
+                    {formatStoreMoney(item.total_vnd, locale)}
+                  </Table.Td>
+                  <Table.Td>
+                    <Stack gap={4} align="flex-start">
+                      <StoreOrderStatusBadge order={item} />
+                      {storeOrderHasDeadline(item) ? (
+                        <Text size="sm" c="dimmed">
+                          {c.deadline}:{" "}
+                          <time dateTime={item.expires_at ?? undefined}>
+                            {formatAdminDateTime(item.expires_at)}
+                          </time>
+                        </Text>
+                      ) : null}
+                    </Stack>
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })
           )}
         </Table.Tbody>
       </Table>
