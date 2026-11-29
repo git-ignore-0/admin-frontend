@@ -163,9 +163,11 @@ function farmInformation(form: Form) {
   for (const field of textFields) texts[field] = texts[field].trim();
   return {
     ...texts,
+    // Compare the retained value independently of whether the current input can be submitted.
     contact_phone: contact_phone.untouched
       ? comparablePhone(contact_phone.value)
-      : (normalizeEditablePhone(contact_phone) ?? contact_phone.value),
+      : (normalizeEditablePhone({ value: contact_phone.value, entry: "ready" }) ??
+        contact_phone.value),
     photo_ids: photoIds(photos),
   };
 }
@@ -238,7 +240,11 @@ function keepFarmEdits(
   }
   // A concurrent phone change requires a fresh edit from the reviewed baseline.
   if (delta.contact_phone !== undefined && !serverPhoneChanged) {
-    next.contact_phone = draft.contact_phone;
+    // The composition session belongs to the old baseline. Keep the local value blocked.
+    next.contact_phone =
+      draft.contact_phone.entry === "composing"
+        ? { ...draft.contact_phone, entry: "rejected" }
+        : draft.contact_phone;
   }
   if (album === "local") next.photos = draft.photos;
   return next;
@@ -371,8 +377,9 @@ function FarmEditorForm({
   const phone = form.contact_phone.untouched
     ? { ...form.contact_phone, value: formatVietnamPhone(form.contact_phone.value) ?? "" }
     : form.contact_phone;
+  const phoneInteractionPending = phone.entry !== "ready";
   const invalidPhone =
-    !(phone.untouched && phone.entry === "ready") && !isEditablePhoneValid(phone);
+    phoneInteractionPending || (!phone.untouched && !isEditablePhoneValid(phone));
   const baselinePhotoIds = baselineForm && reviewedForm ? photoIds(baselineForm.photos) : null;
   const latestPhotoIds = reviewedForm ? photoIds(reviewedForm.photos) : null;
   const serverAlbumChanges =
@@ -427,7 +434,7 @@ function FarmEditorForm({
       sameFarmInformation(farm, baseline)
     ) {
       setBaseline(farm);
-    } else if (!dirty && farm.version > baseline.version) {
+    } else if (!dirty && !phoneInteractionPending && farm.version > baseline.version) {
       setForm(fromFarm(farm));
       setPhoneServerError(false);
       setBaseline(farm);
@@ -447,6 +454,7 @@ function FarmEditorForm({
     farm,
     farmSnapshotChanged,
     information?.headerLocked,
+    phoneInteractionPending,
     recovery,
     saving,
     toggle,
@@ -659,7 +667,10 @@ function FarmEditorForm({
   function changePhone(next: EditablePhone) {
     setForm((current) => ({
       ...current,
-      contact_phone: next.untouched ? { ...next, value: current.contact_phone.value } : next,
+      contact_phone:
+        next.untouched || (next.entry === "rejected" && current.contact_phone.untouched)
+          ? { ...current.contact_phone, entry: next.entry }
+          : next,
     }));
     if (next.value !== phone.value) setPhoneServerError(false);
   }

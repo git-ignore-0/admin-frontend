@@ -900,6 +900,106 @@ it("clears a rejected baseline phone when the latest Farm is adopted", async () 
   }
 });
 
+it.each([
+  ["composition", "+84912345678", "0912345678", "0321234567"],
+  ["rejected empty phone", "", "", ""],
+  ["rejected legacy phone", "+84 24 1234 5678", "02412345678", "+84 24 1234 5678"],
+] as const)(
+  "reviews a background revision during %s without patching the retained phone",
+  async (interaction, savedPhone, displayedPhone, latestPhone) => {
+    const existing = { ...farm, contact_phone: savedPhone };
+    const latest = {
+      ...existing,
+      contact_phone: latestPhone,
+      name_vi: "Tên trên máy chủ",
+      version: 3,
+    };
+    const updated = { ...latest, description_vi: "Mô tả mới", version: 4 };
+    const cache = createRef<QueryClient>();
+    mocks.get.mockResolvedValue(existing);
+    mocks.save.mockResolvedValue(updated);
+    renderEditor(farm.id, undefined, cache);
+    const save = await informationReady();
+    const form = save.closest("form")!;
+    const phone = screen.getByRole<HTMLInputElement>("textbox", { name: "Số điện thoại" });
+
+    if (interaction === "composition") {
+      phone.select();
+      fireEvent.compositionStart(phone);
+    } else {
+      phone.select();
+      fireEvent.paste(phone, { clipboardData: { getData: () => "09123456789" } });
+      expect(phone).toHaveAttribute("aria-invalid", "true");
+    }
+
+    mocks.get.mockResolvedValue(latest);
+    await act(async () => cache.current!.invalidateQueries({ queryKey: farmDetailKey(farm.id) }));
+    await waitFor(() => expect(screen.getByRole("banner")).toHaveTextContent(latest.name_vi));
+    const adopt = screen.getByRole("button", { name: "Dùng phiên bản mới nhất" });
+    expect(screen.getByDisplayValue(existing.name_vi)).toBeVisible();
+    expect(phone).toHaveValue(displayedPhone);
+    expect(phone).toBeDisabled();
+    if (interaction !== "composition") expect(phone).toHaveAttribute("aria-invalid", "true");
+    expect(save).toBeDisabled();
+    await act(async () => fireEvent.submit(form));
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.createTracker).not.toHaveBeenCalled();
+    expect(mocks.updateTracker).not.toHaveBeenCalled();
+
+    await click(adopt);
+    await waitFor(() => expect(phone).toBeEnabled());
+    if (interaction === "composition") {
+      fireEvent.compositionEnd(phone, { data: "0912345678" });
+    }
+    expect(phone).toHaveValue(interaction === "composition" ? latestPhone : displayedPhone);
+    expect(phone).not.toHaveAttribute("aria-invalid", "true");
+    expect(save).toBeDisabled();
+    change(screen.getByDisplayValue(existing.description_vi), updated.description_vi);
+    await click(save);
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(farm.id, {
+      version: latest.version,
+      description_vi: updated.description_vi,
+    });
+    expect(mocks.updateTracker).not.toHaveBeenCalled();
+  },
+);
+
+it("requires a fresh phone replacement after rebasing a local phone edit with composition pending", async () => {
+  const latest = { ...farm, name_vi: "Tên trên máy chủ", version: 3 };
+  const updated = { ...latest, contact_phone: "+84987654321", version: 4 };
+  const cache = createRef<QueryClient>();
+  mocks.get.mockResolvedValue(farm);
+  mocks.save.mockResolvedValue(updated);
+  renderEditor(farm.id, undefined, cache);
+  const save = await informationReady();
+  const form = save.closest("form")!;
+  const phone = screen.getByRole<HTMLInputElement>("textbox", { name: "Số điện thoại" });
+
+  change(phone, "0987654321");
+  phone.select();
+  fireEvent.compositionStart(phone);
+  mocks.get.mockResolvedValue(latest);
+  await act(async () => cache.current!.invalidateQueries({ queryKey: farmDetailKey(farm.id) }));
+  await click(await screen.findByRole("button", { name: "Dùng phiên bản mới nhất" }));
+  await waitFor(() => expect(phone).toBeEnabled());
+  fireEvent.compositionEnd(phone, { data: "" });
+
+  expect(phone).toHaveValue("0987654321");
+  expect(phone).toHaveAttribute("aria-invalid", "true");
+  expect(save).toBeDisabled();
+  await act(async () => fireEvent.submit(form));
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.updateTracker).not.toHaveBeenCalled();
+
+  phone.select();
+  fireEvent.paste(phone, { clipboardData: { getData: () => "0987654321" } });
+  await click(save);
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith(farm.id, {
+    version: latest.version,
+    contact_phone: updated.contact_phone,
+  });
+});
+
 it("keeps the persisted Farm name in the breadcrumb until inline save succeeds", async () => {
   mocks.search = new URLSearchParams(`${filters}&view=tracker`);
   const updated = { ...farm, name_vi: "Tên nháp", version: 3 };
