@@ -94,7 +94,7 @@ const account: AdminUserDetail = {
   email_verified: true,
   login_phone_number: "+84909000000",
   phone: "0909000000",
-  has_csa_customer: false,
+  has_csa_membership: false,
   status: "active",
   date_joined: "2026-09-01T00:00:00Z",
   points_balance: 0,
@@ -105,7 +105,9 @@ const account: AdminUserDetail = {
   referral_code: "sample-code",
   referrer: null,
   invited_count: 0,
-  invited_users: [],
+  note: "",
+  store_order_count: 0,
+  csa_summary: null,
   shipping_address: {
     id: "a9319b81-4cef-4bc8-abdf-b3ee499375a7",
     recipient_name: "Old recipient name",
@@ -325,14 +327,14 @@ describe("CSA customer administration", () => {
     await searchAccounts();
     await waitFor(() =>
       expect(apiEnvelope).toHaveBeenCalledWith(
-        expect.stringMatching(/page=1.*search=Web\+User.*has_csa_customer=false/),
+        expect.stringMatching(/page=1.*search=Web\+User.*has_csa_membership=false/),
         expect.anything(),
       ),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     await waitFor(() =>
       expect(apiEnvelope).toHaveBeenLastCalledWith(
-        expect.stringMatching(/page=2.*search=Web\+User.*has_csa_customer=false/),
+        expect.stringMatching(/page=2.*search=Web\+User.*has_csa_membership=false/),
         expect.anything(),
       ),
     );
@@ -672,7 +674,7 @@ describe("CSA customer administration", () => {
       email_verified: true,
       login_phone_number: "0909000000",
       phone: "",
-      has_csa_customer: false,
+      has_csa_membership: false,
       status: "active",
       date_joined: "2026-09-01T00:00:00Z",
       points_balance: 0,
@@ -1292,7 +1294,7 @@ describe("CSA customer administration", () => {
           name: "Web User",
           email: "web@example.com",
           login_phone_number: null,
-          has_csa_customer: false,
+          has_csa_membership: false,
           phone: "0909000000",
           status: "active",
           date_joined: "",
@@ -1422,7 +1424,7 @@ describe("CSA customer administration", () => {
           name: "Web User",
           email: "web@example.com",
           login_phone_number: null,
-          has_csa_customer: false,
+          has_csa_membership: false,
           phone: "0909000000",
           status: "active",
           date_joined: "",
@@ -2408,7 +2410,21 @@ describe("CSA account revalidation", () => {
       vi.mocked(api).mockImplementation(async (path) => {
         if (path === `admin/users/${account.id}`) {
           return (
-            accountReads++ === 0 ? account : { ...account, has_csa_customer: linked }
+            accountReads++ === 0 || !linked
+              ? account
+              : {
+                  ...account,
+                  has_csa_membership: true,
+                  csa_summary: {
+                    membership_id: "87703641-2dce-4cac-8fc4-91e55f03e95f",
+                    package_name: "Existing CSA package",
+                    duration_months: 3,
+                    status: "active",
+                    start_date: "2026-09-01",
+                    end_date: "2026-12-01",
+                    last_receipt_date: "2026-11-30",
+                  },
+                }
           ) as never;
         }
         if (path === lookupPath) {

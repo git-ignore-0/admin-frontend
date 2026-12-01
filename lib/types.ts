@@ -466,7 +466,7 @@ export type AdminUserListItem = {
   province_code: string;
   ward_code: string;
   address: string;
-  has_csa_customer: boolean;
+  has_csa_membership: boolean;
   status: AdminUserStatus;
   date_joined: string;
   points_balance: number;
@@ -536,6 +536,16 @@ export type UserShippingAddress = {
   updated_at: string;
 };
 
+export type AdminUserCsaSummary = {
+  membership_id: string;
+  package_name: string;
+  duration_months: number;
+  status: MembershipStatus;
+  start_date: string;
+  end_date: string;
+  last_receipt_date: string;
+};
+
 export type AdminUserDetail = AdminUserListItem & {
   account_actions?: AdminUserAccountAction[];
   can_edit_shipping_address?: boolean;
@@ -544,7 +554,9 @@ export type AdminUserDetail = AdminUserListItem & {
   source: "organic" | "referred";
   referrer: { id: string; name: string } | null;
   invited_count: number;
-  invited_users: InvitedAdminUser[];
+  note: string;
+  store_order_count: number;
+  csa_summary: AdminUserCsaSummary | null;
 };
 
 export type PointDirection = "credit" | "debit";

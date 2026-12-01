@@ -83,7 +83,7 @@ function UserRow({
         </Stack>
       </Table.Td>
       <Table.Td ta="center">
-        {user.has_csa_customer ? (
+        {user.has_csa_membership ? (
           <Tooltip label={t.users.csaPresent} events={{ hover: true, focus: true, touch: false }}>
             <Box
               component="span"

@@ -13,7 +13,12 @@ import { adminOrigin, authOrigin } from "@/lib/config";
 import { ADMIN_PAGE_SESSION_HEADER, isTrustedAdminRequest } from "@/lib/csrf";
 import { AuthServiceUnavailableError, refreshAccessToken } from "@/lib/oauth";
 import { adminSessionBinding, clearSession, readSession, writeSession } from "@/lib/session";
-import { farmBatchScopes, farmSupplyFilters, stockBatchStatuses } from "@/lib/types";
+import {
+  adminUserStatuses,
+  farmBatchScopes,
+  farmSupplyFilters,
+  stockBatchStatuses,
+} from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -134,10 +139,28 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
     );
   }
   if (resource === "users") {
-    if (request.method === "POST") return action !== "points" && params.size > 0;
-    if (action === "points") return hasDuplicateQuery(params, "page");
-    if (id !== undefined) return hasDuplicateQuery(params, "invited_page");
-    return hasDuplicateQuery(params, "page", "search", "status");
+    if (action === "points") return request.method === "GET" && hasDuplicateQuery(params, "page");
+    if (request.method !== "GET") return params.size > 0;
+
+    const allowed =
+      id === undefined
+        ? ["page", "search", "status", "has_csa_membership"]
+        : action === "invited-users"
+          ? ["page"]
+          : ["locale"];
+    if ([...params.keys()].some((key) => !allowed.includes(key) || params.getAll(key).length !== 1))
+      return true;
+
+    const page = params.get("page");
+    if (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) return true;
+    if (id !== undefined) return invalidLocale(params);
+    const status = params.get("status");
+    const history = params.get("has_csa_membership");
+    return (
+      Array.from((params.get("search") ?? "").trim()).length > 254 ||
+      (Boolean(status) && !adminUserStatuses.some((value) => value === status)) ||
+      (history !== null && history !== "true" && history !== "false")
+    );
   }
   if (resource === "store-orders") {
     if (request.method !== "GET" || id !== undefined) return params.size > 0;

@@ -97,6 +97,7 @@ admin/testimonials/{testimonial}/hide	POST	yes
 admin/testimonials/{testimonial}/unpublish	POST	yes
 admin/users	GET,POST	no
 admin/users/{user}	GET	no
+admin/users/{user}/invited-users	GET	no
 admin/users/{user}/points	GET,POST	no
 admin/users/{user}/suspend	POST	no
 admin/users/{user}/reactivate	POST	no

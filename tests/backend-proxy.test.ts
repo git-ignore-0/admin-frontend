@@ -319,7 +319,9 @@ describe("admin backend proxy", () => {
 
     it.each([
       { suffix: [], tail: "?page=2&search=0912345678" },
-      { suffix: [userId], tail: `/${userId}?invited_page=2` },
+      { suffix: [], tail: "?status=&has_csa_membership=false" },
+      { suffix: [userId], tail: `/${userId}?locale=en` },
+      { suffix: [userId, "invited-users"], tail: `/${userId}/invited-users?page=2` },
       { suffix: [userId, "points"], tail: `/${userId}/points?page=3` },
     ])("preserves GET /users$tail", async ({ suffix, tail }) => {
       const path = ["admin", "users", ...suffix];
@@ -1159,7 +1161,17 @@ describe("admin backend proxy", () => {
     { path: ["administrative-units", "wards"], search: "?province=ab" },
     { path: ["administrative-units", "wards"], search: "?province=01&province=01" },
     { path: ["administrative-units", "wards"], search: "?province=01&province=79" },
-    { path: ["admin", "users", membershipId], search: "?invited_page=1&invited_page=2" },
+    { path: ["admin", "users", membershipId], search: "?invited_page=1" },
+    { path: ["admin", "users", membershipId], search: "?locale=en&locale=vi" },
+    { path: ["admin", "users", membershipId], search: "?locale=fr" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?page=0" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?page=10001" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?page=1&page=2" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?locale=en" },
+    { path: ["admin", "users", "invalid", "invited-users"], search: "?page=1" },
+    { path: ["admin", "users"], search: "?page=10001" },
+    { path: ["admin", "users"], search: "?status=pending_activation" },
+    { path: ["admin", "users"], search: "?has_csa_membership=false&has_csa_membership=true" },
     { path: ["admin", "csa-rounds"], search: "?page_size=20&page_size=20" },
     { path: ["admin", "csa-rounds"], search: "?status=draft&status=open" },
     { path: ["admin", "csa-rounds", membershipId, "selections"], search: "?locale=fr" },
@@ -1225,7 +1237,7 @@ describe("admin backend proxy", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it("preserves recognized pagination and legacy passthrough keys on User details", async () => {
+  it("rejects retired detail pagination and unknown query parameters before proxying", async () => {
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
     vi.stubGlobal("fetch", upstream);
     const suffix = `admin/users/${membershipId}?invited_page=2&legacy=one&legacy=two`;
@@ -1233,8 +1245,9 @@ describe("admin backend proxy", () => {
       params: Promise.resolve({ path: ["admin", "users", membershipId] }),
     });
 
-    expect(response.status).toBe(200);
-    expect(String(upstream.mock.calls[0][0])).toBe(`https://auth.example.test/api/v1/${suffix}`);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "backend_route_not_allowed" });
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it("preserves the locale on a Membership revoke and rejects ambiguous locale values", async () => {

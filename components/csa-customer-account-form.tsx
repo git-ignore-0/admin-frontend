@@ -73,7 +73,7 @@ export function CSACustomerAccountForm({
       const params = new URLSearchParams({
         page: String(search.page),
         search: search.term,
-        has_csa_customer: "false",
+        has_csa_membership: "false",
       });
       try {
         return requirePaginatedList(
@@ -114,7 +114,7 @@ export function CSACustomerAccountForm({
       const account = await getCSAAccountDetails(accountId, signal);
       const phone = normalizeVietnamPhone(account.login_phone_number ?? "");
       const lookup =
-        phone && !account.has_csa_customer ? await lookupCSACustomerPhone(phone, signal) : null;
+        phone && !account.has_csa_membership ? await lookupCSACustomerPhone(phone, signal) : null;
       if (
         lookup?.status === "available" ||
         (lookup?.status === "account_found" && lookup.user.id !== accountId)
@@ -146,7 +146,7 @@ export function CSACustomerAccountForm({
   const duplicate =
     selected?.lookup?.status === "customer_exists" ? selected.lookup.customer : null;
   let accountIssue = "";
-  if (account?.has_csa_customer) accountIssue = copy.userExists;
+  if (account?.has_csa_membership) accountIssue = copy.userExists;
   else if (duplicate)
     accountIssue = duplicate.is_linked ? copy.duplicatePhone : copy.existingManagedCustomer;
   else if (account && !account.name.trim()) accountIssue = copy.nameRequired;
@@ -270,7 +270,7 @@ export function CSACustomerAccountForm({
                       h="auto"
                       mih={40}
                       py="xs"
-                      disabled={matches.isFetching || user.has_csa_customer}
+                      disabled={matches.isFetching || user.has_csa_membership}
                       onClick={() => selectAccount(user.id)}
                     >
                       <Stack component="span" gap={2}>
@@ -376,7 +376,7 @@ export function CSACustomerAccountForm({
                         {copy.openCustomerToLink}
                       </Button>
                     )}
-                    {!duplicate && !account.has_csa_customer && (
+                    {!duplicate && !account.has_csa_membership && (
                       <Button
                         component={AdminNavigationLink}
                         href={`/users/${account.id}`}

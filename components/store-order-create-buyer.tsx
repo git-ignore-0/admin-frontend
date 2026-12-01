@@ -64,7 +64,8 @@ type BuyerFieldErrors = Partial<Record<keyof StoreOrderGuest | "user", string>>;
 type GuestDetailsChange = Partial<Omit<StoreOrderGuest, "phone_number">>;
 
 export function useStoreOrderBuyer(userId: string | null) {
-  const query = useAdminUserDetail(userId, 1);
+  const { locale } = useAdminI18n();
+  const query = useAdminUserDetail(userId, locale);
   const user = query.data?.data;
   const address = user?.shipping_address ?? null;
   let issue: "ineligible" | "address_missing" | "phone_invalid" | null = null;

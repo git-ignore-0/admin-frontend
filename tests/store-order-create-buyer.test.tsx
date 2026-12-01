@@ -36,7 +36,7 @@ function user(id: string, name: string) {
     province_code: "",
     ward_code: "",
     address: "",
-    has_csa_customer: false,
+    has_csa_membership: false,
     points_balance: 0,
     date_joined: timestamp,
     status: "active",
@@ -46,7 +46,9 @@ function user(id: string, name: string) {
 function detail(id: string, name: string, phoneNumber = phone) {
   return {
     ...user(id, name),
-    invited_users: [],
+    note: "",
+    store_order_count: 0,
+    csa_summary: null,
     invited_count: 0,
     referral_code: "code",
     referrer: null,
@@ -129,8 +131,10 @@ it("searches on the server, fetches only the chosen user and renders their read-
         meta: { page: 1, page_size: 30, total: 2 },
       });
     }
-    if (path.includes(primary))
+    if (path.includes(primary)) {
+      expect(path).toBe(`/api/backend/admin/users/${primary}?locale=en`);
       return Response.json({ data: detail(primary, "Taylor One", "+842412345678") });
+    }
     if (path.includes(secondary)) return Response.json({ data: detail(secondary, "Taylor Two") });
     return Response.json({ data: [] });
   });

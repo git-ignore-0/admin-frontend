@@ -12,6 +12,7 @@ import UsersLayout from "@/app/(admin)/users/layout";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminNavigationProvider, type AdminNavigate } from "@/components/admin-navigation-link";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
+import { LanguageSwitcher } from "@/components/language-switcher";
 import { PointDetail } from "@/components/point-detail";
 import { PointLedger } from "@/components/point-ledger";
 import { PointsManager } from "@/components/points-manager";
@@ -127,10 +128,21 @@ const user = {
   province_code: "79",
   ward_code: "26734",
   address: "12 Main Street",
-  has_csa_customer: false,
+  has_csa_membership: false,
   status: "active" as const,
   date_joined: "2026-07-20T02:00:00Z",
   points_balance: 50,
+};
+
+const userDetail = {
+  ...user,
+  note: "",
+  csa_summary: null,
+  store_order_count: 0,
+  invited_count: 0,
+  referral_code: "NFV1234567",
+  referrer: null,
+  source: "organic",
 };
 
 function pointWrites() {
@@ -213,7 +225,7 @@ describe("users and points", () => {
   it("renders the four Users columns with verification, CSA and every account status", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({
       data: [
-        { ...user, has_csa_customer: true },
+        { ...user, has_csa_membership: true },
         {
           ...user,
           id: "suspended",
@@ -239,14 +251,14 @@ describe("users and points", () => {
     const suspended = within(within(table).getByRole("row", { name: /Suspended Member/ }));
     expect(active.getByLabelText(/verified/i)).toBeInTheDocument();
     expect(suspended.queryByLabelText(/verified/i)).toBeNull();
-    expect(active.getByRole("cell", { name: "Has a CSA customer profile" })).toBeInTheDocument();
-    expect(suspended.getByRole("cell", { name: "No CSA customer profile" })).toBeInTheDocument();
+    expect(active.getByRole("cell", { name: "Has CSA membership history" })).toBeInTheDocument();
+    expect(suspended.getByRole("cell", { name: "No CSA membership history" })).toBeInTheDocument();
     expect(active.getAllByRole("cell")[1].querySelector("svg")).toBeInTheDocument();
     expect(suspended.getAllByRole("cell")[1].querySelector("svg")).toBeNull();
-    const indicator = active.getByRole("img", { name: "Has a CSA customer profile" });
+    const indicator = active.getByRole("img", { name: "Has CSA membership history" });
     expect(indicator).toHaveAttribute("tabindex", "0");
     fireEvent.focus(indicator);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Has a CSA customer profile");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Has CSA membership history");
     expect(active.queryByText("0912345678")).toBeNull();
     expect(active.queryByText(user.login_phone_number)).toBeNull();
     expect(active.queryByText(user.phone)).toBeNull();
@@ -268,9 +280,11 @@ describe("users and points", () => {
             source: "organic",
             referrer: null,
             invited_count: 0,
-            invited_users: [],
+            note: "",
+            store_order_count: 0,
+            csa_summary: null,
           },
-      meta: { page: 1, page_size: 30, total: 1, invited: { page: 1, page_size: 30, total: 0 } },
+      meta: { page: 1, page_size: 30, total: 1 },
     }));
     const directory = providers(<UserDirectory />);
     const listStatus = (await screen.findByText("Suspended")).closest(".mantine-Badge-root");
@@ -462,7 +476,9 @@ describe("users and points", () => {
               source: "organic",
               referrer: null,
               invited_count: 0,
-              invited_users: [],
+              note: "",
+              store_order_count: 0,
+              csa_summary: null,
             },
           },
     );
@@ -810,8 +826,49 @@ describe("users and points", () => {
     expect(screen.getByTestId("user-harness-total")).toHaveTextContent("2");
   });
 
+  it("shows read-only orders and terminal CSA history with a link to Points even at zero", async () => {
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: {
+        ...user,
+        has_csa_membership: true,
+        points_balance: 0,
+        store_order_count: 2,
+        csa_summary: {
+          membership_id: "87703641-2dce-4cac-8fc4-91e55f03e95f",
+          package_name: "Historic CSA package",
+          duration_months: 3,
+          status: "revoked",
+          start_date: "2025-05-01",
+          end_date: "2025-08-01",
+          last_receipt_date: "2025-07-31",
+        },
+        note: "Private note\nSecond line",
+        referral_code: "NFV1234567",
+        source: "organic",
+        referrer: null,
+        invited_count: 0,
+      },
+    });
+    const navigate = vi.fn();
+    render(scene(<UserDetail userId={user.id} />, navigate));
+    expect(await screen.findByText("Historic CSA package")).toBeVisible();
+    expect(screen.getByText("Revoked")).toBeVisible();
+    expect(screen.getByText("2")).toBeVisible();
+    const points = screen.getByRole("link", { name: "Manage points" });
+    expect(points).toHaveAttribute("href", `/points/${user.id}`);
+    expect(within(points).getByText("0")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /CSA|orders/i })).toBeNull();
+    expect(screen.getByText("Private note Second line")).toHaveStyle({ whiteSpace: "pre-wrap" });
+    expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
+    fireEvent.click(within(points).getByRole("heading", { name: "Points" }));
+    expect(navigate).toHaveBeenCalledWith(`/points/${user.id}`, expect.any(Object));
+  });
+
   it("renders localized user status without profile-edit controls", async () => {
     vi.mocked(apiEnvelope).mockImplementation(async (path: string) => {
+      if (path.endsWith("/invited-users?page=1")) {
+        return { data: [], meta: { page: 1, page_size: 30, total: 0 } };
+      }
       if (path.includes("/points"))
         return { data: [], meta: { page: 1, page_size: 30, total: 0, balance: 50 } };
       return {
@@ -821,9 +878,10 @@ describe("users and points", () => {
           source: "organic",
           referrer: null,
           invited_count: 0,
-          invited_users: [],
+          note: "",
+          store_order_count: 0,
+          csa_summary: null,
         },
-        meta: { invited: { page: 1, page_size: 30, total: 0 } },
       };
     });
     providers(<UserDetail userId={user.id} />);
@@ -832,17 +890,28 @@ describe("users and points", () => {
     expect(screen.getByText("Signed up on the website")).toBeInTheDocument();
     expect(screen.queryByText("Referrer")).not.toBeInTheDocument();
     const referrals = screen.getByRole("heading", { name: "Referral details" }).closest("section")!;
-    const invitees = within(referrals).getByRole("region", { name: "People invited (0)" });
-    expect(within(invitees).getByText("This user has not invited anyone yet.")).toBeVisible();
+    expect(vi.mocked(apiEnvelope).mock.calls.map(([path]) => path)).not.toContainEqual(
+      expect.stringContaining("/invited-users"),
+    );
+    fireEvent.click(within(referrals).getByRole("button", { name: "People invited (0)" }));
+    const invitees = await within(referrals).findByRole("region", { name: "People invited (0)" });
+    expect(
+      await within(invitees).findByText("This user has not invited anyone yet."),
+    ).toBeVisible();
     expect(within(referrals).queryByRole("table")).toBeNull();
     expect(screen.getByText("Active")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: user.name })).toBeInTheDocument();
+    expect(screen.getByText(user.email)).toBeVisible();
+    expect(screen.getByRole("img", { name: "Verified" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Account details" })).toBeNull();
     expect(screen.getByRole("link", { name: "Users" })).toHaveAttribute("href", "/users");
     expect(screen.getByRole("link", { name: "Manage points" })).toHaveAttribute(
       "href",
       `/points/${user.id}`,
     );
     expect(screen.queryByRole("link", { name: "Points directory" })).toBeNull();
+    expect(screen.getByText("Has not joined")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /CSA|orders/i })).toBeNull();
     const address = screen.getByRole("region", { name: "Address" });
     expect(await within(address).findByText("Sample Ward, Sample City")).toBeVisible();
     expect(screen.queryByText("Transaction history")).not.toBeInTheDocument();
@@ -1057,9 +1126,10 @@ describe("users and points", () => {
           source: "organic",
           referrer: null,
           invited_count: 0,
-          invited_users: [],
+          note: "",
+          store_order_count: 0,
+          csa_summary: null,
         },
-        meta: { invited: { page: 1, page_size: 30, total: 0 } },
       };
     });
 
@@ -1072,6 +1142,134 @@ describe("users and points", () => {
     expect(screen.getByText(/Point balance.*50/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Create transaction" })).toBeNull();
     expect(screen.queryByLabelText("Direction")).toBeNull();
+  });
+
+  it.each(["user detail", "point history"])(
+    "retires cached private User data when the %s read in Points is forbidden",
+    async (deniedRead) => {
+      const privateNote = "Private account information";
+      const detail = { ...userDetail, note: privateNote };
+      let inPoints = false;
+      vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+        const history = path.includes("/points?");
+        if (inPoints && history === (deniedRead === "point history")) {
+          throw Object.assign(new Error("forbidden"), { status: 403 });
+        }
+        return history
+          ? { data: [], meta: { page: 1, page_size: 30, total: 0, balance: 50 } }
+          : { data: detail };
+      });
+      const view = providers(<UserDetail userId={user.id} />);
+      expect(await screen.findByText(privateNote)).toBeVisible();
+
+      inPoints = true;
+      view.rerender(scene(<PointDetail userId={user.id} />));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/not allowed/i);
+
+      act(() => onlineManager.setOnline(false));
+      view.rerender(scene(<UserDetail userId={user.id} />));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/not allowed/i);
+      expect(screen.queryByText(privateNote)).toBeNull();
+      expect(screen.queryByRole("link", { name: "Manage points" })).toBeNull();
+    },
+  );
+
+  it.each(["before", "after"])(
+    "updates both balance views when Core confirms %s leaving the ledger",
+    async (timing) => {
+      pointResponses(50);
+      const ledgerResponse = vi.mocked(apiEnvelope).getMockImplementation()!;
+      let completeWrite!: () => void;
+      const pendingWrite = new Promise<void>((resolve) => {
+        completeWrite = resolve;
+      });
+      const other = {
+        ...user,
+        id: "04d465b7-8245-4123-b1a5-4cf28e13e4d5",
+        name: "Another member",
+        points_balance: 17,
+      };
+      vi.mocked(apiEnvelope).mockImplementation(async (path, init, options) => {
+        if (path.includes("/points")) {
+          if (init?.method === "POST") await pendingWrite;
+          return ledgerResponse(path, init, options);
+        }
+        if (path.startsWith("admin/users?")) {
+          return { data: [user, other], meta: { page: 1, page_size: 30, total: 2 } };
+        }
+        return { data: userDetail };
+      });
+      const view = providers(<PointsManager />);
+      expect(await screen.findByText("50")).toBeVisible();
+      view.rerender(scene(<UserDetail userId={user.id} />));
+      expect(await screen.findByText("50")).toBeVisible();
+
+      view.rerender(scene(<PointDetail userId={user.id} />));
+      fireEvent.change(await screen.findByLabelText("Message *"), {
+        target: { value: "Manual adjustment" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Create transaction" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+      expect(pointWrites()).toHaveLength(1);
+
+      if (timing === "before") {
+        await act(async () => completeWrite());
+        expect(await screen.findByText("Point transaction created.")).toBeVisible();
+      }
+      act(() => onlineManager.setOnline(false));
+      view.rerender(scene(<PointsManager />));
+      if (timing === "after") {
+        expect(screen.getByText("50")).toBeVisible();
+        await act(async () => completeWrite());
+      }
+      expect(await screen.findByText("150")).toBeVisible();
+      expect(screen.queryByText("50")).toBeNull();
+      const otherRow = screen.getByRole("row", { name: /Another member/ });
+      expect(within(otherRow).getByText("17")).toBeVisible();
+
+      view.rerender(scene(<UserDetail userId={user.id} />));
+      expect(await screen.findByText("150")).toBeVisible();
+      expect(screen.queryByText("50")).toBeNull();
+    },
+  );
+
+  it("preserves the adjustment draft during a cold locale change and clears it on denial", async () => {
+    pointResponses(50);
+    const ledgerResponse = vi.mocked(apiEnvelope).getMockImplementation()!;
+    let denyLocaleRead!: (error: Error) => void;
+    const localeRead = new Promise<never>((_, reject) => {
+      denyLocaleRead = reject;
+    });
+    vi.mocked(apiEnvelope).mockImplementation(async (path, init, options) => {
+      if (path.includes("/points")) return ledgerResponse(path, init, options);
+      if (path.endsWith("?locale=vi")) return localeRead;
+      return { data: userDetail };
+    });
+    providers(
+      <>
+        <LanguageSwitcher />
+        <PointDetail userId={user.id} />
+      </>,
+    );
+    const message = await screen.findByLabelText("Message *");
+    const amount = screen.getByLabelText("Points");
+    fireEvent.change(message, { target: { value: "Draft adjustment" } });
+    fireEvent.change(amount, { target: { value: "125" } });
+
+    fireEvent.click(screen.getByRole("radio", { name: "VI" }));
+    await waitFor(() =>
+      expect(apiEnvelope).toHaveBeenCalledWith(
+        `admin/users/${user.id}?locale=vi`,
+        expect.anything(),
+      ),
+    );
+    expect(message).toHaveValue("Draft adjustment");
+    expect(message).toBeInTheDocument();
+    expect(amount).toHaveValue("125");
+    await act(async () => denyLocaleRead(Object.assign(new Error("forbidden"), { status: 403 })));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(message).not.toBeInTheDocument();
+    expect(amount).not.toBeInTheDocument();
   });
 
   it("removes adjustment controls when the target becomes protected before confirmation", async () => {

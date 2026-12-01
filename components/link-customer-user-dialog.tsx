@@ -49,7 +49,7 @@ export function LinkCustomerUserDialog({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const selectedUser = users?.find((user) => user.id === selectedId && !user.has_csa_customer);
+  const selectedUser = users?.find((user) => user.id === selectedId && !user.has_csa_membership);
   const preview = useQuery({
     queryKey: ["csa-customer-link-address", customerId, selectedUser?.id],
     enabled: Boolean(selectedUser),
@@ -64,7 +64,7 @@ export function LinkCustomerUserDialog({
   const previewAccount = checkingAddress || preview.error ? undefined : preview.data;
   const address = previewAccount?.shipping_address;
   const canLink = Boolean(
-    previewAccount && !previewAccount.has_csa_customer && address?.is_supported,
+    previewAccount && !previewAccount.has_csa_membership && address?.is_supported,
   );
   const { provinceName, wardName } = useAdministrativeUnitNames(
     address?.province_code ?? null,
@@ -232,12 +232,12 @@ export function LinkCustomerUserDialog({
         >
           {users.map((user) => (
             <label
-              className={`assignment-user ${selectedUser?.id === user.id ? "selected" : ""} ${user.has_csa_customer ? "disabled" : ""}`}
+              className={`assignment-user ${selectedUser?.id === user.id ? "selected" : ""} ${user.has_csa_membership ? "disabled" : ""}`}
               key={user.id}
             >
               <Radio
                 checked={selectedUser?.id === user.id}
-                disabled={busy || user.has_csa_customer}
+                disabled={busy || user.has_csa_membership}
                 name="link-user"
                 onChange={() => {
                   setError("");
@@ -252,7 +252,7 @@ export function LinkCustomerUserDialog({
                       {[user.email, userAccountPhone(user)].filter(Boolean).join(" · ") ||
                         t.users.emailMissing}
                     </small>
-                    {user.has_csa_customer && (
+                    {user.has_csa_membership && (
                       <small className="field-error">{t.csaCustomers.userExists}</small>
                     )}
                   </span>
@@ -294,12 +294,12 @@ export function LinkCustomerUserDialog({
       )}
       {previewAccount && (
         <>
-          {previewAccount.has_csa_customer && (
+          {previewAccount.has_csa_membership && (
             <Alert color="yellow" role="alert">
               {copy.userExists}
             </Alert>
           )}
-          {!previewAccount.has_csa_customer && !address?.is_supported && (
+          {!previewAccount.has_csa_membership && !address?.is_supported && (
             <Alert color="yellow" role="alert">
               {copy.shippingAddressUnavailable}
             </Alert>

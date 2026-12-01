@@ -77,11 +77,13 @@ export function PointLedger({
   const retire = useCallback(
     (caught: unknown) => {
       controls.retire();
-      historyRequest.current?.abort();
-      setItems(null);
-      setMeta(null);
-      setPendingTransaction(null);
-      setMessage("");
+      if (mounted.current) {
+        historyRequest.current?.abort();
+        setItems(null);
+        setMeta(null);
+        setPendingTransaction(null);
+        setMessage("");
+      }
       onAccessLost?.(caught);
     },
     [controls, onAccessLost],
@@ -181,16 +183,19 @@ export function PointLedger({
       ) {
         throw invalidApiResponse();
       }
-      if (!isCurrent() || !controls.settle(attempt, null) || !mounted.current) return;
-      setMessage("");
+      if (!isCurrent() || !controls.settle(attempt, null)) return;
       if (
         data?.transaction?.id === receipt.transaction_id &&
         Number.isSafeInteger(data.balance) &&
         data.balance >= 0
       ) {
-        setMeta((current) => (current ? { ...current, balance: data.balance } : current));
         onBalanceChange?.(data.balance);
+        if (mounted.current) {
+          setMeta((current) => (current ? { ...current, balance: data.balance } : current));
+        }
       }
+      if (!mounted.current) return;
+      setMessage("");
       setPendingTransaction(null);
       if (page === 1) load();
       else setPage(1);
@@ -205,11 +210,11 @@ export function PointLedger({
         !controls.settle(
           attempt,
           denied ? { phase: "retired" } : unknown ? { ...attempt, phase: "unknown" } : null,
-        ) ||
-        !mounted.current
+        )
       )
         return;
       if (denied) retire(caught);
+      if (!mounted.current) return;
       if (apiError?.message === "account_target_protected") {
         setTargetProtected(true);
         setPendingTransaction(null);
