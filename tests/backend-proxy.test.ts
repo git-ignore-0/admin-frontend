@@ -320,6 +320,7 @@ describe("admin backend proxy", () => {
     it.each([
       { suffix: [], tail: "?page=2&search=0912345678" },
       { suffix: [], tail: "?status=&has_csa_membership=false" },
+      { suffix: [], tail: "?has_csa_membership=true&include_csa=true&csa_status=frozen&locale=en" },
       { suffix: [userId], tail: `/${userId}?locale=en` },
       { suffix: [userId, "invited-users"], tail: `/${userId}/invited-users?page=2` },
       { suffix: [userId, "points"], tail: `/${userId}/points?page=3` },
@@ -1072,6 +1073,27 @@ describe("admin backend proxy", () => {
     expect(new Headers(upstream.mock.calls[0][1].headers).get("accept-language")).toBe("en");
   });
 
+  it.each(["group=history&page=2", "search=FB-100&page=1"])(
+    "forwards an exact membership owner read with %s",
+    async (query) => {
+      const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+      vi.stubGlobal("fetch", upstream);
+      const endpoint = `admin/memberships?user_id=${membershipId}&locale=en&${query}`;
+      const response = await GET(
+        pageRequest(`https://admin.example.test/api/backend/${endpoint}`),
+        {
+          params: Promise.resolve({ path: ["admin", "memberships"] }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(String(upstream.mock.calls[0][0])).toBe(
+        `https://auth.example.test/api/v1/${endpoint}`,
+      );
+    },
+  );
+
   it("forwards the status filter and pagination for the CSA round list", async () => {
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
     vi.stubGlobal("fetch", upstream);
@@ -1170,6 +1192,17 @@ describe("admin backend proxy", () => {
     { path: ["admin", "users", membershipId, "invited-users"], search: "?locale=en" },
     { path: ["admin", "users", "invalid", "invited-users"], search: "?page=1" },
     { path: ["admin", "users"], search: "?page=10001" },
+    { path: ["admin", "users"], search: "?locale=en" },
+    { path: ["admin", "users"], search: "?include_csa=true&include_csa=false" },
+    { path: ["admin", "users"], search: "?include_csa=true&csa_status=" },
+    {
+      path: ["admin", "users"],
+      search: "?has_csa_membership=false&include_csa=true&csa_status=frozen",
+    },
+    { path: ["admin", "memberships"], search: "?group=history" },
+    { path: ["admin", "memberships"], search: "?user_id=invalid" },
+    { path: ["admin", "memberships"], search: `?user_id=${membershipId}&user_id=${membershipId}` },
+    { path: ["admin", "memberships"], search: `?user_id=${membershipId}&group=invalid` },
     { path: ["admin", "users"], search: "?status=pending_activation" },
     { path: ["admin", "users"], search: "?has_csa_membership=false&has_csa_membership=true" },
     { path: ["admin", "csa-rounds"], search: "?page_size=20&page_size=20" },

@@ -335,7 +335,7 @@ describe("backend API target", () => {
     ).toBe(false);
     expect(isAllowedBackendRequest("POST", ["admin", "membership-usage", uuid, "undo"])).toBe(true);
     expect(isAllowedBackendRequest("POST", ["admin", "memberships"])).toBe(true);
-    expect(isAllowedBackendRequest("GET", ["admin", "memberships"])).toBe(false);
+    expect(isAllowedBackendRequest("GET", ["admin", "memberships"])).toBe(true);
     expect(isAllowedBackendRequest("POST", ["admin", "memberships", membershipId, "revoke"])).toBe(
       true,
     );
@@ -486,17 +486,18 @@ describe("backend API target", () => {
     ).toBe(false);
   });
 
-  it("allowlists only CSA customer collection, detail, and one-way linking", () => {
+  it("denies retired CSA Customer reads and writes", () => {
     const id = "24803641-2dce-4cac-8fc4-91e55f03e95f";
-    expect(isAllowedBackendRequest("GET", ["admin", "csa-customers"])).toBe(true);
-    expect(isAllowedBackendRequest("POST", ["admin", "csa-customers"])).toBe(true);
-    expect(isAllowedBackendRequest("PATCH", ["admin", "csa-customers", id])).toBe(false);
-    expect(isAllowedBackendRequest("DELETE", ["admin", "csa-customers", id])).toBe(false);
-    expect(isAllowedBackendRequest("POST", ["admin", "csa-customers", id, "link-user"])).toBe(true);
-    expect(isAllowedBackendRequest("POST", ["admin", "csa-customers", id, "unlink-user"])).toBe(
-      false,
-    );
-    expect(isAllowedBackendRequest("GET", ["admin", "csa-customers", "not-a-uuid"])).toBe(false);
+    for (const path of [
+      ["admin", "csa-customers"],
+      ["admin", "csa-customers", id],
+      ["admin", "csa-customers", "lookup"],
+      ["admin", "csa-customers", "from-user"],
+      ["admin", "csa-customers", id, "link-user"],
+    ]) {
+      expect(isAllowedBackendRequest("GET", path)).toBe(false);
+      expect(isAllowedBackendRequest("POST", path)).toBe(false);
+    }
   });
 
   it("allowlists only read access to the Auth administrative-unit source", () => {

@@ -16,7 +16,7 @@ import { ListToolbar } from "@/components/list-toolbar";
 import { Section, Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
-import type { CSARound, CSASelection, RoundParticipants } from "@/lib/csa-rounds";
+import type { CSARound, AdminCSASelection, RoundParticipants } from "@/lib/csa-rounds";
 import { csaRoundsCopy } from "@/lib/csa-rounds-copy";
 
 export function CSARoundParticipants({
@@ -42,7 +42,7 @@ export function CSARoundParticipants({
   reopenOpen?: boolean;
   onPage: (page: number) => void;
   onRefresh: () => void;
-  onReopen: (person: CSASelection) => void;
+  onReopen: (person: AdminCSASelection) => void;
 }) {
   const { locale, t } = useAdminI18n();
   const c = csaRoundsCopy(locale);
@@ -115,7 +115,7 @@ export function CSARoundParticipants({
                       setSelectedId(person.id);
                     }}
                   >
-                    {person.customer_name || c.customer}
+                    {person.user_name || c.customer}
                   </DataListRecordLink>
                 </Table.Td>
                 <Table.Td>

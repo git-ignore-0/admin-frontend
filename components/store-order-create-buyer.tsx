@@ -2,34 +2,27 @@
 
 import {
   Box,
-  Button,
-  Combobox,
   Divider,
   Group,
-  Loader,
   Radio,
-  ScrollArea,
   SimpleGrid,
   Skeleton,
   Stack,
   Text,
   TextInput,
   Title,
-  useCombobox,
   VisuallyHidden,
 } from "@mantine/core";
-import { useDebouncedValue } from "@mantine/hooks";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AddressFields, type useAddressFields } from "@/components/address-fields";
-import { Pagination } from "@/components/pagination";
+import { UserPicker } from "@/components/admin-user-picker";
 import { PhoneInput } from "@/components/phone-input";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import type { StoreOrderGuest, StoreOrderKind } from "@/lib/admin-store-order-api";
-import { userAccountPhone } from "@/lib/admin-users";
-import { useAdminUserDetail, useAdminUsersList } from "@/lib/admin-users-query";
+import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage } from "@/lib/client-error";
 import { formatVietnamPhone, normalizeVietnamPhone, type EditablePhone } from "@/lib/phone-number";
 import type { OrderBuyerType } from "@/lib/store-order-draft";
@@ -42,9 +35,6 @@ const buyerCopy = {
     buyerType: "Loại người nhận",
     user: "User hệ thống",
     guest: "Khách vãng lai",
-    searchUsers: "Tìm User",
-    selectedUser: "User đã chọn",
-    changeUser: "Đổi User",
     ineligible: "Tài khoản này không đủ điều kiện đặt hàng.",
     addressMissing: "Tài khoản chưa có địa chỉ và tên người nhận hợp lệ.",
   },
@@ -52,9 +42,6 @@ const buyerCopy = {
     buyerType: "Recipient type",
     user: "System user",
     guest: "Guest",
-    searchUsers: "Search users",
-    selectedUser: "Selected user",
-    changeUser: "Change user",
     ineligible: "This account is ineligible to place orders.",
     addressMissing: "This account needs a valid recipient name and shipping address.",
   },
@@ -197,218 +184,6 @@ export function StoreOrderBuyerFields({
         </>
       )}
     </Stack>
-  );
-}
-
-function UserPicker({
-  userId,
-  name,
-  onChange,
-  disabled,
-  error,
-}: {
-  userId: string | null;
-  name: string | undefined;
-  onChange: (userId: string | null) => void;
-  disabled: boolean;
-  error: string | undefined;
-}) {
-  const { locale, t } = useAdminI18n();
-  const copy = buyerCopy[locale];
-  const selectionLabelId = useId();
-  const selectionErrorId = useId();
-  const changeButton = useRef<HTMLButtonElement>(null);
-  const focusAfterChange = useRef<"selection" | "search" | null>(null);
-  const [input, setInput] = useState("");
-  const [search] = useDebouncedValue(input.trim(), 220);
-  const [page, setPage] = useState(1);
-  const combobox = useCombobox({ onDropdownClose: () => combobox.resetSelectedOption() });
-  const ready =
-    !userId && !disabled && combobox.dropdownOpened && Boolean(search) && search === input.trim();
-  const query = useAdminUsersList(
-    { search: ready ? search : "", status: "", page: ready ? page : 1 },
-    ready,
-  );
-  const data = ready && query.data;
-  const lastPage = data ? Math.max(1, Math.ceil(data.meta.total / data.meta.page_size)) : page;
-  const errorMessage = query.accessDenied
-    ? t.common.forbidden
-    : query.error
-      ? requestErrorMessage(query.error, t)
-      : query.waitingForConnection
-        ? t.users.offline
-        : "";
-  useEffect(() => {
-    if (page > lastPage) setPage(lastPage);
-  }, [lastPage, page]);
-  useLayoutEffect(() => {
-    if (userId && focusAfterChange.current === "selection") {
-      focusAfterChange.current = null;
-      changeButton.current?.focus();
-    } else if (!userId && focusAfterChange.current === "search") {
-      focusAfterChange.current = null;
-      combobox.targetRef.current?.focus();
-    }
-  }, [combobox, userId]);
-
-  if (userId) {
-    return (
-      <Group
-        role="group"
-        aria-labelledby={selectionLabelId}
-        gap="xs"
-        align="center"
-        justify="space-between"
-      >
-        <Stack gap={4} miw={0}>
-          <Text id={selectionLabelId} c="dimmed" size="sm">
-            {copy.selectedUser}
-          </Text>
-          <Box role="status">
-            {name && (
-              <Text fw={600} style={{ overflowWrap: "anywhere" }}>
-                {name}
-              </Text>
-            )}
-          </Box>
-          {error && (
-            <Text id={selectionErrorId} size="sm" c="danger" role="alert">
-              {error}
-            </Text>
-          )}
-        </Stack>
-        <Button
-          ref={changeButton}
-          type="button"
-          variant="default"
-          size="compact-sm"
-          disabled={disabled}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? selectionErrorId : undefined}
-          onClick={() => {
-            focusAfterChange.current = "search";
-            onChange(null);
-          }}
-        >
-          {copy.changeUser}
-        </Button>
-      </Group>
-    );
-  }
-
-  return (
-    <Box
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) combobox.closeDropdown();
-      }}
-    >
-      <Combobox
-        store={combobox}
-        withinPortal={false}
-        onOptionSubmit={(id) => {
-          if (!ready || errorMessage || !data || page > lastPage) return;
-          if (!data.data.some((user) => user.id === id)) return;
-          focusAfterChange.current = "selection";
-          onChange(id);
-          setInput("");
-          setPage(1);
-          combobox.closeDropdown();
-        }}
-      >
-        <Combobox.Target withExpandedAttribute>
-          <TextInput
-            role="combobox"
-            aria-autocomplete="list"
-            required
-            label={copy.searchUsers}
-            placeholder={t.users.searchPlaceholder}
-            disabled={disabled}
-            error={error}
-            value={input}
-            onFocus={() => !disabled && combobox.openDropdown()}
-            onClick={() => !disabled && combobox.openDropdown()}
-            onChange={(event) => {
-              setInput(event.currentTarget.value);
-              setPage(1);
-              combobox.resetSelectedOption();
-              combobox.openDropdown();
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.preventDefault();
-            }}
-            rightSection={ready && query.isFetching ? <Loader size="xs" /> : <Combobox.Chevron />}
-            rightSectionPointerEvents="none"
-          />
-        </Combobox.Target>
-        {!disabled && (
-          <Combobox.Dropdown>
-            <Combobox.Options
-              aria-label={t.users.searchLabel}
-              aria-busy={ready && query.isFetching}
-            >
-              <ScrollArea.Autosize mah={232} type="auto" offsetScrollbars>
-                {data &&
-                  !errorMessage &&
-                  page <= lastPage &&
-                  data.data.map((user) => {
-                    const contact = [user.email, userAccountPhone(user)]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <Combobox.Option key={user.id} value={user.id}>
-                        <Text fw={600}>{user.name}</Text>
-                        {contact && (
-                          <Text c="dimmed" size="sm">
-                            {contact}
-                          </Text>
-                        )}
-                      </Combobox.Option>
-                    );
-                  })}
-                {!input.trim() && <Combobox.Empty>{t.users.searchLabel}</Combobox.Empty>}
-                {input.trim() && (!ready || (query.isFetching && !data)) && (
-                  <Combobox.Empty role="status">{t.users.searching}</Combobox.Empty>
-                )}
-                {data && !errorMessage && !query.isFetching && !data.data.length && (
-                  <Combobox.Empty>{t.users.noMatches}</Combobox.Empty>
-                )}
-              </ScrollArea.Autosize>
-            </Combobox.Options>
-            {ready && errorMessage && (
-              <RecoveryAlert
-                message={errorMessage}
-                retryLabel={t.common.retry}
-                loading={query.isFetching}
-                onRetry={() => void query.refetch()}
-              />
-            )}
-            {data && !errorMessage && page <= lastPage && lastPage > 1 && (
-              <>
-                <Divider />
-                <Box p="xs">
-                  <Pagination
-                    page={page}
-                    total={data.meta.total}
-                    pageSize={data.meta.page_size}
-                    onPage={(next) => {
-                      combobox.focusTarget();
-                      combobox.resetSelectedOption();
-                      setPage(next);
-                    }}
-                    disabled={query.isFetching}
-                    previousLabel={t.common.previous}
-                    nextLabel={t.common.next}
-                    summary={t.common.pagination}
-                    resultCountLabel={t.common.resultCount}
-                    resultCountSingularLabel={t.common.resultCountSingular}
-                  />
-                </Box>
-              </>
-            )}
-          </Combobox.Dropdown>
-        )}
-      </Combobox>
-    </Box>
   );
 }
 

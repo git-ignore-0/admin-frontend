@@ -145,16 +145,10 @@ const user = {
 
 const membership: AdminMembership = {
   id: "87703641-2dce-4cac-8fc4-91e55f03e95f",
-  customer_id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
   user_id: user.id,
   package_id: packageItem.id,
   price_option_id: activeOption.id,
-  customer: {
-    id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
-    name: user.name,
-    phone: user.phone,
-    user: { id: user.id, name: user.name, email: user.email },
-  },
+  user,
   status: "active",
   package_name: packageItem.name,
   package_description: packageItem.description,
@@ -877,6 +871,8 @@ describe("Membership detail snapshots and usage regressions", () => {
       available_locales: ["vi", "en"],
     };
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active",
@@ -937,6 +933,8 @@ describe("Membership detail snapshots and usage regressions", () => {
       remaining_amount: "3500000",
     };
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "revoked",
@@ -1014,6 +1012,8 @@ describe("Membership detail snapshots and usage regressions", () => {
 
   it("loads and renders the current contract with only its available PDF locales", async () => {
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active" as const,
@@ -1108,6 +1108,8 @@ describe("Membership detail snapshots and usage regressions", () => {
 
   it("shows a localized error when the current contract PDF is unavailable", async () => {
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active" as const,
@@ -1136,7 +1138,7 @@ describe("Membership detail snapshots and usage regressions", () => {
     expect(await screen.findByText("FB-2026-0001")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "CSA customers" })).toHaveAttribute(
       "href",
-      `/csa-customers/${membership.customer_id}`,
+      `/csa-customers/${membership.user_id}`,
     );
     expect(screen.queryByRole("heading", { name: "Customer" })).toBeNull();
     expect(screen.queryByText(user.name)).toBeNull();

@@ -124,7 +124,7 @@ export function adminNavigation(t: AdminDictionary): readonly AdminNavigationSec
           href: "/csa-customers",
           label: t.common.csaCustomers,
           icon: "users",
-          childScreens: { new: t.csaCustomers.createTitle, record: t.csaCustomers.profile },
+          childScreens: { record: t.csaCustomers.profile },
         },
         {
           href: "/membership-catalog/packages",

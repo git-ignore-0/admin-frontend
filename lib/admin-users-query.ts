@@ -13,6 +13,7 @@ import { useCallback } from "react";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
+  requireAdminCsaSummary,
   requireAdminUserDetail,
   requireAdminUserRecord,
   requireInvitedUserRecord,
@@ -20,19 +21,26 @@ import {
 import { requirePaginatedList } from "@/lib/api-response";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope } from "@/lib/client-api";
-import { isProtectedDataError, type ClientApiError } from "@/lib/client-error";
+import { fetchAdminUserMemberships, type MembershipGroup } from "@/lib/csa-customers-query";
+import { invalidApiResponse, isProtectedDataError, type ClientApiError } from "@/lib/client-error";
 import { adminUserStatuses } from "@/lib/types";
 import type {
   AdminUserDetail,
   AdminUserListItem,
   AdminUserStatus,
   InvitedAdminUser,
+  MembershipStatus,
   PaginationMeta,
   UserShippingAddress,
 } from "@/lib/types";
 
 export { adminUserStatuses } from "@/lib/types";
 type ListContext = { search: string; status: AdminUserStatus | ""; page: number };
+type ListQuery = Omit<ListContext, "status"> & {
+  status?: AdminUserStatus | "";
+  hasMembership?: boolean;
+  csa?: { locale: AdminLocale; status: MembershipStatus | "" };
+};
 type SearchReader = Pick<URLSearchParams, "get">;
 const usersKey = ["users"] as const;
 const listKey = [...usersKey, "list"] as const;
@@ -77,14 +85,30 @@ export function adminUserHref(id: string, context: ListContext) {
 }
 
 export async function fetchAdminUsers(
-  { page, search, status = "" }: { page: number; search: string; status?: AdminUserStatus | "" },
+  { page, search, status = "", hasMembership, csa }: ListQuery,
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ page: String(page), search });
   if (status) params.set("status", status);
+  if (hasMembership !== undefined) params.set("has_csa_membership", String(hasMembership));
+  if (csa) {
+    params.set("include_csa", "true");
+    params.set("locale", csa.locale);
+    if (csa.status) params.set("csa_status", csa.status);
+  }
   return requirePaginatedList(
     await apiEnvelope<AdminUserListItem[], PaginationMeta>(`admin/users?${params}`, { signal }),
-    requireAdminUserRecord,
+    (user) => {
+      requireAdminUserRecord(user);
+      if (hasMembership !== undefined && user.has_csa_membership !== hasMembership)
+        throw invalidApiResponse();
+      if (hasMembership !== undefined && status && user.status !== status)
+        throw invalidApiResponse();
+      if (csa) {
+        requireAdminCsaSummary(user.csa_summary, user.has_csa_membership);
+        if (csa.status && user.csa_summary?.status !== csa.status) throw invalidApiResponse();
+      }
+    },
     page,
   );
 }
@@ -169,7 +193,7 @@ function useAdminUsersRead<T>(
   };
 }
 
-export function useAdminUsersList(context: ListContext, enabled = true) {
+export function useAdminUsersList(context: ListQuery, enabled = true) {
   return useAdminUsersRead(
     [...listKey, context],
     enabled ? (signal) => fetchAdminUsers(context, signal) : null,
@@ -232,6 +256,18 @@ export function useAdminUserDetail(userId: string | null, locale: AdminLocale) {
     ...query,
     data: query.data ?? retainedDetail,
     retireAccess,
+    readCurrentData() {
+      if (!id || !hasCurrentAccess()) return undefined;
+      const state = client.getQueryState<UsersCache<Detail>>([...userKey(id), locale]);
+      if (state?.error || state?.fetchStatus !== "idle") return undefined;
+      return currentUsersSnapshot(state.data, revision)?.payload.data;
+    },
+    async refreshData() {
+      const latest = await query.refetch({ cancelRefetch: false });
+      if (latest.error) throw latest.error;
+      const snapshot = currentUsersSnapshot(latest.data, revision);
+      return hasCurrentAccess() ? snapshot?.payload.data : undefined;
+    },
     applyShippingAddress(saved: UserShippingAddress, expectedVersion: string | null) {
       if (!id || !hasCurrentAccess()) return;
       const filters = { queryKey: userKey(id) };
@@ -314,4 +350,71 @@ export function useRefreshAdminUsers() {
       ...(id ? [client.invalidateQueries({ queryKey: userKey(id) })] : []),
     ]);
   };
+}
+
+const membershipKey = (id: string | null) => [...usersKey, "memberships", id] as const;
+
+export function useAdminUserMemberships(
+  userId: string | null,
+  locale: AdminLocale,
+  group: MembershipGroup,
+  page: number,
+  enabled: boolean,
+) {
+  const id = userId && UUID_PATH_SEGMENT.test(userId) ? userId.toLowerCase() : null;
+  const key = [...membershipKey(id), locale, group, page];
+  const query = useAdminUsersRead(
+    key,
+    enabled && id
+      ? (signal) => fetchAdminUserMemberships(id, locale, page, group, undefined, signal)
+      : null,
+  );
+  return {
+    ...query,
+    async refreshSuggestedStartDate() {
+      const latest = await query.refetch({ cancelRefetch: false });
+      if (latest.error) throw latest.error;
+      return currentUsersSnapshot(latest.data, query.accessRevision)?.payload.meta
+        .next_available_start_date;
+    },
+  };
+}
+
+export async function refreshAdminMembershipOwner(
+  client: QueryClient,
+  userId: string,
+  historyMayHaveChanged = true,
+) {
+  const id = userId.toLowerCase();
+  const listHashes = new Set(
+    client
+      .getQueryCache()
+      .findAll({
+        queryKey: listKey,
+        predicate: ({ queryKey, state }) => {
+          const context = queryKey[listKey.length] as ListQuery | undefined;
+          if (!context) return false;
+          if (context.csa || (historyMayHaveChanged && context.hasMembership !== undefined))
+            return true;
+          if (!historyMayHaveChanged) return false;
+          const cached = state.data as
+            UsersCache<Awaited<ReturnType<typeof fetchAdminUsers>>> | undefined;
+          return (
+            state.fetchStatus !== "idle" ||
+            Boolean(
+              cached && "payload" in cached && cached.payload.data.some((user) => user.id === id),
+            )
+          );
+        },
+      })
+      .map(({ queryHash }) => queryHash),
+  );
+  const filters: QueryFilters[] = [
+    { queryKey: userKey(id) },
+    { queryKey: membershipKey(id) },
+    { queryKey: listKey, predicate: ({ queryHash }) => listHashes.has(queryHash) },
+  ];
+  // Invalidation alone can reuse a pending fetch when the cache has no data yet.
+  await Promise.all(filters.map((filter) => client.cancelQueries(filter)));
+  await Promise.all(filters.map((filter) => client.invalidateQueries(filter)));
 }

@@ -443,34 +443,6 @@
     width: 100%;
   }
 }
-.assignment-user-results {
-  display: grid;
-  gap: 8px;
-  margin-top: 16px;
-}
-.assignment-user {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  cursor: pointer;
-}
-.assignment-user.selected {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-}
-.assignment-user.disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-.assignment-user span,
-.assignment-user small {
-  display: block;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 680px) {
   .price-option-grid {
     grid-template-columns: minmax(0, 1fr) 44px;

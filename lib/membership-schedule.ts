@@ -1,5 +1,3 @@
-import type { AdminMembership } from "@/lib/types";
-
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function parseDateOnly(value: string): Date | null {
@@ -25,20 +23,4 @@ export function addMonthsToDate(value: string, months: number): string | null {
   const month = ((targetMonth % 12) + 12) % 12;
   const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   return toDateOnly(new Date(Date.UTC(year, month, Math.min(source.getUTCDate(), lastDay))));
-}
-
-export function suggestedMembershipStart(memberships: AdminMembership[], today: string): string {
-  return memberships
-    .filter((item) => item.status !== "revoked" && item.end_date > today)
-    .reduce((latest, item) => (item.end_date > latest ? item.end_date : latest), today);
-}
-
-export function membershipWouldOverlap(
-  memberships: AdminMembership[],
-  startDate: string,
-  endDate: string,
-) {
-  return memberships.some(
-    (item) => item.status !== "revoked" && item.start_date < endDate && item.end_date > startDate,
-  );
 }

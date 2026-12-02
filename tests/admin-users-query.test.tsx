@@ -8,17 +8,15 @@ import {
   adminUsersListHref,
   fetchAdminUsers,
   readAdminUsersListContext,
+  refreshAdminMembershipOwner,
   useAdminInvitedUsers,
   useAdminUserDetail,
   useAdminUsersList,
   useAdminUsersMutationAccess,
 } from "@/lib/admin-users-query";
-import {
-  requireAccountSearchRecord,
-  requireAdminUserRecord,
-  requireInvitedUserRecord,
-} from "@/lib/admin-users";
+import { requireAdminUserRecord, requireInvitedUserRecord } from "@/lib/admin-users";
 import { adminUserStatuses, type AdminUserListItem, type InvitedAdminUser } from "@/lib/types";
+import { deferred } from "./deferred";
 
 const user = {
   id: "58cbea40-4749-4400-9fa3-188de573abaf",
@@ -57,24 +55,20 @@ it("uses exactly the four Core account statuses", () => {
 });
 
 it.each(["active", "suspended", "deletion_requested", "anonymized"] as const)(
-  "accepts %s in list, invited and account-search records",
+  "accepts %s in list and invited records",
   (status) => {
     const record = { ...user, status, phone: "0912345678", referred_at: "2026-07-20T00:00:00Z" };
     expect(() => requireAdminUserRecord(record)).not.toThrow();
-    expect(() => requireAccountSearchRecord(record)).not.toThrow();
     expect(() => requireInvitedUserRecord(record)).not.toThrow();
     expect(readAdminUsersListContext(new URLSearchParams({ status })).status).toBe(status);
   },
 );
 
 it.each(["pending_activation", "external_review", "", null, 1])(
-  "rejects unsupported status %j in list, invited and account-search records",
+  "rejects unsupported status %j in list and invited records",
   (status) => {
     const record = { ...user, status, phone: "0912345678", referred_at: "2026-07-20T00:00:00Z" };
     expect(() => requireAdminUserRecord(record as AdminUserListItem)).toThrow("invalid_response");
-    expect(() => requireAccountSearchRecord(record as AdminUserListItem)).toThrow(
-      "invalid_response",
-    );
     expect(() => requireInvitedUserRecord(record as InvitedAdminUser)).toThrow("invalid_response");
   },
 );
@@ -93,6 +87,34 @@ it("normalizes an old pending bookmark before fetching and keeps search and page
   await fetchAdminUsers(context);
   expect(fetcher.mock.calls[0]?.[0]).toBe("/api/backend/admin/users?page=3&search=garden");
   expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("replaces a cold Users list read that started before the membership write", async () => {
+  const stale = deferred<Response>();
+  const updated = { ...user, has_csa_membership: true };
+  const fetcher = vi
+    .fn<(path: string, init?: RequestInit) => Promise<Response>>()
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(Response.json({ data: [updated], meta }));
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(
+    () => ({
+      client: useQueryClient(),
+      list: useAdminUsersList({ search: "", status: "", page: 1 }),
+    }),
+    { wrapper: AdminQueryProvider },
+  );
+
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  expect(result.current.list.data).toBeUndefined();
+  const staleSignal = fetcher.mock.calls[0]?.[1]?.signal;
+  expect(staleSignal).toBeDefined();
+  await act(async () => refreshAdminMembershipOwner(result.current.client, user.id));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(staleSignal?.aborted).toBe(true);
+  await waitFor(() => expect(result.current.list.data?.data).toEqual([updated]));
+  await act(async () => stale.resolve(Response.json({ data: [user], meta })));
+  expect(result.current.list.data?.data).toEqual([updated]);
 });
 
 it("discards the Users list and detail caches on denial and drops a late detail response", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Accordion,
   Button,
   Drawer,
   Paper,
@@ -11,66 +12,53 @@ import {
   getDefaultZIndex,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
-import {
-  useAdminRecordScope,
-  useIsAdminQueryScopeCurrent,
-} from "@/components/admin-query-provider";
 import { CustomerMembershipCard } from "@/components/customer-membership-card";
-import { LinkCustomerUserDialog } from "@/components/link-customer-user-dialog";
-import { DataState, Section, Status } from "@/components/nfv-controls";
+import { DetailBackLink } from "@/components/detail-back-link";
+import { DataState, Section } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { recordDetailDrawer } from "@/components/record-detail-drawer";
 import { RecoveryAlert } from "@/components/recovery-alert";
-import { useToast } from "@/components/toast-provider";
-import { api } from "@/lib/client-api";
-import { isProtectedDataError, requestErrorMessage, type ClientApiError } from "@/lib/client-error";
+import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
+import { useAdminUserDetail, useAdminUserMemberships } from "@/lib/admin-users-query";
+import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
+import { Pagination } from "@/components/pagination";
 import {
   csaCustomerAssignmentHref,
-  csaCustomerDetailKey,
   csaCustomerHref,
-  csaCustomerListKey,
   csaCustomerPath,
   readCsaCustomerListContext,
-  requireCSACustomer,
-  retireCSACustomers,
+  type CustomerListContext,
 } from "@/lib/csa-customers-query";
-import { formatVietnamPhone } from "@/lib/phone-number";
-import type { CSACustomer } from "@/lib/types";
+import { userAccountPhone } from "@/lib/admin-users";
 import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 
 const drawerZIndex = getDefaultZIndex("modal") - 1;
 const longText = { overflowWrap: "anywhere" } as const;
+const emptyField = (
+  <Text size="sm" c="dimmed">
+    —
+  </Text>
+);
 
 export function CSACustomerDetail({
-  customerId,
+  userId,
   intercepted = false,
 }: {
-  customerId: string;
+  userId: string;
   intercepted?: boolean;
 }) {
-  return <CustomerDetailView key={customerId} customerId={customerId} intercepted={intercepted} />;
+  return <CustomerDetailView key={userId} userId={userId} intercepted={intercepted} />;
 }
 
-function CustomerDetailView({
-  customerId,
-  intercepted,
-}: {
-  customerId: string;
-  intercepted: boolean;
-}) {
+function CustomerDetailView({ userId, intercepted }: { userId: string; intercepted: boolean }) {
   const { locale, t } = useAdminI18n();
   const copy = t.csaCustomers;
-  const toast = useToast();
-  const client = useQueryClient();
-  const isQueryScopeCurrent = useIsAdminQueryScopeCurrent();
-  const recordScope = useAdminRecordScope(customerId);
   const router = useRouter();
   const params = useSearchParams();
   const listContext = readCsaCustomerListContext(params ?? new URLSearchParams());
@@ -79,38 +67,36 @@ function CustomerDetailView({
   const drawer = intercepted && !mobile;
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const drawerCloseRef = useRef<HTMLButtonElement>(null);
-  const linkButtonRef = useRef<HTMLButtonElement>(null);
-  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
-  const detailKey = csaCustomerDetailKey(customerId);
-  const detail = useQuery<CSACustomer | null, ClientApiError>({
-    queryKey: detailKey,
-    queryFn: async ({ signal }) => {
-      try {
-        const row = await api<CSACustomer>(
-          `admin/csa-customers/${encodeURIComponent(customerId)}`,
-          { signal },
-        );
-        signal.throwIfAborted();
-        return requireCSACustomer(row, customerId);
-      } catch (caught) {
-        if (!signal.aborted && isQueryScopeCurrent() && isProtectedDataError(caught)) {
-          retireCSACustomers(client, detailKey);
-        }
-        throw caught;
-      }
-    },
-  });
-  const detailUnavailable = Boolean(
-    isProtectedDataError(detail.error) || detail.error?.status === 404,
-  );
-  const item = detailUnavailable ? undefined : (detail.data ?? undefined);
-  const linkDialogActive = linkDialogOpen && item !== undefined && !item.user;
-  const { provinceName, wardName } = useAdministrativeUnitNames(
-    item?.province_code ?? null,
-    item?.ward_code ?? null,
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const detail = useAdminUserDetail(userId, locale);
+  const validId = UUID_PATH_SEGMENT.test(userId);
+  const user =
+    (detail.error as ClientApiError | null)?.status === 404 ? undefined : detail.data?.data;
+  const item = user?.has_csa_membership ? user : undefined;
+  const address = item?.shipping_address;
+  const location = useAdministrativeUnitNames(
+    address?.province_code ?? null,
+    address?.ward_code ?? null,
     locale,
   );
+  const locality = [
+    location.wardName ?? address?.ward_code,
+    location.provinceName ?? address?.province_code,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const canAssign =
+    item?.status === "active" &&
+    !detail.error &&
+    !detail.isFetching &&
+    !detail.waitingForConnection;
+  const error = detail.accessDenied
+    ? t.common.forbidden
+    : detail.error
+      ? requestErrorMessage(detail.error, t)
+      : detail.waitingForConnection
+        ? t.users.offline
+        : "";
   const breadcrumbs = useMemo(
     () => [{ label: copy.title, href: backHref }, { label: item?.name || copy.profile }],
     [backHref, copy.profile, copy.title, item?.name],
@@ -119,18 +105,10 @@ function CustomerDetailView({
   useEffect(() => {
     if (!drawer) headingRef.current?.focus({ preventScroll: !intercepted });
   }, [drawer, intercepted]);
-  useEffect(() => {
-    if (detailUnavailable) setLinkDialogOpen(false);
-  }, [detailUnavailable]);
-
-  function closeDetail() {
-    if (!linkDialogActive) router.back();
-  }
-
   const title = item?.name || copy.profile;
-  const recovery = detail.error && (
+  const recovery = error && (
     <RecoveryAlert
-      message={requestErrorMessage(detail.error, t)}
+      message={error}
       retryLabel={t.common.retry}
       onRetry={() => void detail.refetch({ cancelRefetch: false })}
       loading={detail.isFetching}
@@ -139,72 +117,108 @@ function CustomerDetailView({
   const content = item ? (
     <Stack gap="md">
       {recovery}
+      <Section compactTitle title={copy.accountInformation}>
+        <RecordDetailFields>
+          <RecordDetailField label={copy.name}>{item.name}</RecordDetailField>
+          <RecordDetailField label={t.users.email}>{item.email || emptyField}</RecordDetailField>
+          <RecordDetailField label={copy.phone}>
+            {userAccountPhone(item) || emptyField}
+          </RecordDetailField>
+        </RecordDetailFields>
+      </Section>
       <Section
-        title={copy.accountInformation}
+        compactTitle
+        title={copy.ongoing}
         actions={
-          !item.user && (
-            <Button ref={linkButtonRef} variant="default" onClick={() => setLinkDialogOpen(true)}>
-              {copy.linkUser}
+          item.status === "active" && (
+            <Button
+              component={AdminNavigationLink}
+              href={csaCustomerAssignmentHref(listContext, item.id)}
+              data-disabled={!canAssign || undefined}
+              aria-disabled={!canAssign || undefined}
+              onClick={(event) => {
+                if (!canAssign) event.preventDefault();
+              }}
+              onAuxClick={(event) => {
+                if (!canAssign) event.preventDefault();
+              }}
+            >
+              {copy.assignAdditional}
             </Button>
           )
         }
       >
+        <MembershipGroup userId={item.id} group="ongoing" context={listContext} />
+      </Section>
+      <Paper withBorder p="md">
+        <Accordion
+          order={2}
+          value={historyOpen ? "history" : null}
+          onChange={(value) => setHistoryOpen(value === "history")}
+          styles={{
+            item: { borderBottom: 0 },
+            label: {
+              paddingBlock: "var(--mantine-spacing-xs)",
+              color: "var(--heading)",
+              fontSize: "var(--mantine-font-size-md)",
+              fontWeight: 600,
+            },
+            content: { padding: 0 },
+          }}
+        >
+          <Accordion.Item value="history">
+            <Accordion.Control px={0} bdrs="md">
+              {copy.membershipHistory}
+            </Accordion.Control>
+            <Accordion.Panel>
+              <MembershipGroup
+                userId={item.id}
+                group="history"
+                context={listContext}
+                enabled={historyOpen}
+              />
+            </Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
+      </Paper>
+      <Section compactTitle title={t.users.details}>
         <RecordDetailFields>
-          <RecordDetailField label={copy.name}>{item.user?.name || item.name}</RecordDetailField>
-          <RecordDetailField label="Email">{item.user?.email}</RecordDetailField>
-          <RecordDetailField label={copy.phone}>{formatVietnamPhone(item.phone)}</RecordDetailField>
-          <RecordDetailField label={copy.websiteAccount}>
-            <Status
-              domain="account-link"
-              status={item.user ? "linked" : "managed"}
-              label={item.user ? copy.linkedAccount : copy.unlinkedAccount}
-            />
+          <RecordDetailField label={t.users.shippingAddress.title}>
+            {address ? (
+              <Stack gap={4}>
+                <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
+                  {address.address}
+                </Text>
+                {locality && (
+                  <Text size="sm" c="dimmed">
+                    {locality}
+                  </Text>
+                )}
+              </Stack>
+            ) : (
+              <Text size="sm" c="dimmed">
+                {t.users.shippingAddress.empty}
+              </Text>
+            )}
           </RecordDetailField>
-          <RecordDetailField label={copy.province}>{provinceName}</RecordDetailField>
-          <RecordDetailField label={copy.ward}>{wardName}</RecordDetailField>
-          <RecordDetailField label={copy.deliveryAddress}>{item.address}</RecordDetailField>
-          {item.note && (
-            <RecordDetailField label={copy.note}>
-              <Text component="span" inherit style={{ whiteSpace: "pre-wrap" }}>
+          <RecordDetailField label={copy.note}>
+            {item.note.trim() ? (
+              <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
                 {item.note}
               </Text>
-            </RecordDetailField>
-          )}
+            ) : (
+              emptyField
+            )}
+          </RecordDetailField>
         </RecordDetailFields>
       </Section>
-      <Section
-        title={copy.membershipHistory}
-        actions={
-          <Button
-            component={AdminNavigationLink}
-            href={csaCustomerAssignmentHref(listContext, item.id)}
-          >
-            {copy.assignPackage}
-          </Button>
-        }
-      >
-        {item.memberships?.length ? (
-          <Stack gap="xs">
-            {[...item.memberships]
-              .sort((left, right) => {
-                const leftDate = Date.parse(left.start_date);
-                const rightDate = Date.parse(right.start_date);
-                return (
-                  (Number.isFinite(rightDate) ? rightDate : -Infinity) -
-                  (Number.isFinite(leftDate) ? leftDate : -Infinity)
-                );
-              })
-              .map((membership) => (
-                <CustomerMembershipCard key={membership.id} item={membership} t={t} />
-              ))}
-          </Stack>
-        ) : (
-          <DataState kind="empty" title={copy.noHistory} />
-        )}
-      </Section>
     </Stack>
+  ) : !validId || (detail.error as ClientApiError | null)?.status === 404 ? (
+    <DataState kind="empty" title={copy.invalidRecord} />
   ) : recovery ? (
     recovery
+  ) : user ? (
+    <DataState kind="empty" title={copy.noHistory} />
   ) : (
     <Paper component="section" p="md" aria-busy="true">
       <VisuallyHidden role="status">{copy.detailLoading}</VisuallyHidden>
@@ -219,7 +233,7 @@ function CustomerDetailView({
   return (
     <>
       <AdminBreadcrumbForRoute
-        pathname={`${csaCustomerPath}/${encodeURIComponent(customerId)}`}
+        pathname={`${csaCustomerPath}/${encodeURIComponent(userId)}`}
         search={params?.toString()}
         items={breadcrumbs}
       />
@@ -227,73 +241,101 @@ function CustomerDetailView({
         <Drawer.Root
           {...recordDetailDrawer.root}
           opened
-          onClose={closeDetail}
+          onClose={() => router.back()}
           zIndex={drawerZIndex}
           returnFocus={false}
-          trapFocus={!linkDialogActive}
-          closeOnEscape={!linkDialogActive}
-          closeOnClickOutside={!linkDialogActive}
         >
           <Drawer.Overlay />
-          <Drawer.Content
-            inert={linkDialogActive || undefined}
-            aria-hidden={linkDialogActive || undefined}
-          >
+          <Drawer.Content>
             <Drawer.Header>
               <Drawer.Title style={longText}>{title}</Drawer.Title>
               <Drawer.CloseButton
                 {...recordDetailDrawer.closeButton}
                 aria-label={t.common.close}
-                ref={drawerCloseRef}
                 data-autofocus
-                disabled={linkDialogActive}
               />
             </Drawer.Header>
             <Drawer.Body>{content}</Drawer.Body>
           </Drawer.Content>
         </Drawer.Root>
       ) : (
-        <Stack
-          component="article"
-          gap="md"
-          inert={linkDialogActive || undefined}
-          aria-labelledby={headingId}
-        >
+        <Stack component="article" gap="md" aria-labelledby={headingId}>
           <VisuallyHidden component="h1" id={headingId} ref={headingRef} tabIndex={-1}>
             {title}
           </VisuallyHidden>
+          {intercepted && <DetailBackLink href={backHref} label={copy.back} />}
           {content}
         </Stack>
       )}
-      {linkDialogActive && (
-        <LinkCustomerUserDialog
-          customerId={customerId}
-          currentAddress={item.address}
-          currentLocality={[wardName ?? item.ward_code, provinceName ?? item.province_code]
-            .filter(Boolean)
-            .join(", ")}
-          fallbackFocusRef={drawer ? drawerCloseRef : headingRef}
-          returnFocusRef={linkButtonRef}
-          onCancel={() => setLinkDialogOpen(false)}
-          onConflict={() => detail.refetch()}
-          onLinked={async (customer) => {
-            const current = recordScope.capture();
-            if (!current() || !client.getQueryData(detailKey)) return;
-            // A detail refresh started before the link can still return a managed customer.
-            await client.cancelQueries({ queryKey: detailKey, exact: true });
-            if (!current() || !client.getQueryData(detailKey)) return;
-            requireCSACustomer(customer, customerId);
-            client.setQueryData<CSACustomer>(detailKey, (record) => ({
-              ...customer,
-              memberships: customer.memberships ?? record?.memberships,
-              note: customer.note ?? record?.note,
-            }));
-            void client.invalidateQueries({ queryKey: csaCustomerListKey });
-            setLinkDialogOpen(false);
-            toast(copy.linkedSuccess);
-          }}
+    </>
+  );
+}
+
+function MembershipGroup({
+  userId,
+  group,
+  context,
+  enabled = true,
+}: {
+  userId: string;
+  group: "ongoing" | "history";
+  context: CustomerListContext;
+  enabled?: boolean;
+}) {
+  const { locale, t } = useAdminI18n();
+  const [page, setPage] = useState(1);
+  const query = useAdminUserMemberships(enabled ? userId : null, locale, group, page, enabled);
+  const meta = query.data?.meta;
+  useEffect(() => {
+    if (!meta) return;
+    const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
+    if (page > lastPage) setPage(lastPage);
+  }, [meta, page]);
+  if (!enabled) return null;
+  const error = query.accessDenied
+    ? t.common.forbidden
+    : query.error
+      ? requestErrorMessage(query.error, t)
+      : query.waitingForConnection
+        ? t.users.offline
+        : "";
+  const pageData = (query.error as ClientApiError | null)?.status === 404 ? undefined : query.data;
+  const recovery = error && (
+    <RecoveryAlert
+      message={error}
+      retryLabel={t.common.retry}
+      loading={query.isFetching}
+      onRetry={() => void query.refetch({ cancelRefetch: false })}
+    />
+  );
+  if (!pageData) {
+    return recovery || <DataState kind="loading" title={t.csaCustomers.detailLoading} />;
+  }
+  return (
+    <Stack gap="xs" mt="xs">
+      {recovery}
+      {pageData.data.length ? (
+        pageData.data.map((membership) => (
+          <CustomerMembershipCard key={membership.id} item={membership} t={t} context={context} />
+        ))
+      ) : (
+        <DataState
+          kind="empty"
+          title={group === "ongoing" ? t.csaCustomers.noOngoing : t.csaCustomers.noHistory}
         />
       )}
-    </>
+      {meta && meta.total > meta.page_size && (
+        <Pagination
+          page={meta.page}
+          pageSize={meta.page_size}
+          total={meta.total}
+          onPage={setPage}
+          disabled={query.isFetching}
+          previousLabel={t.common.previous}
+          nextLabel={t.common.next}
+          summary={t.common.pagination}
+        />
+      )}
+    </Stack>
   );
 }

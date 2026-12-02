@@ -85,7 +85,8 @@ export type StoreProductDetail = StoreProduct & {
   version: number;
 };
 
-export type MembershipStatus = "scheduled" | "active" | "frozen" | "ended" | "revoked";
+export const membershipStatuses = ["active", "frozen", "scheduled", "ended", "revoked"] as const;
+export type MembershipStatus = (typeof membershipStatuses)[number];
 export type MembershipQuotaPolicy = "expire" | "rollover";
 
 export type WebsiteAccount = {
@@ -93,40 +94,6 @@ export type WebsiteAccount = {
   name: string;
   email: string | null;
 };
-
-export type CSACustomerStatus = "active" | "scheduled" | "history_only" | "new";
-
-export type CSAMembershipSummary = {
-  id: string;
-  status: MembershipStatus;
-  start_date?: string;
-};
-
-export type MembershipCustomer = {
-  id: string;
-  name: string;
-  phone: string | null;
-  user: WebsiteAccount | null;
-};
-
-export type CSACustomer = MembershipCustomer & {
-  province_code: string | null;
-  ward_code: string | null;
-  address: string;
-  note?: string;
-  created_at: string;
-  updated_at: string;
-  current_membership: CSAMembershipSummary | null;
-  next_scheduled_membership: CSAMembershipSummary | null;
-  status: CSACustomerStatus;
-  memberships?: AdminMembership[];
-};
-
-export type CSACustomerPhoneLookup = { phone: string } & (
-  | { status: "available" }
-  | { status: "account_found"; user: { id: string; name: string } }
-  | { status: "customer_exists"; customer: { id: string; is_linked: boolean } }
-);
 
 export type MembershipAuditActor = WebsiteAccount;
 
@@ -150,6 +117,8 @@ export type CSAContractVersion = {
 };
 
 export type AdminCSAContract = CSAContractSummary & {
+  membership_id: string;
+  user_id: string;
   available_locales: Array<"vi" | "en">;
   issued_at: string;
   revoked_at: string | null;
@@ -265,11 +234,10 @@ export type MembershipCycle = {
 
 export type AdminMembership = {
   id: string;
-  customer_id: string;
-  user_id: string | null;
+  user_id: string;
   package_id: string;
   price_option_id: string;
-  customer: MembershipCustomer;
+  user: WebsiteAccount & { phone: string | null };
   status: MembershipStatus;
   package_name: string;
   package_description: string;
@@ -304,9 +272,6 @@ export type CSAPurchaseRequestStatus =
 
 export type CSAPurchaseRefundStatus = "not_applicable" | "pending" | "completed";
 
-export type CSAPurchaseCustomerResolution =
-  "keep_existing" | "use_request_data" | "reject_conflict";
-
 export type CSAPurchasePayment = {
   id: string;
   installment_sequence: number;
@@ -318,7 +283,6 @@ export type CSAPurchasePayment = {
   confirmed_at: string | null;
   confirmed_by: { id: string; name: string } | null;
   rejected_at: string | null;
-  rejected_by?: { id: string; name: string } | null;
   rejection_reason: string | null;
   note: string | null;
 };
@@ -349,8 +313,7 @@ export type CSAPurchaseRequest = {
   payments?: CSAPurchasePayment[];
   payment_summary?: CSAPurchasePaymentSummary | null;
   contract?: CSAContractSummary | null;
-  user: { id: string; name: string; email: string } | null;
-  customer_id: string | null;
+  user: WebsiteAccount | null;
   membership_id: string | null;
   name: string;
   phone: string;
@@ -360,6 +323,7 @@ export type CSAPurchaseRequest = {
   package_snapshot: { id: string; name: string };
   price_option_snapshot: { id: string; name: string; duration_months: number };
   amount: string;
+  initial_payment_amount?: string | null;
   currency: string;
   transfer_content: string;
   bank_bin: string;
@@ -382,31 +346,6 @@ export type CSAPurchaseRequest = {
   refund_note: string | null;
   created_at: string;
   updated_at: string;
-};
-
-export type CSAPurchaseResolutionContext = {
-  customer: {
-    id: string;
-    name: string;
-    phone: string;
-    province_code: string;
-    ward_code: string;
-    address: string;
-    memberships: Array<{
-      id: string;
-      package_name: string;
-      status: MembershipStatus;
-      start_date: string;
-      end_date: string;
-    }>;
-  };
-  request: {
-    name: string;
-    phone: string;
-    province_code: string;
-    ward_code: string;
-    address: string;
-  };
 };
 
 export type MembershipBank = {
@@ -467,6 +406,7 @@ export type AdminUserListItem = {
   ward_code: string;
   address: string;
   has_csa_membership: boolean;
+  csa_summary?: AdminUserCsaSummary | null;
   status: AdminUserStatus;
   date_joined: string;
   points_balance: number;

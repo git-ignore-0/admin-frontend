@@ -17,6 +17,7 @@ import {
   adminUserStatuses,
   farmBatchScopes,
   farmSupplyFilters,
+  membershipStatuses,
   stockBatchStatuses,
 } from "@/lib/types";
 
@@ -144,7 +145,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
 
     const allowed =
       id === undefined
-        ? ["page", "search", "status", "has_csa_membership"]
+        ? ["page", "search", "status", "has_csa_membership", "include_csa", "csa_status", "locale"]
         : action === "invited-users"
           ? ["page"]
           : ["locale"];
@@ -156,10 +157,17 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
     if (id !== undefined) return invalidLocale(params);
     const status = params.get("status");
     const history = params.get("has_csa_membership");
+    const include = params.get("include_csa");
+    const csaStatus = params.get("csa_status");
     return (
       Array.from((params.get("search") ?? "").trim()).length > 254 ||
       (Boolean(status) && !adminUserStatuses.some((value) => value === status)) ||
-      (history !== null && history !== "true" && history !== "false")
+      (history !== null && history !== "true" && history !== "false") ||
+      (include !== null && include !== "true" && include !== "false") ||
+      ((csaStatus !== null || params.has("locale")) && include !== "true") ||
+      (csaStatus !== null &&
+        (history === "false" || !membershipStatuses.some((value) => value === csaStatus))) ||
+      invalidLocale(params)
     );
   }
   if (resource === "store-orders") {
@@ -269,6 +277,21 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
     if (id === undefined && resource === "testimonials") {
       return hasDuplicateQuery(params, "page", "page_size", "search", "status", "type");
     }
+  }
+  if (resource === "memberships" && id === undefined && request.method === "GET") {
+    const allowed = ["user_id", "group", "page", "locale", "search"];
+    const owner = params.get("user_id");
+    const group = params.get("group");
+    const page = params.get("page");
+    return (
+      [...params.keys()].some((key) => !allowed.includes(key) || params.getAll(key).length !== 1) ||
+      owner === null ||
+      !UUID_PATH_SEGMENT.test(owner) ||
+      (group !== null && group !== "ongoing" && group !== "history") ||
+      (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) ||
+      Array.from((params.get("search") ?? "").trim()).length > 254 ||
+      invalidLocale(params)
+    );
   }
   if (resource !== "memberships" && resource !== "membership-usage") return false;
   if (action !== "contract") {

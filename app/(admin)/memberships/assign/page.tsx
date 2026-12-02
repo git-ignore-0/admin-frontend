@@ -1,36 +1,41 @@
 import { MembershipAssignmentForm } from "@/components/membership-assignment-form";
-import { DetailPageHeading } from "@/components/detail-page-heading";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { getAdminLocale } from "@/lib/admin-locale";
+import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { csaCustomerHref, readCsaCustomerListContext } from "@/lib/csa-customers-query";
 
-export async function generateMetadata() {
+type AssignmentSearch = Promise<Record<string, string | string[] | undefined>>;
+
+export async function generateMetadata({ searchParams }: { searchParams: AssignmentSearch }) {
   const t = adminDictionaries[await getAdminLocale()];
-  return { title: t.memberships.assignmentTitle };
+  const { first } = await searchParams;
+  return { title: first === "1" ? t.csaCustomers.assignPackage : t.memberships.assignmentTitle };
 }
 
 export default async function AssignMembershipPage({
   searchParams,
 }: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
+  searchParams: AssignmentSearch;
 }) {
-  const t = adminDictionaries[await getAdminLocale()];
   const query = await searchParams;
-  const customerId = typeof query.customerId === "string" ? query.customerId : undefined;
+  const userId =
+    typeof query.userId === "string" && UUID_PATH_SEGMENT.test(query.userId)
+      ? query.userId
+      : undefined;
+  const first = query.first === "1";
   const context = readCsaCustomerListContext({
     get: (name) => (typeof query[name] === "string" ? query[name] : null),
   });
   const listHref = csaCustomerHref(context);
-  const backHref = csaCustomerHref(context, customerId);
+  const successHref = csaCustomerHref(context, userId);
+  const returnHref = !first && userId ? successHref : undefined;
   return (
-    <>
-      <DetailPageHeading
-        backHref={backHref}
-        backLabel={customerId ? t.memberships.backToCustomer : t.csaCustomers.back}
-        description={t.memberships.assignmentDescription}
-        title={t.memberships.assignmentTitle}
-      />
-      <MembershipAssignmentForm customerId={customerId} backHref={backHref} listHref={listHref} />
-    </>
+    <MembershipAssignmentForm
+      userId={userId}
+      first={first}
+      successHref={successHref}
+      listHref={listHref}
+      returnHref={returnHref}
+    />
   );
 }

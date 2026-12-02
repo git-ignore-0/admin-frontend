@@ -8,7 +8,6 @@ import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { AdminShell } from "@/components/admin-shell";
 import { LanguageSwitcher } from "@/components/language-switcher";
-import { LinkCustomerUserDialog } from "@/components/link-customer-user-dialog";
 import { ToastProvider } from "@/components/toast-provider";
 import { UserDetail } from "@/components/user-detail";
 import { UserDirectory } from "@/components/user-directory";
@@ -292,28 +291,6 @@ describe("CMS account administration", () => {
       expect(screen.queryByText("42 results")).toBeNull();
     },
   );
-
-  it("rejects a malformed Users result before offering it for CSA linking", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(Response.json({ data: [{}], meta: listMeta })),
-    );
-    show(
-      <LinkCustomerUserDialog
-        customerId="customer"
-        currentAddress="12 Private Lane"
-        currentLocality="Sample Ward, Sample Province"
-        fallbackFocusRef={{ current: null }}
-        onCancel={vi.fn()}
-        onLinked={vi.fn()}
-      />,
-    );
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "account" } });
-    fireEvent.submit(screen.getByRole("form", { name: /find account/i }));
-    expect(await screen.findByText(invalidResponseMessage)).toBeVisible();
-    expect(screen.queryByRole("radio")).toBeNull();
-    expect(screen.getByRole("button", { name: "Confirm link" })).toBeDisabled();
-  });
 
   it("shows an active account and displays one account phone even when contact data differs", async () => {
     vi.stubGlobal(
@@ -1621,7 +1598,7 @@ describe("CMS account administration", () => {
     const orders = (await screen.findByRole("heading", { name: "Đơn hàng" })).closest("section")!;
     expect(within(orders).getByText("12")).toBeVisible();
     expect(within(orders).getByText("đơn hàng")).toBeVisible();
-    const csa = screen.getByRole("heading", { name: "CSA" }).closest("section")!;
+    const csa = screen.getByRole("heading", { name: "CSA" }).closest("a")!;
     const csaStatus = within(csa).getByText("Đang tham gia");
     expect(csaStatus).toBeVisible();
     expect(csaStatus.closest(".mantine-Badge-root")).toBeNull();
@@ -2372,206 +2349,5 @@ describe("CMS account administration", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
     expect(within(screen.getByRole("dialog")).getByLabelText(/^New password/i)).toHaveValue("");
-  });
-
-  it.each(["0912345678", "091", "4567"])("links a phone-only user found by %s", async (search) => {
-    const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
-      if (init?.method === "POST") return Response.json({ data: { id: "customer", user } });
-      if (path.endsWith(`/admin/users/${userId}`)) {
-        return Response.json({ data: { ...user, shipping_address: shippingAddress } });
-      }
-      return Response.json({ data: [user], meta: { page: 1, page_size: 30, total: 1 } });
-    });
-    vi.stubGlobal("fetch", fetcher);
-    show(
-      <LinkCustomerUserDialog
-        customerId="customer"
-        currentAddress="12 Private Lane"
-        currentLocality="Sample Ward, Sample Province"
-        fallbackFocusRef={{ current: null }}
-        onCancel={vi.fn()}
-        onLinked={vi.fn()}
-      />,
-    );
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: search } });
-    fireEvent.submit(screen.getByRole("form", { name: /find account/i }));
-    expect(await screen.findByText(displayedLoginPhone)).toBeVisible();
-    expect(screen.queryByText(user.phone, { exact: false })).toBeNull();
-    expect(fetcher.mock.calls[0][0]).toBe(`/api/backend/admin/users?page=1&search=${search}`);
-    fireEvent.click(screen.getByRole("radio", { name: /Garden Member/ }));
-    const confirm = screen.getByRole("button", { name: "Confirm link" });
-    await waitFor(() => expect(confirm).toBeEnabled());
-    fireEvent.click(confirm);
-    await waitFor(() =>
-      expect(fetcher).toHaveBeenCalledWith(
-        "/api/backend/admin/csa-customers/customer/link-user",
-        expect.objectContaining({
-          body: JSON.stringify({
-            user_id: userId,
-            expected_shipping_address_updated_at: shippingAddress.updated_at,
-          }),
-        }),
-      ),
-    );
-  });
-
-  it.each([
-    ["is absent", [otherUser]],
-    ["is already linked", [{ ...user, has_csa_membership: true }, otherUser]],
-  ] as const)(
-    "requires a fresh CSA selection when the previous result %s",
-    async (_scenario, results) => {
-      const nextSearch = deferredResponse();
-      const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
-        if (init?.method === "POST")
-          return Response.json({ data: { id: "customer", user: otherUser } });
-        if (path.includes("/administrative-units/")) return Response.json({ data: [] });
-        if (path.endsWith(`/admin/users/${userId}`)) {
-          return Response.json({ data: { ...user, shipping_address: shippingAddress } });
-        }
-        if (path.endsWith(`/admin/users/${otherUserId}`)) {
-          return Response.json({ data: { ...otherUser, shipping_address: shippingAddress } });
-        }
-        return path.includes("search=garden")
-          ? Response.json({ data: [user], meta: { page: 1, page_size: 30, total: 1 } })
-          : nextSearch.promise;
-      });
-      vi.stubGlobal("fetch", fetcher);
-      const onLinked = vi.fn();
-      show(
-        <LinkCustomerUserDialog
-          customerId="customer"
-          currentAddress="12 Private Lane"
-          currentLocality="Sample Ward, Sample Province"
-          fallbackFocusRef={{ current: null }}
-          onCancel={vi.fn()}
-          onLinked={onLinked}
-        />,
-      );
-      const search = screen.getByRole("searchbox");
-      const form = screen.getByRole("form", { name: /find account/i });
-      fireEvent.change(search, { target: { value: "garden" } });
-      fireEvent.submit(form);
-      fireEvent.click(await screen.findByRole("radio", { name: /Garden Member/ }));
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Confirm link" })).toBeEnabled(),
-      );
-
-      fireEvent.change(search, { target: { value: "orchard" } });
-      fireEvent.submit(form);
-      expect(screen.queryByRole("radio", { name: /Garden Member/ })).toBeNull();
-      const loadingConfirm = screen.getByRole("button", { name: /linking/i });
-      expect(loadingConfirm).toBeDisabled();
-      fireEvent.click(loadingConfirm);
-      await act(async () =>
-        nextSearch.resolve(
-          Response.json({
-            data: results,
-            meta: { page: 1, page_size: 30, total: results.length },
-          }),
-        ),
-      );
-
-      const confirm = screen.getByRole("button", { name: "Confirm link" });
-      fireEvent.click(confirm);
-      expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
-      expect(confirm).toBeDisabled();
-      if (results.length > 1) {
-        expect(screen.getByRole("radio", { name: /Garden Member/ })).toBeDisabled();
-      }
-
-      fireEvent.click(screen.getByRole("radio", { name: /Orchard Member/ }));
-      await waitFor(() => expect(confirm).toBeEnabled());
-      fireEvent.click(confirm);
-      await waitFor(() =>
-        expect(onLinked).toHaveBeenCalledWith({ id: "customer", user: otherUser }),
-      );
-      const posts = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
-      expect(posts).toEqual([
-        [
-          "/api/backend/admin/csa-customers/customer/link-user",
-          expect.objectContaining({
-            body: JSON.stringify({
-              user_id: otherUserId,
-              expected_shipping_address_updated_at: shippingAddress.updated_at,
-            }),
-          }),
-        ],
-      ]);
-    },
-  );
-
-  it("discards CSA results after a failed search and links only the next valid selection", async () => {
-    const failedSearch = deferredResponse();
-    let orchardSearches = 0;
-    const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
-      if (init?.method === "POST")
-        return Response.json({ data: { id: "customer", user: otherUser } });
-      if (path.includes("/administrative-units/")) return Response.json({ data: [] });
-      if (path.endsWith(`/admin/users/${userId}`)) {
-        return Response.json({ data: { ...user, shipping_address: shippingAddress } });
-      }
-      if (path.endsWith(`/admin/users/${otherUserId}`)) {
-        return Response.json({ data: { ...otherUser, shipping_address: shippingAddress } });
-      }
-      if (path.includes("search=garden")) {
-        return Response.json({ data: [user], meta: { page: 1, page_size: 30, total: 1 } });
-      }
-      return ++orchardSearches === 1
-        ? failedSearch.promise
-        : Response.json({
-            data: [otherUser],
-            meta: { page: 1, page_size: 30, total: 1 },
-          });
-    });
-    vi.stubGlobal("fetch", fetcher);
-    const onLinked = vi.fn();
-    show(
-      <LinkCustomerUserDialog
-        customerId="customer"
-        currentAddress="12 Private Lane"
-        currentLocality="Sample Ward, Sample Province"
-        fallbackFocusRef={{ current: null }}
-        onCancel={vi.fn()}
-        onLinked={onLinked}
-      />,
-    );
-
-    const search = screen.getByRole("searchbox");
-    const form = screen.getByRole("form", { name: /find account/i });
-    fireEvent.change(search, { target: { value: "garden" } });
-    fireEvent.submit(form);
-    const gardenOption = await screen.findByRole("radio", { name: /Garden Member/ });
-    fireEvent.click(gardenOption.closest(".assignment-user")!);
-    expect(gardenOption).toBeChecked();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm link" })).toBeEnabled());
-
-    fireEvent.change(search, { target: { value: "orchard" } });
-    fireEvent.submit(form);
-    expect(screen.getByRole("button", { name: /linking/i })).toBeDisabled();
-    await act(async () => failedSearch.resolve(Response.json({}, { status: 500 })));
-    expect(screen.getByRole("alert")).toBeVisible();
-    expect(screen.queryByRole("radio", { name: /Garden Member/ })).toBeNull();
-    const confirm = screen.getByRole("button", { name: "Confirm link" });
-    expect(confirm).toBeDisabled();
-    fireEvent.click(confirm);
-    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
-
-    fireEvent.submit(form);
-    fireEvent.click(await screen.findByRole("radio", { name: /Orchard Member/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm link" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Confirm link" }));
-    await waitFor(() => expect(onLinked).toHaveBeenCalledWith({ id: "customer", user: otherUser }));
-    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([
-      [
-        "/api/backend/admin/csa-customers/customer/link-user",
-        expect.objectContaining({
-          body: JSON.stringify({
-            user_id: otherUserId,
-            expected_shipping_address_updated_at: shippingAddress.updated_at,
-          }),
-        }),
-      ],
-    ]);
   });
 });

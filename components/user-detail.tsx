@@ -24,6 +24,7 @@ import { useClipboard, useMediaQuery } from "@mantine/hooks";
 import { IconArrowLeft, IconArrowRight, IconCheck, IconCopy } from "@tabler/icons-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  type ComponentProps,
   type MouseEvent,
   type ReactNode,
   useEffect,
@@ -398,7 +399,15 @@ function UserDetailView({
           </Anchor>
           <UserDetailIdentity
             title={
-              <Title order={1} id={headingId} ref={pageHeading} tabIndex={-1} style={longText}>
+              <Title
+                order={1}
+                size="lg"
+                fw={600}
+                id={headingId}
+                ref={pageHeading}
+                tabIndex={-1}
+                style={longText}
+              >
                 {title}
               </Title>
             }
@@ -491,11 +500,11 @@ function UserSummaryContent({
     <Stack gap={4} h="100%" align="flex-start">
       <Group gap="xs" wrap="nowrap">
         <Icon name={icon} size={16} />
-        <Title order={2} size="sm">
+        <Title order={2} size="md" fw={600}>
           {title}
         </Title>
       </Group>
-      <Text fw={600} style={longText}>
+      <Text size="md" fw={600} style={longText}>
         {value}
       </Text>
       {description && (
@@ -505,6 +514,42 @@ function UserSummaryContent({
       )}
       {children}
     </Stack>
+  );
+}
+
+function UserSummaryLink({
+  href,
+  label,
+  disabled,
+  ...summary
+}: Omit<ComponentProps<typeof UserSummaryContent>, "children"> & {
+  href: string;
+  label: string;
+  disabled: boolean;
+}) {
+  function guardNavigation(event: MouseEvent<HTMLAnchorElement>) {
+    if (disabled) event.preventDefault();
+  }
+
+  return (
+    <Paper
+      component={AdminNavigationLink}
+      href={href}
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      tabIndex={disabled ? -1 : undefined}
+      onClick={guardNavigation}
+      onAuxClick={guardNavigation}
+      className="mantine-focus-auto"
+      withBorder
+      p="sm"
+    >
+      <UserSummaryContent {...summary}>
+        <Group justify="flex-end" w="100%" mt="auto" c="dimmed" aria-hidden="true">
+          <IconArrowRight size={16} stroke={1.7} />
+        </Group>
+      </UserSummaryContent>
+    </Paper>
   );
 }
 
@@ -519,16 +564,13 @@ function UserDetails({
 }) {
   const { locale, t } = useAdminI18n();
   const csa = user.csa_summary;
+  const note = user.note.trim() ? user.note : null;
   const numbers = new Intl.NumberFormat(locale);
   const csaStatus = csa
     ? csa.status === "active"
       ? t.users.csaParticipating
       : t.memberships.statuses[csa.status]
     : t.users.csaNotJoined;
-
-  function guardPointsNavigation(event: MouseEvent<HTMLAnchorElement>) {
-    if (navigationBlocked) event.preventDefault();
-  }
 
   return (
     <>
@@ -541,46 +583,39 @@ function UserDetails({
             description={user.store_order_count === 1 ? t.users.orderUnit : t.users.ordersUnit}
           />
         </Paper>
-        <Paper component="section" withBorder p="sm">
-          <UserSummaryContent
+        {user.has_csa_membership ? (
+          <UserSummaryLink
+            href={`/csa-customers/${encodeURIComponent(user.id)}`}
+            label={t.csaCustomers.title}
+            disabled={navigationBlocked}
             icon="tracker"
             title={t.common.csa}
             value={csaStatus}
             description={csa?.package_name}
           />
-        </Paper>
-        <Paper
-          component={AdminNavigationLink}
+        ) : (
+          <Paper component="section" withBorder p="sm">
+            <UserSummaryContent icon="tracker" title={t.common.csa} value={csaStatus} />
+          </Paper>
+        )}
+        <UserSummaryLink
           href={`/points/${encodeURIComponent(user.id)}`}
-          aria-label={t.common.managePoints}
-          aria-disabled={navigationBlocked || undefined}
-          tabIndex={navigationBlocked ? -1 : undefined}
-          onClick={guardPointsNavigation}
-          onAuxClick={guardPointsNavigation}
-          className="mantine-focus-auto"
-          withBorder
-          p="sm"
-        >
-          <UserSummaryContent
-            icon="reward"
-            title={t.users.rewardPoints}
-            value={numbers.format(user.points_balance)}
-            description={user.points_balance === 1 ? t.users.pointUnit : t.users.pointsUnit}
-          >
-            <Group justify="flex-end" w="100%" mt="auto" c="dimmed" aria-hidden="true">
-              <IconArrowRight size={16} stroke={1.7} />
-            </Group>
-          </UserSummaryContent>
-        </Paper>
+          label={t.common.managePoints}
+          disabled={navigationBlocked}
+          icon="reward"
+          title={t.users.rewardPoints}
+          value={numbers.format(user.points_balance)}
+          description={user.points_balance === 1 ? t.users.pointUnit : t.users.pointsUnit}
+        />
       </SimpleGrid>
       {addressSection}
       <UserDetailSection title={t.users.note}>
         <Text
-          size="sm"
-          c={user.note ? undefined : "dimmed"}
+          size={note ? "md" : "sm"}
+          c={note ? undefined : "dimmed"}
           style={{ ...longText, whiteSpace: "pre-wrap" }}
         >
-          {user.note || "—"}
+          {note ?? "—"}
         </Text>
       </UserDetailSection>
       <UserReferrals key={user.id} user={user} navigationBlocked={navigationBlocked} />
@@ -617,7 +652,7 @@ function UserReferrals({
           {user.referral_code && (
             <Stack gap={4}>
               <Group gap="xs">
-                <Text component="code" size="sm" fw={600}>
+                <Text component="code" size="md" fw={600} style={longText}>
                   {user.referral_code}
                 </Text>
                 <Tooltip label={copyLabel} events={{ hover: true, focus: true, touch: false }}>
@@ -668,14 +703,14 @@ function UserReferrals({
                 <Icon name="users" size={18} />
               </ThemeIcon>
               <Flex component="span" direction="column" miw={0} flex={1}>
-                <Text component="span" size="sm" fw={600}>
+                <Text component="span" size="md" fw={600}>
                   {t.users.invited}
                 </Text>
                 <Text component="span" id={helperId} size="sm" c="dimmed">
                   {expanded ? t.users.hideInvited : t.users.showInvited}
                 </Text>
               </Flex>
-              <Text component="span" fw={600}>
+              <Text component="span" size="md" fw={600}>
                 {count}
               </Text>
             </Flex>
@@ -774,7 +809,9 @@ function InvitedUsersPage({
                 <Table.Tr key={invitee.id}>
                   <Table.Td>
                     <Stack gap={0} style={longText}>
-                      <Text fw={600}>{invitee.name}</Text>
+                      <Text size="md" fw={600}>
+                        {invitee.name}
+                      </Text>
                       <Text size="sm" c="dimmed">
                         {invitee.email || t.users.emailMissing}
                       </Text>
@@ -784,7 +821,7 @@ function InvitedUsersPage({
                     <UserStatus status={invitee.status} />
                   </Table.Td>
                   <Table.Td style={{ whiteSpace: "nowrap" }}>
-                    <Text component="time" dateTime={invitee.referred_at} size="sm" c="dimmed">
+                    <Text component="time" dateTime={invitee.referred_at} size="md">
                       {formatAdminDate(invitee.referred_at)}
                     </Text>
                   </Table.Td>

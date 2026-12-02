@@ -1,16 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { formatVietnamPhone, normalizeLocalPhone, normalizeVietnamPhone } from "@/lib/phone-number";
-import {
-  addMonthsToDate,
-  membershipWouldOverlap,
-  suggestedMembershipStart,
-} from "@/lib/membership-schedule";
-import type { AdminMembership } from "@/lib/types";
-
-function scheduled(start: string, end: string, status: AdminMembership["status"] = "scheduled") {
-  return { start_date: start, end_date: end, status } as AdminMembership;
-}
+import { addMonthsToDate } from "@/lib/membership-schedule";
+import { membershipLastReceiptDate } from "@/lib/admin-date";
 
 describe("CSA customer input and package scheduling", () => {
   it("keeps a domestic leading zero and normalizes the submitted phone", () => {
@@ -55,24 +47,6 @@ describe("CSA customer input and package scheduling", () => {
 
   it("clamps month-end dates and treats the package end date as exclusive", () => {
     expect(addMonthsToDate("2026-01-31", 1)).toBe("2026-02-28");
-    expect(
-      membershipWouldOverlap([scheduled("2026-09-08", "2026-12-08")], "2026-12-08", "2027-03-08"),
-    ).toBe(false);
-    expect(
-      membershipWouldOverlap([scheduled("2026-09-08", "2026-12-08")], "2026-12-07", "2027-03-07"),
-    ).toBe(true);
-  });
-
-  it("suggests the latest non-revoked future end date", () => {
-    expect(
-      suggestedMembershipStart(
-        [
-          scheduled("2026-09-08", "2026-12-08"),
-          scheduled("2026-12-08", "2027-03-08"),
-          scheduled("2027-03-08", "2027-06-08", "revoked"),
-        ],
-        "2026-09-08",
-      ),
-    ).toBe("2027-03-08");
+    expect(membershipLastReceiptDate("2026-02-28")).toBe("2026-02-27");
   });
 });

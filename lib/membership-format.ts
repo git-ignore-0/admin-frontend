@@ -1,5 +1,14 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
 
+const membershipDuration = {
+  vi: new Intl.NumberFormat("vi", { style: "unit", unit: "month", unitDisplay: "long" }),
+  en: new Intl.NumberFormat("en", { style: "unit", unit: "month", unitDisplay: "long" }),
+};
+
+export function formatMembershipDuration(months: number, locale: AdminLocale) {
+  return membershipDuration[locale].format(months);
+}
+
 export function formatMembershipMoney(value: string, locale: AdminLocale) {
   const amount = /^\d+$/.test(value) ? BigInt(value) : 0n;
   return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US", {

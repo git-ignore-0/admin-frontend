@@ -1,9 +1,12 @@
-import { selectOption } from "./select-option";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import CreateCustomerPage from "@/app/(admin)/csa-customers/new/page";
+
+import DirectDetailPage from "@/app/(admin)/csa-customers/[id]/page";
+import DrawerDetailPage from "@/app/(admin)/csa-customers/@detail/(.)[id]/page";
 import AssignMembershipPage from "@/app/(admin)/memberships/assign/page";
+import { CSACustomerDetail } from "@/components/csa-customer-detail";
+import { CSACustomerList } from "@/components/csa-customer-list";
 import {
   AdminBreadcrumbProvider,
   useAdminBreadcrumbs,
@@ -11,23 +14,20 @@ import {
 import { AdminHeaderContent } from "@/components/admin-header";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
-import { CSACustomerDetail } from "@/components/csa-customer-detail";
-import { CSACustomerForm } from "@/components/csa-customer-form";
-import { CSACustomerList } from "@/components/csa-customer-list";
 import { MembershipAssignmentForm } from "@/components/membership-assignment-form";
 import { ToastProvider } from "@/components/toast-provider";
-import { adminDictionaries } from "@/lib/admin-i18n";
-import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation";
 import { api, apiEnvelope } from "@/lib/client-api";
 import type {
   AdminMembership,
   AdminUserDetail,
-  CSACustomer,
-  MembershipStatus,
+  MembershipPackage,
   PaginationMeta,
+  UserShippingAddress,
 } from "@/lib/types";
+import { deferred } from "./deferred";
+import { selectOption } from "./select-option";
 
-const navigation = vi.hoisted(() => ({ replace: vi.fn(), back: vi.fn() }));
+const navigation = vi.hoisted(() => ({ replace: vi.fn(), back: vi.fn(), push: vi.fn() }));
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
 vi.mock("@/lib/admin-locale", () => ({ getAdminLocale: async () => "en" }));
 vi.mock("next/navigation", async () => {
@@ -45,6 +45,102 @@ vi.mock("next/navigation", async () => {
     },
   };
 });
+
+const meta: PaginationMeta = { page: 1, page_size: 30, total: 1 };
+const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+const owner = { id: userId, name: "Lan Nguyen", phone: "+84912345678", email: null };
+const shippingAddress: UserShippingAddress = {
+  id: "a9319b81-4cef-4bc8-abdf-b3ee499375a7",
+  recipient_name: owner.name,
+  phone_number: owner.phone,
+  province_code: "79",
+  ward_code: "001",
+  address: "50 New Street",
+  created_at: "2026-09-01T00:00:00Z",
+  updated_at: "2026-09-01T00:00:00Z",
+  is_supported: true,
+  shipping_fee_vnd: "30000",
+};
+const membership: AdminMembership = {
+  id: "87703641-2dce-4cac-8fc4-91e55f03e95f",
+  user_id: userId,
+  user: owner,
+  status: "frozen",
+  package_id: "package",
+  price_option_id: "option",
+  package_name: "CSA garden package",
+  package_description: "",
+  duration_months: 3,
+  price_option: { duration_months: 3, monthly_price_vnd: "500000", total_price_vnd: "1500000" },
+  monthly_price_vnd: "500000",
+  total_price_vnd: "1500000",
+  quota_policy: "expire",
+  start_date: "2098-10-01",
+  end_date: "2099-01-01",
+  activated_at: "2098-10-01T00:00:00Z",
+  farmbrite_order_reference: "FB-100",
+};
+const summary = {
+  membership_id: membership.id,
+  package_name: membership.package_name,
+  duration_months: 3,
+  status: membership.status,
+  start_date: membership.start_date,
+  end_date: membership.end_date,
+  last_receipt_date: "2098-12-31",
+};
+const customer: AdminUserDetail = {
+  ...owner,
+  status: "active",
+  email_verified: false,
+  login_phone_number: owner.phone,
+  address: "Historical address",
+  province_code: "",
+  ward_code: "",
+  date_joined: "2026-09-01T00:00:00Z",
+  points_balance: 0,
+  store_order_count: 0,
+  has_csa_membership: true,
+  csa_summary: summary,
+  account_actions: [],
+  can_edit_shipping_address: true,
+  shipping_address: shippingAddress,
+  referral_code: "sample-code",
+  source: "organic",
+  referrer: null,
+  invited_count: 0,
+  note: "Private CSA note",
+};
+const packageRecord: MembershipPackage = {
+  id: "available-package",
+  name: "Available package",
+  description: "",
+  translations: [],
+  quota_policy: "expire",
+  items: [],
+  is_active: true,
+  created_at: "",
+  updated_at: "",
+  price_options: [
+    {
+      id: "available-price",
+      duration_months: 3,
+      monthly_price_vnd: "500000",
+      total_price_vnd: "1500000",
+      is_active: true,
+      sort_order: 0,
+      created_at: "",
+      updated_at: "",
+    },
+  ],
+};
+const packageApi = vi.fn<typeof apiEnvelope>();
+const packageDetail = vi.fn<(id: string) => Promise<MembershipPackage>>();
+const envelope = vi.mocked(apiEnvelope);
+let detail: AdminUserDetail;
+let groupRows: Record<"ongoing" | "history", AdminMembership[]>;
+let suggestedDate: string;
+
 beforeEach(() => {
   window.history.replaceState(null, "", "/csa-customers");
   const replaceState = window.history.replaceState.bind(window.history);
@@ -52,7 +148,51 @@ beforeEach(() => {
     replaceState(data, unused, url);
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
+  detail = customer;
+  groupRows = { ongoing: [], history: [] };
+  suggestedDate = "2099-04-01";
+  packageApi.mockReset();
+  packageApi.mockResolvedValue({ data: [packageRecord], meta });
+  packageDetail.mockReset();
+  packageDetail.mockImplementation(async (id) => {
+    const catalog = await packageApi.mock.results.at(-1)?.value;
+    const item = (catalog?.data as MembershipPackage[] | undefined)?.find((row) => row.id === id);
+    if (!item) throw new Error(`Unexpected package detail ${id}`);
+    return item;
+  });
+  envelope.mockImplementation(async (path, init) => {
+    if (path.startsWith("admin/membership-packages?")) return packageApi(path, init) as never;
+    if (path.startsWith("admin/membership-packages/"))
+      return { data: await packageDetail(path.split("/").at(-1)!) } as never;
+    if (path.startsWith("admin/users/")) return { data: detail } as never;
+    if (path.startsWith("admin/users?") && path.includes("include_csa=true")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      return { data: [customer], meta: { ...meta, page: Number(params.get("page")) } } as never;
+    }
+    if (path.startsWith("admin/memberships?")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      const rows = params.get("group") === "history" ? groupRows.history : groupRows.ongoing;
+      return {
+        data: rows,
+        meta: {
+          ...meta,
+          total: rows.length,
+          page: Number(params.get("page")),
+          next_available_start_date: suggestedDate,
+        },
+      } as never;
+    }
+    throw new Error(`Unexpected GET ${path}`);
+  });
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "administrative-units/provinces")
+      return [{ code: "79", name: "Ho Chi Minh City" }] as never;
+    if (path === "administrative-units/wards?province=79")
+      return [{ code: "001", name: "Ben Nghe Ward" }] as never;
+    throw new Error(`Unexpected request ${path}`);
+  });
 });
+
 afterEach(() => {
   cleanup();
   focusManager.setFocused(undefined);
@@ -60,132 +200,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
-const meta: PaginationMeta = { page: 1, page_size: 30, total: 1 };
-const customer: CSACustomer = {
-  id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
-  name: "Lan Nguyen",
-  phone: "0912345678",
-  province_code: "79",
-  ward_code: "001",
-  address: "District 1",
-  user: null,
-  current_membership: null,
-  next_scheduled_membership: null,
-  status: "new",
-  created_at: "2026-09-01T00:00:00Z",
-  updated_at: "2026-09-02T00:00:00Z",
-  memberships: [],
-};
-const supportedShippingAreas = [
-  {
-    province_code: "79",
-    province_name: "Ho Chi Minh City",
-    wards: [{ ward_code: "001", ward_name: "Ben Nghe Ward", shipping_fee_vnd: "30000" }],
-  },
-];
-const lookupPath = "admin/csa-customers/lookup";
-const createPath = "admin/csa-customers";
-const fromUserPath = "admin/csa-customers/from-user";
-const availablePhone = { status: "available", phone: "+84912345678" };
-const account: AdminUserDetail = {
-  id: "58cbea40-4749-4400-9fa3-188de573abaf",
-  name: "Web User",
-  email: "web@example.com",
-  email_verified: true,
-  login_phone_number: "+84909000000",
-  phone: "0909000000",
-  has_csa_membership: false,
-  status: "active",
-  date_joined: "2026-09-01T00:00:00Z",
-  points_balance: 0,
-  province_code: "",
-  ward_code: "",
-  address: "",
-  source: "organic",
-  referral_code: "sample-code",
-  referrer: null,
-  invited_count: 0,
-  note: "",
-  store_order_count: 0,
-  csa_summary: null,
-  shipping_address: {
-    id: "a9319b81-4cef-4bc8-abdf-b3ee499375a7",
-    recipient_name: "Old recipient name",
-    phone_number: "0900001000",
-    province_code: "79",
-    ward_code: "001",
-    address: "50 New Street",
-    is_supported: true,
-    shipping_fee_vnd: "30000",
-    created_at: "2026-09-01T00:00:00Z",
-    updated_at: "2026-09-05T00:00:00Z",
-  },
-};
-const accountLookup = {
-  status: "account_found",
-  phone: account.login_phone_number!,
-  user: { id: account.id, name: account.name },
-};
 
-function checkPhone(phone = "0912345678", label = "Check") {
-  fireEvent.change(screen.getByRole("textbox", { name: /Phone number|Số điện thoại/ }), {
-    target: { value: phone },
-  });
-  fireEvent.click(screen.getByRole("button", { name: label }));
-}
-
-async function fillManagedCustomer() {
-  await waitFor(() =>
-    expect(screen.getByRole("combobox", { name: "Province/City" })).toBeEnabled(),
-  );
-  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
-    target: { value: customer.name },
-  });
-  selectOption(screen.getByRole("combobox", { name: "Province/City" }), "79");
-  selectOption(screen.getByRole("combobox", { name: "Ward/Commune" }), "001");
-  fireEvent.change(screen.getByRole("textbox", { name: "Detailed address" }), {
-    target: { value: "12 Main Street" },
-  });
-}
-
-async function searchAccounts(name = "Web User") {
-  fireEvent.click(screen.getByRole("tab", { name: "From account" }));
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: name } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
-}
-
-function membership(
-  id: string,
-  packageName: string,
-  status: MembershipStatus,
-  startDate: string | null,
-  endDate: string,
-): AdminMembership {
-  return {
-    id,
-    customer_id: customer.id,
-    user_id: null,
-    package_id: `package-${id}`,
-    price_option_id: `price-${id}`,
-    customer,
-    status,
-    package_name: packageName,
-    package_description: "",
-    price_option: {
-      duration_months: 3,
-      monthly_price_vnd: "500000",
-      total_price_vnd: "1500000",
-    },
-    duration_months: 3,
-    monthly_price_vnd: "500000",
-    total_price_vnd: "1500000",
-    farmbrite_order_reference: `FB-${id}`,
-    quota_policy: "expire",
-    start_date: startDate as string,
-    end_date: endDate,
-    activated_at: startDate ? `${startDate}T00:00:00Z` : "",
-  };
-}
 function providers(child: React.ReactNode, initialLocale: "en" | "vi" = "en") {
   return render(
     <AdminI18nProvider initialLocale={initialLocale}>
@@ -196,1417 +211,456 @@ function providers(child: React.ReactNode, initialLocale: "en" | "vi" = "en") {
   );
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((finish, fail) => {
-    resolve = finish;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
+function AssignmentBreadcrumbs() {
+  return <AdminHeaderContent items={useAdminBreadcrumbs([])} />;
 }
 
-describe("CSA customer administration", () => {
-  it("requires a fresh check after rejecting a replacement and reentering the same phone", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === "public/shipping-areas?locale=en") return supportedShippingAreas as never;
-      if (path === lookupPath) return availablePhone as never;
-      throw new Error(`Unexpected request: ${path}`);
-    });
-
-    providers(<CSACustomerForm />);
-
-    expect(screen.getByRole("tab", { name: "New customer" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    const phone = screen.getByRole<HTMLInputElement>("textbox", { name: /Phone number/ });
-    expect(phone).toHaveAttribute("name", "phone");
-    const check = screen.getByRole("button", { name: "Check" });
-    const name = screen.getByRole("textbox", { name: "Name" });
-    const create = screen.getByRole("button", { name: "Create CSA customer" });
-    const province = screen.getByRole("combobox", { name: "Province/City" });
-    const ward = screen.getByRole("combobox", { name: "Ward/Commune" });
-    const address = screen.getByRole("textbox", { name: "Detailed address" });
-    expect(check).toBeDisabled();
-    expect(name).toBeDisabled();
-    expect(province).toBeDisabled();
-    expect(ward).toBeDisabled();
-    expect(address).toBeDisabled();
-    expect(screen.queryByText(adminDictionaries.en.addressFields.loading)).toBeNull();
-    expect(api).not.toHaveBeenCalledWith("public/shipping-areas?locale=en", expect.anything());
-    expect(screen.queryByRole("searchbox")).toBeNull();
-    expect(create).toBeDisabled();
-    fireEvent.submit(phone.form!);
-    expect(phone).toHaveFocus();
-    expect(phone).toHaveAccessibleDescription("Enter a phone number");
-    fireEvent.paste(phone, { clipboardData: { getData: () => "0912345678" } });
-    expect(phone).toHaveValue("0912345678");
-    fireEvent.click(check);
-    await waitFor(() => expect(name).toBeEnabled());
-    expect(address).toBeEnabled();
-    expect(ward).toBeDisabled();
-    expect(create).toBeDisabled();
-    expect(api).toHaveBeenCalledWith(
-      lookupPath,
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ phone: "+84912345678" }),
-      }),
-    );
-    await fillManagedCustomer();
-    expect(create).toBeEnabled();
-    expect(
-      vi.mocked(api).mock.calls.filter(([path]) => path === "public/shipping-areas?locale=en"),
-    ).toHaveLength(1);
-
-    phone.select();
-    fireEvent.paste(phone, { clipboardData: { getData: () => "+84912345678" } });
-    expect(phone).toHaveValue("0912345678");
-    expect(check).toBeDisabled();
-    expect(create).toBeDisabled();
-    fireEvent.submit(phone.form!);
-
-    phone.select();
-    fireEvent.paste(phone, { clipboardData: { getData: () => "0912345678" } });
-    expect(check).toBeEnabled();
-    expect(name).toBeDisabled();
-    expect(create).toBeDisabled();
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path === lookupPath)).toHaveLength(1);
-    expect(
-      vi.mocked(api).mock.calls.some(([path]) => path === createPath || path === fromUserPath),
-    ).toBe(false);
-    fireEvent.click(check);
-    await waitFor(() => expect(create).toBeEnabled());
-    expect(name).toHaveValue(customer.name);
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path === lookupPath)).toHaveLength(2);
-  });
-
-  it("hands off a found account without a second search", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) return account as never;
-      return [] as never;
-    });
-    providers(<CSACustomerForm />);
-    checkPhone("0909000000");
-    expect(await screen.findByText(account.name + " · 0909000000")).toBeVisible();
-    fireEvent.click(await screen.findByRole("button", { name: "Use this account" }));
-    expect(screen.getByRole("tab", { name: "From account" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeEnabled(),
-    );
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(account.name);
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("readonly");
-    expect(screen.getByRole("textbox", { name: "Phone number" })).toHaveValue("0909000000");
-    expect(screen.getByRole("textbox", { name: "Phone number" })).toHaveAttribute("readonly");
-    expect(screen.getByRole("textbox", { name: "Delivery address" })).toHaveValue(
-      account.shipping_address!.address,
-    );
-    expect(screen.getByRole("textbox", { name: "Delivery address" })).toHaveAttribute("readonly");
-    expect(apiEnvelope).not.toHaveBeenCalled();
-    expect(api).not.toHaveBeenCalledWith("public/shipping-areas?locale=en", expect.anything());
-    expect(vi.mocked(api).mock.calls.some(([path]) => path === fromUserPath)).toBe(false);
-  });
-
-  it("creates from a selected account using only user_id", async () => {
-    vi.mocked(apiEnvelope).mockImplementation(async (path) => ({
-      data: [account],
-      meta: { ...meta, page: path.includes("page=2") ? 2 : 1, total: 31 },
-    }));
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) return account as never;
-      if (path === fromUserPath) return { ...customer, user: account } as never;
-      return [] as never;
-    });
-    providers(<CSACustomerForm />);
-    await searchAccounts();
-    await waitFor(() =>
-      expect(apiEnvelope).toHaveBeenCalledWith(
-        expect.stringMatching(/page=1.*search=Web\+User.*has_csa_membership=false/),
-        expect.anything(),
-      ),
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
-    await waitFor(() =>
-      expect(apiEnvelope).toHaveBeenLastCalledWith(
-        expect.stringMatching(/page=2.*search=Web\+User.*has_csa_membership=false/),
-        expect.anything(),
-      ),
-    );
-    fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
-    const submit = screen.getByRole("button", { name: "Create CSA customer" });
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit);
-    await waitFor(() =>
-      expect(navigation.replace).toHaveBeenCalledWith(`/csa-customers/${customer.id}`),
-    );
-    expect(api).toHaveBeenCalledWith(
-      fromUserPath,
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ user_id: account.id }),
-      }),
-    );
-  });
-
-  it("reconciles an account search when the last page has disappeared", async () => {
-    vi.mocked(apiEnvelope)
-      .mockResolvedValueOnce({ data: [account], meta: { ...meta, total: 31 } })
-      .mockResolvedValueOnce({ data: [], meta: { ...meta, page: 2 } })
-      .mockResolvedValueOnce({ data: [account], meta });
-    providers(<CSACustomerForm />);
-    await searchAccounts();
-    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
-    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(3));
-    expect(await screen.findByRole("button", { name: /Web User/ })).toBeVisible();
-    expect(vi.mocked(apiEnvelope).mock.lastCall?.[0]).toContain("page=1&search=Web+User");
-  });
-
-  it("does not restore a cached account search after another search loses access", async () => {
-    const verified = deferred<{ data: AdminUserDetail[]; meta: PaginationMeta }>();
-    vi.mocked(apiEnvelope)
-      .mockResolvedValueOnce({ data: [account], meta })
-      .mockRejectedValueOnce(Object.assign(new Error("forbidden"), { status: 403 }))
-      .mockReturnValueOnce(verified.promise);
-    providers(<CSACustomerForm />);
-    await searchAccounts();
-    expect(await screen.findByRole("button", { name: /Web User/ })).toBeVisible();
-    const input = screen.getByRole("searchbox");
-    fireEvent.change(input, { target: { value: "Different search" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText(adminDictionaries.en.common.forbidden)).toBeVisible();
-    fireEvent.change(input, { target: { value: "Web User" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(screen.queryByRole("button", { name: /Web User/ })).not.toBeInTheDocument();
-    await act(async () => verified.resolve({ data: [account], meta }));
-    expect(await screen.findByRole("button", { name: /Web User/ })).toBeVisible();
-  });
-
-  it.each(["managed", "linked", "missing", "unsupported"])(
-    "blocks duplicate customers and incomplete account shipping (%s)",
-    async (scenario) => {
-      vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-      const existing = scenario === "managed" || scenario === "linked";
-      vi.mocked(api).mockImplementation(async (path) => {
-        if (path === lookupPath)
-          return existing
-            ? ({
-                status: "customer_exists",
-                phone: accountLookup.phone,
-                customer: { id: customer.id, is_linked: scenario === "linked" },
-              } as never)
-            : (accountLookup as never);
-        if (path === `admin/users/${account.id}`)
-          return {
-            ...account,
-            shipping_address:
-              scenario === "missing"
-                ? null
-                : {
-                    ...account.shipping_address!,
-                    is_supported: scenario !== "unsupported",
-                  },
-          } as never;
-        return [] as never;
-      });
-      providers(<CSACustomerForm />);
-      if (existing) {
-        checkPhone("0909000000");
-        expect(
-          await screen.findByText("A CSA customer already exists for this phone number."),
-        ).toBeVisible();
-        expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
-        expect(screen.queryByRole("link", { name: "Open customer to link" })).toBeNull();
-      }
-      await searchAccounts();
-      fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
-      if (scenario === "managed") {
-        expect(await screen.findByRole("link", { name: "Open customer to link" })).toHaveAttribute(
-          "href",
-          `/csa-customers/${customer.id}`,
-        );
-      } else if (scenario === "linked") {
-        expect(
-          await screen.findByText("This phone number belongs to another CSA customer."),
-        ).toBeVisible();
-        expect(screen.queryByRole("link", { name: "Open customer to link" })).toBeNull();
-      } else {
-        expect(await screen.findByRole("link", { name: "Open account" })).toHaveAttribute(
-          "href",
-          `/users/${account.id}`,
-        );
-      }
-      expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeDisabled();
-      expect(vi.mocked(api).mock.calls.some(([path]) => path === fromUserPath)).toBe(false);
-    },
-  );
-
-  it("ignores stale phone and account responses", async () => {
-    const oldPhone = deferred<typeof availablePhone>();
-    const oldAccount = deferred<AdminUserDetail>();
-    const nextAccount = { ...account, id: customer.id, name: "Next User" };
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account, nextAccount], meta });
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === lookupPath) {
-        const { phone } = JSON.parse(String(init?.body));
-        if (phone === availablePhone.phone) return oldPhone.promise as never;
-        return { ...accountLookup, user: { id: nextAccount.id, name: nextAccount.name } } as never;
-      }
-      if (path === `admin/users/${account.id}`) return oldAccount.promise as never;
-      if (path === `admin/users/${nextAccount.id}`) return nextAccount as never;
-      return [] as never;
-    });
-    providers(<CSACustomerForm />);
-    checkPhone();
-    checkPhone("0909000000");
-    expect(await screen.findByRole("button", { name: "Use this account" })).toBeVisible();
-    await act(async () => oldPhone.resolve(availablePhone));
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
-    await searchAccounts();
-    fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Choose another account" }));
-    const nextUser = await screen.findByRole("button", { name: /Next User/ });
-    await waitFor(() => expect(nextUser).toBeEnabled());
-    fireEvent.click(nextUser);
-    await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Next User"),
-    );
-    await act(async () => oldAccount.resolve(account));
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Next User");
-  });
-
-  it.each([
-    [
-      { shipping_address: null },
-      "csa_customer_shipping_address_unavailable",
-      "This account has no delivery address.",
-    ],
-    [{ name: "" }, "csa_customer_name_required", "Name is required."],
-    [
-      { login_phone_number: null },
-      "csa_customer_phone_required",
-      "This account needs a valid login phone number.",
-    ],
-  ] as const)("refreshes account after create validation %j", async (change, code, reason) => {
-    let reads = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) {
-        return (reads++ === 0 ? account : { ...account, ...change }) as never;
-      }
-      if (path === fromUserPath) throw Object.assign(new Error(code), { status: 400 });
-      return [] as never;
-    });
-    providers(<CSACustomerForm />);
-    await searchAccounts();
-    fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
-    const submit = screen.getByRole("button", { name: "Create CSA customer" });
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit);
-    expect(await screen.findByRole("link", { name: "Open account" })).toHaveAttribute(
-      "href",
-      `/users/${account.id}`,
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent(reason);
-    expect(submit).toBeDisabled();
-    expect(reads).toBe(2);
-  });
-
-  it("retires the account preview and cached results if create loses read access", async () => {
-    const forbidden = Object.assign(new Error("forbidden"), { status: 403 });
-    let reads = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) {
-        if (reads++ === 0) return account as never;
-        throw forbidden;
-      }
-      if (path === fromUserPath) throw forbidden;
-      return [] as never;
-    });
-    providers(<CSACustomerForm />);
-    await searchAccounts();
-    fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
-    const submit = screen.getByRole("button", { name: "Create CSA customer" });
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit);
-    await waitFor(() => expect(reads).toBe(2));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      adminDictionaries.en.common.forbidden,
-    );
-    expect(screen.queryByDisplayValue(account.name)).not.toBeInTheDocument();
-    expect(screen.queryByDisplayValue(account.shipping_address!.address)).not.toBeInTheDocument();
-    expect(submit).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Choose another account" }));
-    expect(screen.queryByRole("button", { name: /Web User/ })).not.toBeInTheDocument();
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path === fromUserPath)).toHaveLength(1);
-  });
-
-  it("returns to account selection with specific feedback if the account no longer exists", async () => {
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) return account as never;
-      if (path === fromUserPath) {
-        throw Object.assign(new Error("csa_customer_user_not_found"), { status: 404 });
-      }
-      return [] as never;
-    });
-    providers(<CSACustomerForm />);
-    await searchAccounts();
-    fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
-    const submit = screen.getByRole("button", { name: "Create CSA customer" });
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit);
-    expect(
-      await screen.findByText("This account no longer exists. Choose another account."),
-    ).toBeVisible();
-    expect(screen.getByRole("searchbox")).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
-    expect(submit).toBeDisabled();
-  });
-
-  it("links the customer name to a detail URL with the current filters and page", async () => {
-    window.history.replaceState(
-      null,
-      "",
-      "/csa-customers?search=Lan&linked=managed&membership_status=active&page=2",
-    );
-    vi.mocked(apiEnvelope).mockResolvedValue({
-      data: [{ ...customer, phone: "+84912345678" }],
-      meta: { ...meta, page: 2, total: 31 },
-    });
-    providers(<CSACustomerList />);
-
-    const link = await screen.findByRole("link", { name: "View details: Lan Nguyen" });
-    expect(link).toHaveAttribute(
-      "href",
-      `/csa-customers/${customer.id}?search=Lan&linked=managed&membership_status=active&page=2`,
-    );
-    const row = screen.getByRole("row", { name: /Lan Nguyen/ });
-    expect(within(row).getByText("0912345678")).toBeVisible();
-    expect(within(row).getAllByRole("cell")).toHaveLength(3);
-    expect(screen.getByRole("link", { name: "Create CSA customer" })).toHaveAttribute(
-      "href",
-      "/csa-customers/new",
-    );
-  });
-
-  it("applies both filters from the popover and clears them without changing the search", async () => {
-    window.history.replaceState(null, "", "/csa-customers?search=Lan");
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [customer], meta });
-    providers(<CSACustomerList />);
-    await screen.findByText(customer.name);
-
-    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
-    const filters = within(screen.getByRole("dialog"));
-    selectOption(filters.getByRole("textbox", { name: "Website account" }), "linked");
-    selectOption(filters.getByRole("textbox", { name: "CSA package status" }), "active");
-    expect(window.location.search).toBe("?search=Lan");
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-
-    await waitFor(() =>
-      expect(apiEnvelope).toHaveBeenLastCalledWith(
-        expect.stringMatching(/linked=linked.*membership_status=active/),
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      ),
-    );
-    expect(window.location.search).toBe("?search=Lan&linked=linked&membership_status=active");
-
-    const filterButton = screen.getByRole("button", { name: "Filter (2)" });
-    await waitFor(() => expect(filterButton).toBeEnabled());
-    fireEvent.click(filterButton);
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Clear filters" }),
-    );
-    await waitFor(() => expect(window.location.search).toBe("?search=Lan"));
-  });
-
-  it("opens intercepted customer details in a drawer and closes via browser history", async () => {
-    vi.mocked(api).mockResolvedValue(customer);
-    providers(<CSACustomerDetail customerId={customer.id} intercepted />);
-    const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByRole("heading", { name: customer.name })).toBeVisible();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-
-    expect(navigation.back).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps focus on the list when a refresh removes the opener after closing detail", async () => {
-    const path = "/csa-customers?linked=managed";
-    window.history.replaceState(null, "", path);
-    const refresh = deferred<{ data: CSACustomer[]; meta: PaginationMeta }>();
-    vi.mocked(apiEnvelope)
-      .mockResolvedValueOnce({ data: [customer], meta })
-      .mockReturnValueOnce(refresh.promise);
-    providers(<CSACustomerList />);
-    const opener = await screen.findByRole("link", { name: "View details: Lan Nguyen" });
-
-    act(() => {
-      window.history.replaceState(null, "", `/csa-customers/${customer.id}?linked=managed`);
-      focusManager.setFocused(false);
-      focusManager.setFocused(true);
-    });
-    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
-    act(() => window.history.replaceState(null, "", path));
-    await waitFor(() => expect(opener).toHaveFocus());
-
-    refresh.resolve({ data: [], meta: { ...meta, total: 0 } });
-    await screen.findByText("No matching CSA customers.");
-    expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toContainElement(
-      screen.getByRole("link", { name: "Create CSA customer" }),
-    );
-  });
-
-  it("keeps the linked account and package history after an older detail refresh completes", async () => {
-    const user = {
-      id: "58cbea40-4749-4400-9fa3-188de573abaf",
-      name: "Web User",
-      email: "web@example.com",
-      email_verified: true,
-      login_phone_number: "0909000000",
-      phone: "",
-      has_csa_membership: false,
-      status: "active",
-      date_joined: "2026-09-01T00:00:00Z",
-      points_balance: 0,
-    };
-    const existing = membership(
-      "package-1",
-      "Seasonal package",
-      "active",
-      "2026-10-01",
-      "2027-01-01",
-    );
-    const staleDetail = deferred<CSACustomer>();
-    const note = "Call before delivery.\nMorning only.";
-    const initialDetail = { ...customer, note, memberships: [existing] };
-    let detailRequests = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [user], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path.endsWith("/link-user")) return { ...customer, user, memberships: undefined };
-      if (path === `admin/users/${user.id}`) return account as never;
-      if (path === `admin/csa-customers/${customer.id}`)
-        return detailRequests++ === 0 ? initialDetail : staleDetail.promise;
-      return [];
-    });
-
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-    act(() => {
-      focusManager.setFocused(false);
-      focusManager.setFocused(true);
-    });
-    await waitFor(() => expect(detailRequests).toBe(2));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "web@example.com" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    fireEvent.click(await dialog.findByRole("radio"));
-    await waitFor(() => expect(dialog.getByRole("button", { name: "Confirm link" })).toBeEnabled());
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm link" }));
-
-    expect(await screen.findByText("Website account linked")).toBeVisible();
-    await act(async () => {
-      staleDetail.resolve(initialDetail);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(screen.getByText(user.email)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Link account" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Seasonal package" })).toBeVisible();
-    const displayedNote = screen.getByText(note, { normalizer: (value) => value });
-    expect(displayedNote).toBeVisible();
-    expect(displayedNote).toHaveStyle({ whiteSpace: "pre-wrap" });
-  });
-
-  it.each([
-    { status: 503, code: "upstream_unavailable", keepsDraft: true },
-    { status: 403, code: "forbidden", keepsDraft: false },
-  ])(
-    "handles a background customer detail refresh failing with HTTP $status",
-    async ({ status, code, keepsDraft }) => {
-      const refresh = deferred<CSACustomer>();
-      let detailRequests = 0;
-      vi.mocked(api).mockImplementation(async (path) => {
-        if (path === `admin/csa-customers/${customer.id}`)
-          return detailRequests++ === 0 ? customer : refresh.promise;
-        return [];
-      });
-      providers(<CSACustomerDetail customerId={customer.id} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-      const dialog = screen.getByRole("dialog");
-      fireEvent.change(within(dialog).getByRole("searchbox"), {
-        target: { value: "web@example.com" },
-      });
-      act(() => {
-        focusManager.setFocused(false);
-        focusManager.setFocused(true);
-      });
-      await waitFor(() => expect(detailRequests).toBe(2));
-
-      refresh.reject(Object.assign(new Error(code), { status }));
-      if (keepsDraft) {
-        await screen.findByText("The service is currently unavailable. Try again later.");
-        expect(within(dialog).getByRole("searchbox")).toHaveValue("web@example.com");
-        expect(screen.getByRole("dialog")).toBe(dialog);
-      } else {
-        await screen.findByRole("button", { name: "Try again" });
-        expect(screen.queryByRole("dialog")).toBeNull();
-        expect(screen.queryByText(customer.phone!)).toBeNull();
-      }
-    },
-  );
-
-  it("uses the Admin header for the customer name and back link", async () => {
-    const pathname = `/csa-customers/${customer.id}`;
-    const search = "search=Lan&linked=managed&page=2";
-    window.history.replaceState(null, "", `${pathname}?${search}`);
-    function Header() {
-      return <AdminHeaderContent items={useAdminBreadcrumbs([])} />;
-    }
-    vi.mocked(api).mockResolvedValue(customer);
-    providers(
-      <AdminBreadcrumbProvider pathname={pathname} search={search}>
-        <header>
-          <Header />
-        </header>
-        <main>
-          <CSACustomerDetail customerId={customer.id} />
-        </main>
-      </AdminBreadcrumbProvider>,
-    );
-
-    expect(screen.getByText("Loading customer details…")).toBeVisible();
-    const account = await screen.findByRole("heading", { name: "Account information" });
-    const history = screen.getByRole("heading", { name: "Purchased package history" });
-    expect(
-      account.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    const header = within(screen.getByRole("banner"));
-    expect(header.getByText(customer.name)).toHaveAttribute("aria-current", "page");
-    expect(header.getByRole("link", { name: "CSA customers" })).toHaveAttribute(
-      "href",
-      `/csa-customers?${search}`,
-    );
-    const body = within(screen.getByRole("main"));
-    expect(body.queryByRole("link", { name: "CSA customers" })).not.toBeInTheDocument();
-    expect(body.getByRole("heading", { name: customer.name, level: 1 })).toHaveClass(
-      "mantine-VisuallyHidden-root",
-    );
-    const assign = screen.getAllByRole("link", { name: "Assign CSA package" });
-    expect(assign).toHaveLength(1);
-    expect(assign[0]).toHaveAttribute(
-      "href",
-      `/memberships/assign?customerId=${customer.id}&${search}`,
-    );
-    expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.getByRole("button", { name: "Link account" })).toBeVisible();
-    expect(screen.getByText("Customer without an account")).toBeVisible();
-    expect(screen.getByText("This customer has not purchased a CSA package.")).toBeVisible();
-    expect(screen.queryByRole("link", { name: "View details" })).toBeNull();
-    const accountList = account.closest("section")?.querySelector("dl");
-    expect(accountList).toBeInTheDocument();
-    expect([...accountList!.querySelectorAll("dt")].map((label) => label.textContent)).toEqual([
-      "Name",
-      "Email",
-      "Phone number",
-      "Website account",
-      "Province/city",
-      "Ward/commune",
-      "Delivery address",
-    ]);
-  });
-
-  it("carries the customer list filters into the assignment link", async () => {
-    window.history.replaceState(
-      null,
-      "",
-      `/csa-customers/${customer.id}?search=Lan&linked=managed&page=2`,
-    );
-    vi.mocked(api).mockResolvedValue(customer);
-    providers(<CSACustomerDetail customerId={customer.id} />);
-
-    const link = await screen.findByRole("link", { name: "Assign CSA package" });
-    expect(link).toHaveAttribute(
-      "href",
-      `/memberships/assign?customerId=${customer.id}&search=Lan&linked=managed&page=2`,
-    );
-  });
-
-  it("shows localized administrative-unit names on the customer detail without exposing codes", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/csa-customers/${customer.id}`) return customer;
-      if (path === "administrative-units/provinces") {
-        return [{ code: "79", name: "Thành phố Hồ Chí Minh" }] as never;
-      }
-      if (path === "administrative-units/wards?province=79") {
-        return [{ code: "001", name: "Phường Bến Nghé" }] as never;
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
-
-    providers(<CSACustomerDetail customerId={customer.id} />, "vi");
-
-    expect(await screen.findByText("Thành phố Hồ Chí Minh")).toBeVisible();
-    expect(screen.getByText("Phường Bến Nghé")).toBeVisible();
-    expect(screen.queryByText("Ghi chú")).not.toBeInTheDocument();
-    expect(screen.queryByText("79")).toBeNull();
-    expect(screen.queryByText("001")).toBeNull();
-    expect(api).toHaveBeenCalledWith(
-      "administrative-units/provinces",
-      expect.objectContaining({ headers: { "Accept-Language": "vi" } }),
-    );
-    expect(api).toHaveBeenCalledWith(
-      "administrative-units/wards?province=79",
-      expect.objectContaining({ headers: { "Accept-Language": "vi" } }),
-    );
-  });
-
-  it("uses safe address fallbacks when administrative-unit requests fail", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/csa-customers/${customer.id}`) return customer;
-      throw new Error("Administrative units unavailable");
-    });
-
-    providers(<CSACustomerDetail customerId={customer.id} />);
-
-    await screen.findByRole("heading", { name: "Account information" });
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith("administrative-units/wards?province=79", expect.anything()),
-    );
-    expect(screen.getByText("Province/city").nextElementSibling).toHaveTextContent("—");
-    expect(screen.getByText("Ward/commune").nextElementSibling).toHaveTextContent("—");
-    expect(screen.queryByText("79")).toBeNull();
-    expect(screen.queryByText("001")).toBeNull();
-  });
-
-  it("renders valid membership dates newest-first, stably, before invalid dates", async () => {
-    const memberships = [
-      membership("invalid", "Invalid date package", "revoked", "not-a-date", "2025-08-01"),
-      membership("scheduled", "Future package", "scheduled", "2026-09-01", "2026-12-01"),
-      membership("same-first", "Same date first", "active", "2026-06-01", "2026-09-01"),
-      membership("ended", "Older package", "ended", "2026-01-01", "2026-04-01"),
-      membership("same-second", "Same date second", "active", "2026-06-01", "2026-09-01"),
-      membership("missing", "Missing date package", "revoked", null, "2025-08-01"),
-    ];
-    const apiOrder = memberships.map((item) => item.id);
-    vi.mocked(api).mockResolvedValue({
-      ...customer,
-      address:
-        "A very long delivery address that must remain fully visible without clipping or truncation",
-      user: {
-        id: "user-1",
-        name: "Lan Nguyen",
-        email: "a.very.long.email.address.for.layout.testing@example.com",
-      },
-      memberships,
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />, "vi");
-
-    const history = await screen.findByRole("heading", { name: "Lịch sử các gói đã mua" });
-    const items = within(history.closest("section")!).getAllByRole("article");
-    expect(items).toHaveLength(6);
-    expect(items.map((item) => within(item).getByRole("heading").textContent)).toEqual([
-      "Future package",
-      "Same date first",
-      "Same date second",
-      "Older package",
-      "Invalid date package",
-      "Missing date package",
-    ]);
-    expect(screen.getAllByText("Ngày bắt đầu")).toHaveLength(6);
-    expect(screen.getAllByText("Ngày nhận sản phẩm cuối")).toHaveLength(6);
-    expect(screen.getByText("Đã kết thúc")).toBeVisible();
-    expect(screen.getAllByText("Đã thu hồi")).toHaveLength(2);
-    expect(screen.getAllByText("Đang hoạt động")).toHaveLength(2);
-    expect(screen.getByText("Sắp bắt đầu")).toBeVisible();
-    expect(
-      screen.getByText("a.very.long.email.address.for.layout.testing@example.com"),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        "A very long delivery address that must remain fully visible without clipping or truncation",
-      ),
-    ).toBeVisible();
-    const detailLinks = screen.getAllByRole("link", { name: "Xem chi tiết" });
-    expect(detailLinks).toHaveLength(6);
-    memberships.forEach((item) =>
-      expect(
-        detailLinks.some((link) => link.getAttribute("href") === `/memberships/${item.id}`),
-      ).toBe(true),
-    );
-    expect(memberships.map((item) => item.id)).toEqual(apiOrder);
-    expect(screen.getAllByRole("link", { name: "Gán gói CSA" })).toHaveLength(1);
-  });
-
-  it("shows a retryable error when the customer detail request fails", async () => {
-    vi.mocked(api).mockRejectedValue(new Error("Request failed"));
-    providers(<CSACustomerDetail customerId={customer.id} />);
-
-    expect(await screen.findByRole("alert")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
-  });
-
-  it.each(["", "Call before delivery.\nMorning only."])(
-    "creates a customer with supported shipping areas and optional note %j",
-    async (note) => {
-      let resolveCreate!: (value: CSACustomer) => void;
-      vi.mocked(api).mockImplementation(async (path) => {
-        if (path === "public/shipping-areas?locale=en") return supportedShippingAreas as never;
-        if (path === lookupPath) return availablePhone as never;
-        if (path === "admin/csa-customers") {
-          return new Promise<CSACustomer>((resolve) => {
-            resolveCreate = resolve;
-          }) as never;
-        }
-        throw new Error(`Unexpected request: ${path}`);
-      });
-
-      const view = providers(<CSACustomerForm />);
-      expect(screen.queryByRole("radio")).toBeNull();
-      expect(screen.queryByRole("searchbox")).toBeNull();
-      expect(view.container).not.toHaveTextContent("Package");
-      expect(screen.queryByLabelText(/Farmbrite/)).toBeNull();
-
-      const contact = screen.getByRole("group", { name: "Contact details" });
-      const phone = within(contact).getByRole<HTMLInputElement>("textbox", {
-        name: "Phone number",
-      });
-      expect(phone).toBeRequired();
-      expect(phone).toHaveAttribute("placeholder", "0912345678");
-      const delivery = screen.getByRole("group", { name: "Delivery address" });
-      const province = within(delivery).getByRole("combobox", { name: "Province/City" });
-      const ward = within(delivery).getByRole("combobox", { name: "Ward/Commune" });
-      const address = within(delivery).getByRole("textbox", { name: "Detailed address" });
-      expect(province).toBeRequired();
-      expect(ward).toBeRequired();
-      expect(address).toBeRequired();
-      expect(province).toHaveAttribute("placeholder", "Select province/city");
-      expect(ward).toHaveAttribute("placeholder", "Select ward/commune");
-      const create = screen.getByRole("button", { name: "Create CSA customer" });
-      const card = create.closest(".mantine-Paper-root");
-      expect(card).toContainElement(contact);
-      expect(card).toContainElement(delivery);
-      expect(create.closest("footer")).toBeInTheDocument();
-
-      expect(phone).toHaveAttribute("type", "tel");
-      expect(phone).toHaveAttribute("inputmode", "numeric");
-      expect(phone).toHaveAttribute("autocomplete", "tel");
-      fireEvent.change(phone, { target: { value: "0123" } });
-      expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
-      expect(vi.mocked(api).mock.calls.some(([path]) => path === "admin/csa-customers")).toBe(
-        false,
+describe("User-backed CSA operations", () => {
+  it.each(["frozen", "scheduled", "ended", "revoked"] as const)(
+    "loads the representative %s through one paginated Users query and keeps the detail context",
+    async (status) => {
+      window.history.replaceState(
+        null,
+        "",
+        `/csa-customers?search=Lan&membership_status=${status}&page=2`,
       );
-      phone.select();
-      fireEvent.paste(phone, { clipboardData: { getData: () => "(0912) 345-678" } });
-      expect(phone).toHaveValue("0912345678");
-      fireEvent.keyDown(phone, { key: "Enter" });
-      expect(vi.mocked(api)).toHaveBeenCalledWith(
-        lookupPath,
-        expect.objectContaining({ method: "POST", body: '{"phone":"+84912345678"}' }),
-      );
-      await fillManagedCustomer();
-      fireEvent.change(address, { target: { value: "  Block A\n12 Main Street  " } });
-      expect(address).toHaveValue("  Block A\n12 Main Street  ");
-      if (note) {
-        fireEvent.click(screen.getByRole("button", { name: "Add note" }));
-        const noteInput = screen.getByRole("textbox", { name: "Note" });
-        expect(noteInput).not.toBeRequired();
-        expect(noteInput).toHaveAttribute("maxlength", "1000");
-        fireEvent.change(noteInput, { target: { value: note } });
-      }
-
-      fireEvent.click(screen.getByRole("button", { name: "Create CSA customer" }));
-      const saving = screen.getByRole("button", { name: "Saving…" });
-      expect(saving).toBeDisabled();
-      fireEvent.click(saving);
-      await waitFor(() =>
-        expect(
-          vi.mocked(api).mock.calls.filter(([path]) => path === "admin/csa-customers"),
-        ).toHaveLength(1),
-      );
-      const createCall = vi.mocked(api).mock.calls.find(([path]) => path === "admin/csa-customers");
-      expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({
-        name: customer.name,
-        phone: "+84912345678",
-        province_code: "79",
-        ward_code: "001",
-        address: "Block A\n12 Main Street",
-        note,
+      envelope.mockResolvedValue({
+        data: [{ ...customer, status: "suspended", csa_summary: { ...summary, status } }],
+        meta: { ...meta, page: 2, total: 31 },
       });
-      expect(vi.mocked(api).mock.calls.some(([path]) => path.startsWith("admin/memberships"))).toBe(
-        false,
+      providers(<CSACustomerList />);
+      const link = await screen.findByRole("link", { name: /Lan Nguyen/ });
+      expect(link).toHaveAttribute(
+        "href",
+        `/csa-customers/${userId}?search=Lan&membership_status=${status}&page=2`,
       );
-
-      resolveCreate({ ...customer, phone: "+84912345678" });
-      await waitFor(() =>
-        expect(navigation.replace).toHaveBeenCalledWith(`/csa-customers/${customer.id}`),
+      expect(screen.getByText(summary.package_name)).toBeVisible();
+      expect(screen.getByText("31/12/2098")).toBeVisible();
+      expect(screen.queryByRole("columnheader", { name: /website account/i })).toBeNull();
+      expect(envelope).toHaveBeenCalledOnce();
+      const query = new URLSearchParams(envelope.mock.calls[0][0].split("?")[1]);
+      expect(Object.fromEntries(query)).toEqual({
+        page: "2",
+        search: "Lan",
+        has_csa_membership: "true",
+        include_csa: "true",
+        locale: "en",
+        csa_status: status,
+      });
+      expect(screen.getByRole("button", { name: "Assign CSA package" })).toHaveAttribute(
+        "aria-haspopup",
+        "dialog",
       );
     },
   );
 
-  it("uses the Admin header style for creation and sorts shipping options by locality name", async () => {
-    const areas = [
-      {
-        province_code: "79",
-        province_name: "Hồ Chí Minh",
-        wards: [{ ward_code: "004", ward_name: "Phường Bến Nghé", shipping_fee_vnd: "30000" }],
-      },
-      {
-        province_code: "66",
-        province_name: "Đắk Lắk",
-        wards: [
-          { ward_code: "003", ward_name: "Xã Hòa Thắng", shipping_fee_vnd: "30000" },
-          { ward_code: "020", ward_name: "Phường 20", shipping_fee_vnd: "30000" },
-          { ward_code: "002", ward_name: "Phường 2", shipping_fee_vnd: "30000" },
-          { ward_code: "001", ward_name: "Xã An Bình", shipping_fee_vnd: "30000" },
-        ],
-      },
-      {
-        province_code: "01",
-        province_name: "Hà Nội",
-        wards: [{ ward_code: "005", ward_name: "Phường Hoàn Kiếm", shipping_fee_vnd: "30000" }],
-      },
-      { province_code: "48", province_name: "Đà Nẵng", wards: [] },
-    ];
-    vi.mocked(api).mockImplementation(
-      async (path) => (path === lookupPath ? availablePhone : areas) as never,
-    );
-    const dictionary = adminDictionaries.vi;
-    const active = adminNavigation(dictionary)
-      .flatMap((section) => section.items)
-      .find((item) => item.href === "/csa-customers");
-    providers(
-      <>
-        <header>
-          <AdminHeaderContent
-            items={resolveAdminBreadcrumbs("/csa-customers/new", active, dictionary)}
-          />
-        </header>
-        <main>
-          <CreateCustomerPage />
-        </main>
-      </>,
-      "vi",
-    );
-    const header = within(screen.getByRole("banner"));
-    expect(header.getByText("Tạo khách hàng CSA")).toHaveAttribute("aria-current", "page");
-    expect(header.getByRole("link", { name: "Khách hàng CSA" })).toHaveAttribute(
-      "href",
-      "/csa-customers",
-    );
-    const body = within(screen.getByRole("main"));
-    expect(body.queryByRole("link", { name: "Khách hàng CSA" })).not.toBeInTheDocument();
-    expect(body.getByRole("heading", { name: "Tạo khách hàng CSA", level: 1 })).toHaveClass(
-      "mantine-VisuallyHidden-root",
-    );
-    checkPhone("0912345678", "Kiểm tra");
-    const province = screen.getByRole("combobox", { name: /Tỉnh/ });
-    await waitFor(() => expect(province).toBeEnabled());
-    fireEvent.click(province);
-    const provinces = screen.getAllByRole("option");
-    expect(provinces.map((option) => option.textContent)).toEqual([
-      "Đắk Lắk",
-      "Hà Nội",
-      "Hồ Chí Minh",
-    ]);
-    fireEvent.click(provinces[0]);
-    fireEvent.click(screen.getByRole("combobox", { name: /Phường/ }));
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "Phường 2",
-      "Phường 20",
-      "Xã An Bình",
-      "Xã Hòa Thắng",
-    ]);
-  });
-
-  it.each([
-    ["84", "84"],
-    ["+84", "84"],
-    ["84912345678", "0912345678"],
-    ["+84912345678", "0912345678"],
-    ["0612345678", "0612345678"],
-    ["091234567899", "0912345678"],
-  ])(
-    "cancels the previous lookup and blocks creation when %j is pasted",
-    async (invalidPhone, retainedPhone) => {
-      const response = deferred<typeof availablePhone>();
-      vi.mocked(api).mockImplementation((path) => {
-        if (path === lookupPath) return response.promise as never;
-        throw new Error(`Unexpected request: ${path}`);
-      });
-      providers(<CSACustomerForm />);
-      checkPhone();
-      const phone = screen.getByRole<HTMLInputElement>("textbox", { name: /Phone number/ });
-      const lookup = vi.mocked(api).mock.calls.find(([path]) => path === lookupPath);
-      expect(lookup?.[1]?.signal?.aborted).toBe(false);
-
-      phone.select();
-      fireEvent.paste(phone, { clipboardData: { getData: () => invalidPhone } });
-      expect(lookup?.[1]?.signal?.aborted).toBe(true);
-      expect(phone).toHaveValue(retainedPhone);
-      expect(phone).toHaveAttribute("aria-invalid", "true");
-      expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeDisabled();
-      fireEvent.submit(phone.closest("form")!);
-      await act(async () => response.resolve(availablePhone));
-      expect(
-        screen.queryByText("You can create a new CSA customer for this phone number."),
-      ).toBeNull();
-      expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeDisabled();
-      expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([lookupPath]);
-      fireEvent.change(phone, { target: { value: "" } });
-      expect(phone).toHaveValue("");
-    },
-  );
-
-  it("does not check a previously valid number when Enter is finalizing composition", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return availablePhone as never;
-      if (path === "public/shipping-areas?locale=en") return supportedShippingAreas as never;
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    providers(<CSACustomerForm />);
-    const phone = screen.getByRole<HTMLInputElement>("textbox", { name: "Phone number" });
-    fireEvent.change(phone, { target: { value: "0912345678" } });
-
-    fireEvent.compositionStart(phone);
-    fireEvent.keyDown(phone, { key: "Enter", isComposing: true });
-    fireEvent.submit(phone.form!);
-    expect(vi.mocked(api)).not.toHaveBeenCalled();
-
-    fireEvent.compositionEnd(phone);
-    fireEvent.keyDown(phone, { key: "Enter" });
-    expect(
-      await screen.findByText("You can create a new CSA customer for this phone number."),
-    ).toBeVisible();
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path === lookupPath)).toHaveLength(1);
-  });
-
-  it("handles a create conflict and preserves input on network failure", async () => {
-    let lookups = 0;
-    let attempts = 0;
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === "public/shipping-areas?locale=en") return supportedShippingAreas as never;
-      if (path === lookupPath) {
-        if (lookups++ === 0) return availablePhone as never;
-        return {
-          ...availablePhone,
-          status: "customer_exists",
-          customer: { id: customer.id, is_linked: false },
-        } as never;
-      }
-      if (path === createPath) {
-        if (attempts++ === 0) throw new Error("network_error");
-        throw Object.assign(new Error("csa_customer_phone_exists"), { status: 409 });
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    providers(<CSACustomerForm />);
-    checkPhone();
-    await fillManagedCustomer();
-    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
-    const note = screen.getByRole("textbox", { name: "Note" });
-    fireEvent.change(note, { target: { value: "Call before delivery." } });
-    fireEvent.click(screen.getByRole("button", { name: "Create CSA customer" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      adminDictionaries.en.common.networkError,
-    );
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(customer.name);
-    expect(note).toHaveValue("Call before delivery.");
-    fireEvent.click(screen.getByRole("button", { name: "Create CSA customer" }));
-
-    const duplicateError = await screen.findByText(
-      "A CSA customer already exists for this phone number.",
-    );
-    const phoneInput = screen.getByLabelText(/Phone number/);
-    expect(duplicateError).toHaveClass("mantine-TextInput-error");
-    expect(phoneInput).toHaveAttribute("aria-invalid", "true");
-    expect(phoneInput).toHaveAttribute("aria-describedby", duplicateError.id);
-    expect(phoneInput.closest(".mantine-TextInput-root")).toContainElement(duplicateError);
-    expect(phoneInput).toHaveValue("0912345678");
-    expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeDisabled();
-    expect(lookups).toBe(2);
-    expect(navigation.replace).not.toHaveBeenCalled();
-    fireEvent.change(phoneInput, { target: { value: "0909000000" } });
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
-    expect(screen.getByRole("textbox", { name: "Detailed address" })).toHaveValue("");
-  });
-
-  it("reloads shipping areas after a ward becomes unsupported without losing the draft", async () => {
-    let areaRequests = 0;
-    const nextArea = [
-      {
-        ...supportedShippingAreas[0],
-        wards: [{ ward_code: "002", ward_name: "New Ward", shipping_fee_vnd: "30000" }],
-      },
-    ];
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return availablePhone as never;
-      if (path.startsWith("public/shipping-areas")) {
-        return (areaRequests++ === 0 ? supportedShippingAreas : nextArea) as never;
-      }
-      if (path === createPath) {
-        throw Object.assign(new Error("csa_customer_shipping_area_unsupported"), { status: 400 });
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    providers(<CSACustomerForm />);
-    checkPhone();
-    await fillManagedCustomer();
-    const submit = screen.getByRole("button", { name: "Create CSA customer" });
-    fireEvent.click(submit);
-    await waitFor(() => expect(areaRequests).toBe(2));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      adminDictionaries.en.csaCustomers.shippingAreaUnsupported,
-    );
-    const ward = screen.getByRole("combobox", { name: "Ward/Commune" });
-    await waitFor(() => expect(ward).toHaveValue(""));
-    expect(screen.getByRole("textbox", { name: "Detailed address" })).toHaveValue("12 Main Street");
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(customer.name);
-    expect(submit).toBeDisabled();
-    fireEvent.submit(submit.closest("form")!);
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path === createPath)).toHaveLength(1);
-    selectOption(ward, "002");
-    expect(submit).toBeEnabled();
-  });
-
-  it("keeps the link dialog open when the backend reports a user conflict", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path.endsWith("link-user")) throw new Error("csa_customer_user_exists");
-      if (path === `admin/users/${account.id}`) return account as never;
-      return customer;
-    });
-    vi.mocked(apiEnvelope).mockResolvedValue({
-      data: [
-        {
-          id: "58cbea40-4749-4400-9fa3-188de573abaf",
-          name: "Web User",
-          email: "web@example.com",
-          login_phone_number: null,
-          has_csa_membership: false,
-          phone: "0909000000",
-          status: "active",
-          date_joined: "",
-          points_balance: 0,
-        },
-      ],
-      meta,
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click((await screen.findAllByRole("button", { name: "Link account" }))[0]);
-    const dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByRole("searchbox"), {
-      target: { value: "web@example.com" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Search" }));
-    fireEvent.click(await within(dialog).findByRole("radio"));
-    await waitFor(() =>
-      expect(within(dialog).getByRole("button", { name: "Confirm link" })).toBeEnabled(),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm link" }));
-    expect(
-      await within(dialog).findByText("This account is linked to another CSA customer."),
-    ).toBeVisible();
-    const confirm = await within(dialog).findByRole("button", { name: "Confirm link" });
-    expect(confirm).toBeDisabled();
-    fireEvent.click(confirm);
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path.endsWith("/link-user"))).toHaveLength(
-      1,
-    );
-  });
-
-  it("can find an account on a later search page without loading it in advance", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`) return account as never;
-      return customer;
-    });
-    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
-      const page = path.includes("page=2") ? 2 : 1;
+  it("keeps the applied search when adding and clearing a CSA status filter", async () => {
+    window.history.replaceState(null, "", "/csa-customers?search=Lan&page=2");
+    envelope.mockImplementation(async (path) => {
+      const params = new URLSearchParams(path.split("?")[1]);
       return {
-        data: page === 1 ? [{ ...account, name: "First Account" }] : [account],
-        meta: { page, page_size: 1, total: 2 },
+        data: [customer],
+        meta: { ...meta, page: Number(params.get("page")), total: 31 },
       } as never;
     });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "web" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    expect(await dialog.findByText("First Account")).toBeVisible();
-    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    providers(<CSACustomerList />);
+    await screen.findByRole("link", { name: /Lan Nguyen/ });
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    const filter = within(screen.getByRole("dialog", { name: "Filter" }));
+    selectOption(filter.getByRole("textbox", { name: "CSA package status" }), "frozen");
+    fireEvent.click(filter.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(window.location.search).toBe("?search=Lan&membership_status=frozen"),
+    );
+    await screen.findByRole("link", { name: /Lan Nguyen/ });
+    fireEvent.click(screen.getByRole("button", { name: "Filter (1)" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "Filter (1)" })).getByRole("button", {
+        name: "Clear filters",
+      }),
+    );
+    await waitFor(() => expect(window.location.search).toBe("?search=Lan"));
+    expect(screen.getByRole("searchbox")).toHaveValue("Lan");
+    await waitFor(() =>
+      expect(envelope.mock.calls.map(([path]) => path)).toEqual([
+        "admin/users?page=2&search=Lan&has_csa_membership=true&include_csa=true&locale=en",
+        "admin/users?page=1&search=Lan&has_csa_membership=true&include_csa=true&locale=en&csa_status=frozen",
+        "admin/users?page=1&search=Lan&has_csa_membership=true&include_csa=true&locale=en",
+      ]),
+    );
+  });
+
+  it("opens assignment on an eligible result click after the exact User read", async () => {
+    const context = "search=Lan&membership_status=frozen&page=2";
+    window.history.replaceState(null, "", `/csa-customers?${context}`);
+    const candidate = {
+      ...customer,
+      has_csa_membership: false,
+      csa_summary: null,
+      shipping_address: null,
+    };
+    const verification = deferred<{ data: AdminUserDetail }>();
+    const read = envelope.getMockImplementation()!;
+    envelope.mockImplementation(async (path, init) => {
+      if (path === `admin/users/${userId}?locale=en`) return verification.promise as never;
+      if (path.includes("include_csa=true"))
+        return { data: [customer], meta: { ...meta, page: 2, total: 31 } } as never;
+      if (path.includes("has_csa_membership=false")) {
+        const params = new URLSearchParams(path.split("?")[1]);
+        const page = Number(params.get("page"));
+        return {
+          data: page === 1 ? [{ ...candidate, name: "First result" }] : [candidate],
+          meta: { ...meta, page, total: 31 },
+        } as never;
+      }
+      return read(path, init);
+    });
+    providers(<CSACustomerList />);
+    await screen.findByRole("link", { name: /Lan Nguyen/ });
+    const opener = screen.getByRole("button", { name: "Assign CSA package" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = within(await screen.findByRole("dialog", { name: "Select account" }));
+    expect(window.location.pathname + window.location.search).toBe(`/csa-customers?${context}`);
+    expect(dialog.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(envelope).toHaveBeenCalledTimes(1);
+    const input = dialog.getByRole("combobox", { name: "Search users" });
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(dialog.queryByRole("listbox")).toBeNull();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "0912" } });
+    expect(await dialog.findByRole("option", { name: /First result/ })).toBeVisible();
+    fireEvent.blur(input, { relatedTarget: dialog.getByRole("button", { name: "Close" }) });
+    expect(dialog.getByRole("listbox")).toBeVisible();
     fireEvent.click(dialog.getByRole("button", { name: "Next" }));
-    expect(await dialog.findByText(account.name)).toBeVisible();
-    expect(dialog.queryByText("First Account")).not.toBeInTheDocument();
-    expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toBe("admin/users?page=2&search=web");
-  });
-
-  it("refreshes the CSA customer when a different account was linked before confirmation", async () => {
-    let customerReads = 0;
-    const linkedElsewhere = { ...account, id: customer.id, email: "linked-elsewhere@example.com" };
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`) return account as never;
-      if (path.endsWith("/link-user"))
-        throw Object.assign(new Error("csa_customer_user_exists"), { status: 409 });
-      if (path === `${createPath}/${customer.id}`) {
-        return (customerReads++ === 0 ? customer : { ...customer, user: linkedElsewhere }) as never;
-      }
-      return [] as never;
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: account.email } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    fireEvent.click(await dialog.findByRole("radio"));
-    await waitFor(() => expect(dialog.getByRole("button", { name: "Confirm link" })).toBeEnabled());
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm link" }));
-    expect(await screen.findByText(linkedElsewhere.email)).toBeVisible();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Link account" })).not.toBeInTheDocument();
-    expect(customerReads).toBe(2);
-  });
-
-  it("retires the account preview and cached results if linking loses read access", async () => {
-    const forbidden = Object.assign(new Error("forbidden"), { status: 403 });
-    let reads = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`) {
-        if (reads++ === 0) return account as never;
-        throw forbidden;
-      }
-      if (path.endsWith("/link-user")) throw forbidden;
-      if (path === `${createPath}/${customer.id}`) return customer as never;
-      return [] as never;
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: account.email } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    fireEvent.click(await dialog.findByRole("radio"));
-    expect(await dialog.findByText(account.shipping_address!.address)).toBeVisible();
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm link" }));
-    await waitFor(() => expect(reads).toBe(2));
-    expect(await dialog.findByRole("alert")).toHaveTextContent(
-      adminDictionaries.en.common.forbidden,
+    const option = await dialog.findByRole("option", { name: /Lan Nguyen/ });
+    fireEvent.click(option);
+    fireEvent.click(option);
+    await waitFor(() =>
+      expect(envelope).toHaveBeenCalledWith(`admin/users/${userId}?locale=en`, expect.anything()),
     );
-    expect(dialog.queryByText(account.shipping_address!.address)).not.toBeInTheDocument();
-    expect(dialog.queryByRole("radio")).not.toBeInTheDocument();
-    expect(dialog.getByRole("button", { name: "Confirm link" })).toBeDisabled();
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path.endsWith("/link-user"))).toHaveLength(
-      1,
-    );
-  });
+    expect(navigation.push).not.toHaveBeenCalled();
+    expect(input).toHaveAttribute("readonly");
+    expect(dialog.queryByRole("button", { name: "Change user" })).toBeNull();
+    expect(envelope.mock.calls.filter(([path]) => path.startsWith("admin/users/"))).toHaveLength(1);
 
-  it("explains that a supported delivery address is required before linking", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`)
-        return { ...account, shipping_address: null } as never;
-      return customer;
-    });
-    vi.mocked(apiEnvelope).mockResolvedValue({
-      data: [
-        {
-          id: "58cbea40-4749-4400-9fa3-188de573abaf",
-          name: "Web User",
-          email: "web@example.com",
-          login_phone_number: null,
-          has_csa_membership: false,
-          phone: "0909000000",
-          status: "active",
-          date_joined: "",
-          points_balance: 0,
-        },
-      ],
-      meta,
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />, "vi");
-    fireEvent.click((await screen.findAllByRole("button", { name: "Liên kết tài khoản" }))[0]);
-    const dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByRole("searchbox"), {
-      target: { value: "web@example.com" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Tìm kiếm" }));
-    fireEvent.click(await within(dialog).findByRole("radio"));
-    expect(
-      await within(dialog).findByText(
-        "Tài khoản chưa có địa chỉ giao hàng đang được hỗ trợ. Hãy cập nhật địa chỉ trước khi liên kết.",
+    await act(async () => verification.resolve({ data: candidate }));
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledExactlyOnceWith(
+        `/memberships/assign?${context}&userId=${userId}&first=1`,
       ),
-    ).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Xác nhận liên kết" })).toBeDisabled();
-    expect(vi.mocked(api).mock.calls.some(([path]) => path.endsWith("link-user"))).toBe(false);
-  });
-
-  it("previews current and replacement addresses before linking", async () => {
-    const address = {
-      ...account.shipping_address!,
-      address: customer.address,
-      ward_code: "22015",
-      province_code: "66",
-    };
-    const next = { ...address, address: "99 Updated Street", updated_at: "2026-09-06T00:00:00Z" };
-    const refresh = deferred<AdminUserDetail>();
-    let addressRequests = 0;
-    let linkRequests = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`)
-        return (
-          addressRequests++ === 0 ? { ...account, shipping_address: address } : refresh.promise
-        ) as never;
-      if (path.endsWith("/link-user")) {
-        if (linkRequests++ === 0)
-          throw Object.assign(new Error("csa_customer_shipping_address_changed"), { status: 409 });
-        return { ...customer, user: account } as never;
-      }
-      if (path === `${createPath}/${customer.id}`) return customer as never;
-      return [] as never;
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-    const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByRole("button", { name: "Confirm link" })).toBeDisabled();
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: account.email } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    fireEvent.click(await dialog.findByRole("radio"));
-    expect(await dialog.findByText("22015, 66")).toBeVisible();
-    expect(dialog.getByText("001, 79")).toBeVisible();
-    expect(dialog.getAllByText(customer.address)).toHaveLength(2);
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm link" }));
-    await waitFor(() => expect(addressRequests).toBe(2));
-    expect(dialog.getByRole("button", { name: /Confirm link|Linking/ })).toBeDisabled();
-    expect(linkRequests).toBe(1);
-    await act(async () => refresh.resolve({ ...account, shipping_address: next }));
-    expect(await dialog.findByText(next.address)).toBeVisible();
-    expect(
-      dialog.getByText(
-        "The delivery address has changed. Review the new address before confirming.",
-      ),
-    ).toBeVisible();
-    expect(linkRequests).toBe(1);
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm link" }));
-    expect(await screen.findByText("Website account linked")).toBeVisible();
-    const links = vi.mocked(api).mock.calls.filter(([path]) => path.endsWith("/link-user"));
-    expect(links.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
-      { user_id: account.id, expected_shipping_address_updated_at: address.updated_at },
-      { user_id: account.id, expected_shipping_address_updated_at: next.updated_at },
-    ]);
-  });
-
-  it("requires a customerId and never falls back to a customer picker", () => {
-    providers(<MembershipAssignmentForm />);
-
-    expect(
-      screen.getByText("Please choose a CSA customer before assigning a package."),
-    ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Back to CSA customers" })).toHaveAttribute(
-      "href",
-      "/csa-customers",
     );
-    expect(screen.queryByRole("button", { name: "Assign CSA package" })).toBeNull();
-    expect(screen.queryByRole("searchbox", { name: /customer/i })).toBeNull();
+    const pickerReads = envelope.mock.calls.filter(([path]) =>
+      path.includes("has_csa_membership=false"),
+    );
+    expect(pickerReads).toHaveLength(2);
+    for (const [path] of pickerReads)
+      expect(path).toContain("status=active&has_csa_membership=false");
     expect(api).not.toHaveBeenCalled();
-    expect(apiEnvelope).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Select account" })).toBeNull(),
+    );
+    expect(window.location.pathname + window.location.search).toBe(`/csa-customers?${context}`);
   });
 
-  it("does not render or enable assignment when the customer fetch fails", async () => {
-    vi.mocked(api).mockRejectedValue(new Error("Customer not found"));
-    const path = "/memberships/assign";
-    const search = {
-      customerId: customer.id,
-      search: "Lan",
-      linked: "managed",
-      membership_status: "active",
-      page: "2",
-    };
-    const query = new URLSearchParams(search).toString();
-    window.history.replaceState(null, "", `${path}?${query}`);
-    function Breadcrumb() {
-      const [list] = useAdminBreadcrumbs([]);
-      return list && <a href={list.href}>{list.label}</a>;
-    }
-    providers(
-      <AdminBreadcrumbProvider pathname={path} search={query}>
-        <Breadcrumb />
-        {await AssignMembershipPage({ searchParams: Promise.resolve(search) })}
-      </AdminBreadcrumbProvider>,
-    );
+  it.each([
+    ["membership history", customer, /already has CSA membership history/],
+    [
+      "suspension",
+      { ...customer, status: "suspended", has_csa_membership: false, csa_summary: null },
+      /unavailable for CSA assignment/,
+    ],
+  ] as const)(
+    "stays in the dialog if the exact User read now shows %s",
+    async (_reason, latest, message) => {
+      const read = envelope.getMockImplementation()!;
+      const candidate = { ...customer, has_csa_membership: false, csa_summary: null };
+      envelope.mockImplementation(async (path, init) => {
+        if (path.includes("has_csa_membership=false")) return { data: [candidate], meta } as never;
+        if (path === `admin/users/${userId}?locale=en`) return { data: latest } as never;
+        return read(path, init);
+      });
+      providers(<CSACustomerList />);
+      fireEvent.click(screen.getByRole("button", { name: "Assign CSA package" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Select account" }));
+      const input = dialog.getByRole("combobox", { name: "Search users" });
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "Lan" } });
+      fireEvent.click(await dialog.findByRole("option", { name: /Lan Nguyen/ }));
+      expect(await dialog.findByText(message)).toBeVisible();
+      expect(input).toHaveValue("Lan");
+      expect(dialog.getByRole("option", { name: /Lan Nguyen/ })).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Change user" })).toBeNull();
+      expect(navigation.push).not.toHaveBeenCalled();
+    },
+  );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The request failed. Please try again.",
-    );
-    expect(screen.getByRole("link", { name: "Back to CSA customers" })).toHaveAttribute(
-      "href",
-      "/csa-customers?search=Lan&linked=managed&membership_status=active&page=2",
-    );
-    expect(screen.getByRole("link", { name: "CSA customers" })).toHaveAttribute(
-      "href",
-      "/csa-customers?search=Lan&linked=managed&membership_status=active&page=2",
-    );
-    expect(screen.queryByRole("button", { name: "Assign CSA package" })).toBeNull();
-    expect(apiEnvelope).not.toHaveBeenCalled();
-  });
-
-  it("shows localized province and ward names in the assignment customer summary", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/csa-customers/${customer.id}`) return customer;
-      if (path === "administrative-units/provinces") {
-        return [{ code: "79", name: "Ho Chi Minh City" }] as never;
-      }
-      if (path === "administrative-units/wards?province=79") {
-        return [{ code: "001", name: "Ben Nghe Ward" }] as never;
-      }
-      throw new Error(`Unexpected request: ${path}`);
+  it("cancels account verification when the picker closes", async () => {
+    const candidate = { ...customer, has_csa_membership: false, csa_summary: null };
+    const verification = deferred<{ data: AdminUserDetail }>();
+    const read = envelope.getMockImplementation()!;
+    envelope.mockImplementation(async (path, init) => {
+      if (path.includes("has_csa_membership=false")) return { data: [candidate], meta } as never;
+      if (path === `admin/users/${userId}?locale=en`) return verification.promise as never;
+      return read(path, init);
     });
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [], meta });
+    providers(<CSACustomerList />);
+    const opener = screen.getByRole("button", { name: "Assign CSA package" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = within(await screen.findByRole("dialog", { name: "Select account" }));
+    fireEvent.change(dialog.getByRole("combobox", { name: "Search users" }), {
+      target: { value: "Lan" },
+    });
+    fireEvent.click(await dialog.findByRole("option", { name: /Lan Nguyen/ }));
+    await waitFor(() =>
+      expect(envelope).toHaveBeenCalledWith(`admin/users/${userId}?locale=en`, expect.anything()),
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Select account" })).toBeNull(),
+    );
+    await act(async () => verification.resolve({ data: candidate }));
+    expect(navigation.push).not.toHaveBeenCalled();
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
 
-    providers(<MembershipAssignmentForm customerId={customer.id} />, "en");
+  it("does not expose a stale picker row after a forbidden response and can retry", async () => {
+    const candidate = { ...customer, has_csa_membership: false, csa_summary: null };
+    const read = envelope.getMockImplementation()!;
+    let forbidden = true;
+    envelope.mockImplementation(async (path, init) => {
+      if (!path.includes("has_csa_membership=false")) return read(path, init);
+      if (forbidden) {
+        forbidden = false;
+        throw Object.assign(new Error("forbidden"), { status: 403 });
+      }
+      return { data: [candidate], meta } as never;
+    });
+    providers(<CSACustomerList />);
+    await screen.findByRole("link", { name: /Lan Nguyen/ });
+    fireEvent.click(screen.getByRole("button", { name: "Assign CSA package" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Select account" }));
+    const input = dialog.getByRole("combobox", { name: "Search users" });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "Lan" } });
+    const retry = await dialog.findByRole("button", { name: "Try again" });
+    expect(dialog.queryByRole("option", { name: /Lan Nguyen/ })).toBeNull();
+    expect(navigation.push).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    expect(await dialog.findByRole("option", { name: /Lan Nguyen/ })).toBeVisible();
+  });
 
-    expect(await screen.findByText("Ho Chi Minh City")).toBeVisible();
-    expect(screen.getByText("Ben Nghe Ward")).toBeVisible();
-    expect(screen.queryByText("79")).toBeNull();
-    expect(screen.queryByText("001")).toBeNull();
+  it.each([
+    {
+      first: true,
+      title: "Assign CSA package",
+      parent: null,
+      parentPath: null,
+    },
+    {
+      first: false,
+      title: "Assign another CSA package",
+      parent: customer.name,
+      parentPath: `/csa-customers/${userId}`,
+    },
+  ])(
+    "keeps the return links in the breadcrumb on $title",
+    async ({ first, title, parent, parentPath }) => {
+      const context = "search=Lan&membership_status=frozen&page=2";
+      const pathname = "/memberships/assign";
+      const search = `${context}&userId=${userId}${first ? "&first=1" : ""}`;
+      window.history.replaceState(null, "", `${pathname}?${search}`);
+      if (first) detail = { ...customer, has_csa_membership: false, csa_summary: null };
+      packageApi.mockResolvedValue({ data: [], meta: { ...meta, total: 0 } });
+      const page = await AssignMembershipPage({
+        searchParams: Promise.resolve(Object.fromEntries(new URLSearchParams(search))),
+      });
+      providers(
+        <AdminBreadcrumbProvider pathname={pathname} search={search}>
+          <AssignmentBreadcrumbs />
+          {page}
+        </AdminBreadcrumbProvider>,
+      );
+      const breadcrumb = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+      expect(breadcrumb.getByRole("link", { name: "CSA customers" })).toHaveAttribute(
+        "href",
+        `/csa-customers?${context}`,
+      );
+      if (parent) {
+        const back = await breadcrumb.findByRole("link", { name: parent });
+        expect(back).toHaveAttribute("href", `${parentPath}?${context}`);
+        expect(screen.getAllByRole("link", { name: parent })).toEqual([back]);
+      } else {
+        expect(breadcrumb.getAllByRole("link")).toHaveLength(1);
+      }
+      expect(breadcrumb.getByText(title)).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByRole("link", { name: /Back to/ })).toBeNull();
+      expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+      expect(await screen.findByText("There are no active CSA packages.")).toBeVisible();
+    },
+  );
+
+  it("keeps the first-assignment intent when a selected User now has history", async () => {
+    providers(
+      await AssignMembershipPage({
+        searchParams: Promise.resolve({ userId, first: "1", search: "Lan", page: "2" }),
+      }),
+    );
+    expect(await screen.findByText(/already has CSA membership history/)).toBeVisible();
+    expect(screen.getByRole("link", { name: /View/ })).toHaveAttribute(
+      "href",
+      `/csa-customers/${userId}?search=Lan&page=2`,
+    );
+    expect(packageApi).not.toHaveBeenCalled();
+    expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("loads ongoing first, expands history lazily, and keeps the same CSA backlink context", async () => {
+    window.history.replaceState(null, "", `/csa-customers/${userId}?search=Lan&page=2`);
+    groupRows.ongoing = [membership];
+    groupRows.history = [
+      {
+        ...membership,
+        id: "a9319b81-4cef-4bc8-abdf-b3ee499375a7",
+        package_name: "Expired package",
+        status: "ended",
+      },
+    ];
+    providers(await DirectDetailPage({ params: Promise.resolve({ id: userId }) }));
+    const ongoingCard = await screen.findByRole("link", { name: /^CSA garden package/ });
+    expect(ongoingCard).toHaveAttribute("href", `/memberships/${membership.id}?search=Lan&page=2`);
+    expect(within(ongoingCard).getByText("01/10/2098")).toBeVisible();
+    expect(envelope.mock.calls.some(([path]) => path.includes("group=history"))).toBe(false);
+    expect(screen.queryByText("Expired package")).toBeNull();
+    expect(screen.getByText(customer.note)).toBeVisible();
+    expect(screen.queryByText(customer.address)).toBeNull();
+    expect(screen.queryByRole("link", { name: /User details/i })).toBeNull();
+    const history = screen.getByRole("button", { name: "Membership history" });
+    fireEvent.click(history);
+    const historyCard = await screen.findByRole("link", { name: /^Expired package/ });
+    expect(historyCard).toHaveAttribute(
+      "href",
+      "/memberships/a9319b81-4cef-4bc8-abdf-b3ee499375a7?search=Lan&page=2",
+    );
+    expect(within(historyCard).getByText("01/10/2098")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "View details" })).toBeNull();
+    expect(
+      envelope.mock.calls.some(([path]) =>
+        path.includes(`user_id=${userId}&locale=en&page=1&group=history`),
+      ),
+    ).toBe(true);
+    expect(screen.getByRole("link", { name: "Assign another CSA package" })).toHaveAttribute(
+      "href",
+      `/memberships/assign?search=Lan&page=2&userId=${userId}`,
+    );
+  });
+
+  it("uses localized geography and falls back to the stored codes", async () => {
+    const fallback = { ...shippingAddress, ward_code: "002" };
+    detail = { ...customer, shipping_address: fallback };
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "administrative-units/provinces")
+        return [{ code: "79", name: "Thành phố Hồ Chí Minh" }] as never;
+      return [] as never;
+    });
+    providers(<CSACustomerDetail userId={userId} />, "vi");
+    expect(await screen.findByText("002, Thành phố Hồ Chí Minh")).toBeVisible();
     expect(api).toHaveBeenCalledWith(
       "administrative-units/provinces",
-      expect.objectContaining({ headers: { "Accept-Language": "en" } }),
+      expect.objectContaining({ headers: { "Accept-Language": "vi" } }),
     );
     expect(api).toHaveBeenCalledWith(
       "administrative-units/wards?province=79",
-      expect.objectContaining({ headers: { "Accept-Language": "en" } }),
+      expect.objectContaining({ headers: { "Accept-Language": "vi" } }),
     );
   });
 
-  it("does not request wards when the assignment customer has no province code", async () => {
-    vi.mocked(api).mockResolvedValue({
-      ...customer,
-      province_code: null,
-      ward_code: null,
-    });
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [], meta });
-
-    providers(<MembershipAssignmentForm customerId={customer.id} />);
-
-    await screen.findByText("There are no active CSA packages.");
-    expect(
-      vi
-        .mocked(api)
-        .mock.calls.some(([path]) => path.startsWith("administrative-units/wards?province=")),
-    ).toBe(false);
+  it("opens the intercepted Foundation drawer and closes it through history", async () => {
+    providers(await DrawerDetailPage({ params: Promise.resolve({ id: userId }) }));
+    const drawer = await screen.findByRole("dialog", { name: "Lan Nguyen" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+    expect(navigation.back).toHaveBeenCalledOnce();
   });
 
+  it("restores list focus if a refresh removes the row that opened the detail", async () => {
+    const listHref = "/csa-customers?search=Lan";
+    window.history.replaceState(null, "", listHref);
+    const refresh = deferred<{ data: AdminUserDetail[]; meta: PaginationMeta }>();
+    envelope.mockResolvedValueOnce({ data: [customer], meta }).mockReturnValueOnce(refresh.promise);
+    providers(<CSACustomerList />);
+    const opener = await screen.findByRole("link", { name: "View details: Lan Nguyen" });
+    act(() => {
+      window.history.replaceState(null, "", `/csa-customers/${userId}?search=Lan`);
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(envelope).toHaveBeenCalledTimes(2));
+    act(() => window.history.replaceState(null, "", listHref));
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    await act(async () => refresh.resolve({ data: [], meta: { ...meta, total: 0 } }));
+    expect(await screen.findByText("No matching CSA customers.")).toBeVisible();
+    expect(document.activeElement).toContainElement(
+      screen.getByRole("button", { name: "Assign CSA package" }),
+    );
+  });
+
+  it("keeps the open history and exact account on a recoverable refresh error", async () => {
+    groupRows.ongoing = [membership];
+    groupRows.history = [
+      { ...membership, id: shippingAddress.id, status: "ended", package_name: "Earlier season" },
+    ];
+    providers(<CSACustomerDetail userId={userId} />);
+    expect(await screen.findByText(membership.package_name)).toBeVisible();
+    const history = screen.getByRole("button", { name: "Membership history" });
+    fireEvent.click(history);
+    expect(await screen.findByText("Earlier season")).toBeVisible();
+
+    const read = envelope.getMockImplementation()!;
+    envelope.mockImplementation(async (path, init) => {
+      if (path.startsWith(`admin/users/${userId}?`) || path.includes("group=history")) {
+        throw Object.assign(new Error("upstream_unavailable"), { status: 503 });
+      }
+      return read(path, init);
+    });
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(2),
+    );
+    expect(screen.getByText(customer.note)).toBeVisible();
+    expect(screen.getByText("Earlier season")).toBeVisible();
+    expect(history).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("clears the mounted CSA record when a group loses read permission", async () => {
+    groupRows.ongoing = [membership];
+    providers(<CSACustomerDetail userId={userId} />);
+    expect(await screen.findByText(membership.package_name)).toBeVisible();
+    const history = screen.getByRole("button", { name: "Membership history" });
+    const read = envelope.getMockImplementation()!;
+    envelope.mockImplementation(async (path, init) => {
+      if (path.includes("group=history"))
+        throw Object.assign(new Error("forbidden"), { status: 403 });
+      return read(path, init);
+    });
+    fireEvent.click(history);
+    await waitFor(() => expect(screen.queryByText(customer.note)).toBeNull());
+    expect(screen.queryByText(membership.package_name)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Assign another CSA package" })).toBeNull();
+  });
+
+  it("rejects a direct CSA detail for a User with no membership history", async () => {
+    detail = { ...customer, has_csa_membership: false, csa_summary: null };
+    providers(<CSACustomerDetail userId={userId} />);
+    expect(await screen.findByText("No CSA membership history.")).toBeVisible();
+    expect(envelope.mock.calls.every(([path]) => !path.startsWith("admin/memberships"))).toBe(true);
+    expect(screen.queryByText(customer.note)).toBeNull();
+  });
+});
+
+describe("CSA package assignment", () => {
   it.each([
     {
       locale: "vi" as const,
@@ -1654,7 +708,7 @@ describe("CSA customer administration", () => {
         updated_at: "",
       };
       vi.mocked(api).mockResolvedValue(customer);
-      vi.mocked(apiEnvelope).mockResolvedValue({
+      packageApi.mockResolvedValue({
         data: [
           {
             id: "localized-package",
@@ -1672,7 +726,7 @@ describe("CSA customer administration", () => {
         meta,
       });
 
-      providers(<MembershipAssignmentForm customerId={customer.id} />, locale);
+      providers(<MembershipAssignmentForm userId={customer.id} />, locale);
 
       expect(await screen.findByRole("radio", { name: new RegExp(expectedName) })).toBeEnabled();
       expect(screen.getByText(expectedDescription)).toBeVisible();
@@ -1707,40 +761,53 @@ describe("CSA customer administration", () => {
         { locale: "vi" as const, name: "Gói ba tháng", description: "Mô tả tiếng Việt" },
         { locale: "en" as const, name: "English three-month package", description: "English copy" },
       ],
-      price_options: [price],
+      price_options: [
+        price,
+        {
+          ...price,
+          id: "disabled-price",
+          duration_months: 6,
+          monthly_price_vnd: "800000",
+          total_price_vnd: "4800000",
+          is_active: false,
+        },
+      ],
       quota_policy: "expire" as const,
       items: [],
       is_active: true,
       created_at: "",
       updated_at: "",
     };
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [packageItem], meta });
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/csa-customers/${customer.id}` && !init?.method) return customer;
-      return { id: "membership-1" } as never;
-    });
-    const view = providers(<MembershipAssignmentForm customerId={customer.id} />);
-    expect(await screen.findByText(customer.name)).toBeVisible();
-    const customerHeading = screen.getByRole("heading", { name: "Customer" });
-    const packageHeading = screen.getByRole("heading", { name: "CSA package information" });
-    const historyHeading = screen.getByRole("heading", { name: "Customer's existing packages" });
+    packageApi.mockResolvedValue({ data: [packageItem], meta });
+    const defaultApi = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) =>
+      init?.method === "POST"
+        ? { ...membership, ...JSON.parse(String(init.body)) }
+        : defaultApi(path, init),
+    );
+    const view = providers(<MembershipAssignmentForm userId={customer.id} />);
+    const customerHeading = await screen.findByRole("heading", { name: customer.name });
+    const customerSection = customerHeading.closest("section")!;
+    const packageHeading = screen.getByRole("heading", { name: "Package and duration" });
+    expect(screen.queryByRole("heading", { name: "Ongoing memberships" })).toBeNull();
     expect(
       customerHeading.compareDocumentPosition(packageHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(
-      packageHeading.compareDocumentPosition(historyHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
     expect(view.container.querySelector(".assignment-layout")).toBeNull();
     expect(view.container.querySelector(".form-grid:not(.one)")).toBeNull();
-    expect(
-      customerHeading.closest("section")?.querySelector("input, select, textarea, button"),
-    ).toBeNull();
-    expect(screen.getByText(customer.address)).toBeVisible();
+    expect(customerSection.querySelector("input, select, textarea")).toBeNull();
+    expect(within(customerSection).getByText(shippingAddress.address)).toBeVisible();
+    expect(within(customerSection).getByText(customer.note)).toBeVisible();
     expect(screen.queryByRole("searchbox", { name: /customer/i })).toBeNull();
     expect(screen.queryByRole("search")).toBeNull();
     expect(screen.queryByText("Search active CSA packages")).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Price option" })).toBeVisible();
-    const orderReferenceInput = screen.getByRole("textbox", { name: "Order reference" });
+    expect(screen.queryByRole("textbox", { name: "Price option" })).toBeNull();
+    const assignmentSection = screen
+      .getByRole("heading", { name: "Assignment details" })
+      .closest("section")!;
+    const orderReferenceInput = within(assignmentSection).getByRole("textbox", {
+      name: "Order reference",
+    });
     expect(orderReferenceInput).toBeRequired();
     expect(screen.queryByText("Farmbrite order reference *")).toBeNull();
     expect(
@@ -1755,11 +822,22 @@ describe("CSA customer administration", () => {
     expect(pickerButton).toBeDisabled();
     expect(screen.queryByRole("link", { name: "Customer details" })).toBeNull();
     const assignButton = screen.getByRole("button", { name: "Assign CSA package" });
+    expect(assignButton.closest("section")).toBe(customerSection);
+    expect(
+      assignButton.compareDocumentPosition(screen.getByText(shippingAddress.address)) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(assignButton).toBeDisabled();
-    fireEvent.click(await screen.findByRole("radio", { name: /English three-month package/ }));
+    const packageRadio = await screen.findByRole("radio", { name: /English three-month package/ });
+    expect(packageRadio).toHaveAccessibleName(/3 months.*500,000\/month.*1,500,000/);
+    expect(packageRadio).not.toHaveAccessibleName(/800,000|4,800,000/);
+    fireEvent.click(packageRadio);
     expect(assignButton).toBeDisabled();
-    selectOption(screen.getByRole("textbox", { name: "Price option" }), price.id);
+    expect(packageRadio).toBeChecked();
     expect(startDateInput).toBeEnabled();
+    expect(startDateInput).toHaveAccessibleDescription(
+      "Expected collection from 01/04/2099 to 30/06/2099.",
+    );
     expect(pickerButton).toBeEnabled();
     fireEvent.change(startDateInput, { target: { value: "29042099" } });
     fireEvent.click(pickerButton);
@@ -1773,10 +851,14 @@ describe("CSA customer administration", () => {
     expect(assignButton).toBeDisabled();
     fireEvent.change(startDateInput, { target: { value: "01/05/2099" } });
     expect(startDateInput).toHaveValue("01/05/2099");
+    expect(startDateInput).toHaveAccessibleDescription(
+      "Expected collection from 01/05/2099 to 31/07/2099.",
+    );
     expect(assignButton).toBeEnabled();
     fireEvent.click(assignButton);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("English three-month package")).toBeVisible();
+    expect(within(dialog).getByText(/3 months.*500,000\/month/)).toBeVisible();
     expect(within(dialog).getByText("FB-100")).toBeVisible();
     expect(within(dialog).getByText("31/07/2099")).toBeVisible();
     expect(within(dialog).queryByText("Gói mặc định")).toBeNull();
@@ -1792,35 +874,43 @@ describe("CSA customer administration", () => {
         { shouldRedirectToLogin: expect.any(Function) },
       ),
     );
-    const body = JSON.parse(String(vi.mocked(api).mock.calls.at(-1)?.[1]?.body));
+    const post = vi.mocked(api).mock.calls.find(([, init]) => init?.method === "POST");
+    const body = JSON.parse(String(post?.[1]?.body));
     expect(body).toMatchObject({
-      customer_id: customer.id,
+      user_id: customer.id,
       package_id: packageItem.id,
       price_option_id: price.id,
       start_date: "2099-05-01",
       farmbrite_order_reference: "FB-100",
     });
-    expect(body).not.toHaveProperty("user_id");
-    expect(api).toHaveBeenCalledWith(`admin/csa-customers/${customer.id}`, expect.anything());
+    expect(body).not.toHaveProperty("customer_id");
+    expect(envelope).toHaveBeenCalledWith(
+      `admin/users/${customer.id}?locale=en`,
+      expect.anything(),
+    );
     expect(
-      vi.mocked(apiEnvelope).mock.calls.some(([path]) => path.startsWith("admin/csa-customers")),
+      [...envelope.mock.calls, ...vi.mocked(api).mock.calls].some(([path]) =>
+        path.startsWith("admin/csa-customers"),
+      ),
     ).toBe(false);
-    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    expect(packageApi).toHaveBeenCalledTimes(1);
     expect(apiEnvelope).toHaveBeenCalledWith(
       "admin/membership-packages?active=true&page=1",
       expect.anything(),
     );
-    expect(vi.mocked(apiEnvelope).mock.calls[0]?.[0]).not.toContain("search=");
-    expect(vi.mocked(apiEnvelope).mock.calls[0]?.[0]).not.toContain("locale=");
+    expect(packageApi.mock.calls[0]?.[0]).not.toContain("search=");
+    expect(packageApi.mock.calls[0]?.[0]).not.toContain("locale=");
     expect(
       vi.mocked(api).mock.calls.filter(([path]) => path.startsWith("admin/memberships")),
     ).toHaveLength(1);
-    expect(navigation.replace).toHaveBeenCalledWith(`/csa-customers/${customer.id}`);
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(`/csa-customers/${customer.id}`),
+    );
   });
 
   it("offers active packages from subsequent pages on demand", async () => {
     vi.mocked(api).mockResolvedValue(customer);
-    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+    packageApi.mockImplementation(async (path) => {
       const page = path.endsWith("page=2") ? 2 : 1;
       return {
         data: [
@@ -1845,14 +935,28 @@ describe("CSA customer administration", () => {
         meta: { page, page_size: 1, total: 2 },
       } as never;
     });
-    providers(<MembershipAssignmentForm customerId={customer.id} />);
+    providers(<MembershipAssignmentForm userId={customer.id} />);
     expect(await screen.findByRole("radio", { name: /Available package 1/ })).toBeEnabled();
-    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    expect(packageApi).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("radio", { name: /Available package 2/ })).toBeEnabled();
-    expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toBe(
-      "admin/membership-packages?active=true&page=2",
-    );
+    expect(packageApi.mock.calls.at(-1)?.[0]).toBe("admin/membership-packages?active=true&page=2");
+  });
+
+  it("can return to the cached package page while the next page waits for a connection", async () => {
+    packageApi.mockResolvedValue({
+      data: [packageRecord],
+      meta: { page: 1, page_size: 1, total: 2 },
+    });
+    providers(<MembershipAssignmentForm userId={userId} />);
+    expect(await screen.findByRole("radio", { name: /Available package/ })).toBeEnabled();
+    act(() => onlineManager.setOnline(false));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Waiting for a network connection.")).toBeVisible();
+    expect(screen.queryByText("Loading CSA packages…")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByRole("radio", { name: /Available package/ })).toBeVisible();
+    expect(packageApi).toHaveBeenCalledTimes(1);
   });
 
   it.each(["left route", "lost access"])("retires an assignment after %s", async (scenario) => {
@@ -1860,7 +964,7 @@ describe("CSA customer administration", () => {
     vi.mocked(api).mockImplementation(async (_path, init) =>
       init?.method === "POST" ? (pending.promise as never) : customer,
     );
-    vi.mocked(apiEnvelope).mockResolvedValue({
+    packageApi.mockResolvedValue({
       data: [
         {
           id: "package-1",
@@ -1882,9 +986,8 @@ describe("CSA customer administration", () => {
       ],
       meta,
     });
-    const view = providers(<MembershipAssignmentForm customerId={customer.id} />);
+    const view = providers(<MembershipAssignmentForm userId={customer.id} />);
     fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
-    selectOption(screen.getByRole("textbox", { name: "Price option" }), "option-1");
     fireEvent.change(screen.getByRole("textbox", { name: "Order reference" }), {
       target: { value: "FB-100" },
     });
@@ -1897,7 +1000,7 @@ describe("CSA customer administration", () => {
     );
     if (scenario === "lost access") {
       await act(async () => pending.reject(Object.assign(new Error("forbidden"), { status: 403 })));
-      expect(screen.queryByText(customer.address)).not.toBeInTheDocument();
+      expect(screen.queryByText(shippingAddress.address)).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Assign CSA package" })).not.toBeInTheDocument();
       expect(screen.getByRole("alert")).toBeVisible();
       return;
@@ -1911,7 +1014,7 @@ describe("CSA customer administration", () => {
         </ToastProvider>
       </AdminI18nProvider>,
     );
-    await act(async () => pending.resolve({ id: "membership-1" }));
+    await act(async () => pending.resolve(membership));
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 
@@ -1944,14 +1047,13 @@ describe("CSA customer administration", () => {
       meta,
     };
     vi.mocked(api).mockResolvedValue(customer);
-    vi.mocked(apiEnvelope)
+    packageApi
       .mockResolvedValueOnce(packages)
       .mockRejectedValueOnce(Object.assign(new Error("upstream_unavailable"), { status: 503 }))
       .mockResolvedValueOnce(packages);
-    providers(<MembershipAssignmentForm customerId={customer.id} />);
+    providers(<MembershipAssignmentForm userId={customer.id} />);
 
     fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
-    selectOption(screen.getByRole("textbox", { name: "Price option" }), price.id);
     const orderInput = screen.getByRole("textbox", { name: "Order reference" });
     fireEvent.change(orderInput, { target: { value: "FB-RETRY" } });
     fireEvent.change(screen.getByLabelText(/Start date/), { target: { value: "01/05/2099" } });
@@ -1996,15 +1098,14 @@ describe("CSA customer administration", () => {
       created_at: "",
       updated_at: "",
     };
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [packageItem], meta });
+    packageApi.mockResolvedValue({ data: [packageItem], meta });
     vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/csa-customers/${customer.id}` && !init?.method) return customer;
       if (path.startsWith("admin/memberships")) {
-        throw new Error("duplicate_farmbrite_order_reference");
+        throw Object.assign(new Error("duplicate_farmbrite_order_reference"), { status: 409 });
       }
       return [] as never;
     });
-    const view = providers(<MembershipAssignmentForm customerId={customer.id} />, "vi");
+    const view = providers(<MembershipAssignmentForm userId={customer.id} />, "vi");
 
     const orderReferenceInput = await screen.findByRole("textbox", { name: "Mã đơn hàng" });
     expect(view.container).not.toHaveTextContent(/Farmbrite/i);
@@ -2013,7 +1114,6 @@ describe("CSA customer administration", () => {
     expect(orderReferenceInput).toHaveAttribute("aria-invalid", "true");
 
     fireEvent.click(screen.getByRole("radio", { name: /Gói ba tháng/ }));
-    selectOption(screen.getByRole("textbox", { name: "Lựa chọn giá" }), price.id);
     fireEvent.change(orderReferenceInput, { target: { value: "ORDER-100" } });
     fireEvent.change(screen.getByLabelText(/Ngày bắt đầu/), { target: { value: "01/05/2099" } });
     fireEvent.click(screen.getByRole("button", { name: "Gán gói CSA" }));
@@ -2042,7 +1142,7 @@ describe("CSA customer administration", () => {
     });
   });
 
-  it("disables packages without active price options and resets the option when package changes", async () => {
+  it("offers active options and switches packages with a single selection", async () => {
     const firstActiveOption = {
       id: "price-first",
       duration_months: 3,
@@ -2060,13 +1160,14 @@ describe("CSA customer administration", () => {
       duration_months: 6,
       total_price_vnd: "3000000",
     };
+    const longerFirstOption = { ...secondActiveOption, id: "price-first-six-months" };
     const packages = [
       {
         id: "package-first",
         name: "First active package",
         description: "First description",
         translations: [],
-        price_options: [firstActiveOption, inactiveOption],
+        price_options: [firstActiveOption, longerFirstOption, inactiveOption],
         quota_policy: "expire" as const,
         items: [],
         is_active: true,
@@ -2111,416 +1212,388 @@ describe("CSA customer administration", () => {
       },
     ];
     vi.mocked(api).mockResolvedValue(customer);
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: packages, meta });
-    providers(<MembershipAssignmentForm customerId={customer.id} />);
+    packageApi.mockResolvedValue({ data: packages, meta });
+    providers(<MembershipAssignmentForm userId={customer.id} />);
 
-    const unavailablePackage = await screen.findByRole("radio", {
-      name: /Package without duration/,
-    });
-    expect(unavailablePackage).toBeDisabled();
+    expect(await screen.findByRole("heading", { name: "Package without duration" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: /Package without duration/ })).toBeNull();
     expect(screen.getByText("This package currently has no duration option.")).toBeVisible();
     expect(screen.queryByText("Inactive package")).toBeNull();
 
-    fireEvent.click(screen.getByRole("radio", { name: /First active package/ }));
-    const optionSelect = screen.getByRole("textbox", { name: "Price option" });
-    expect(optionSelect).toBeEnabled();
-    fireEvent.click(optionSelect);
-    expect(
-      screen
-        .getAllByRole("option")
-        .some((option) => option.getAttribute("value") === "price-inactive"),
-    ).toBe(false);
-    fireEvent.keyDown(optionSelect, { key: "Escape" });
-    selectOption(optionSelect, firstActiveOption.id);
-    expect(optionSelect).toHaveValue("3 months · ₫500,000/month");
+    const firstOption = screen.getByRole("radio", { name: /First active package.*3 months/ });
+    const longerOption = screen.getByRole("radio", { name: /First active package.*6 months/ });
+    const secondOption = screen.getByRole("radio", { name: /Second active package/ });
+    expect(firstOption).toHaveValue(firstActiveOption.id);
+    expect(secondOption).toHaveValue(secondActiveOption.id);
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    fireEvent.click(firstOption);
+    expect(firstOption).toBeChecked();
+    const date = screen.getByLabelText(/Start date/);
+    expect(date).toHaveAccessibleDescription("Expected collection from 01/04/2099 to 30/06/2099.");
 
-    fireEvent.click(screen.getByRole("radio", { name: /Second active package/ }));
-    expect(optionSelect).toHaveValue("");
-    expect(optionSelect).toHaveAttribute("placeholder", "Choose an active duration and price");
+    fireEvent.click(longerOption);
+    expect(firstOption).not.toBeChecked();
+    expect(longerOption).toBeChecked();
+    expect(date).toHaveAccessibleDescription("Expected collection from 01/04/2099 to 30/09/2099.");
+
+    fireEvent.click(secondOption);
+    expect(longerOption).not.toBeChecked();
+    expect(secondOption).toBeChecked();
+    expect(date).toBeEnabled();
     expect(screen.getByRole("button", { name: "Assign CSA package" })).toBeDisabled();
   });
 
-  it("keeps overlap validation in the vertical assignment form", async () => {
-    const price = {
-      id: "p-overlap",
-      duration_months: 3,
-      monthly_price_vnd: "500000",
-      total_price_vnd: "1500000",
-      is_active: true,
-      sort_order: 0,
-      created_at: "",
-      updated_at: "",
-    };
-    const packageItem = {
-      id: "pkg-overlap",
-      name: "CSA overlap package",
-      description: "",
-      translations: [],
-      price_options: [price],
-      quota_policy: "expire" as const,
-      items: [],
-      is_active: true,
-      created_at: "",
-      updated_at: "",
-    };
-    const customerWithSchedule = {
-      ...customer,
-      memberships: [
-        membership("future", "Existing package", "scheduled", "2099-01-01", "2099-04-01"),
-      ],
-    };
-    vi.mocked(api).mockResolvedValue(customerWithSchedule);
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [packageItem], meta });
-    providers(<MembershipAssignmentForm customerId={customer.id} />);
-
-    fireEvent.click(await screen.findByRole("radio", { name: /CSA overlap package/ }));
-    selectOption(screen.getByRole("textbox", { name: "Price option" }), price.id);
-    fireEvent.change(screen.getByRole("textbox", { name: "Order reference" }), {
-      target: { value: "FB-OVERLAP" },
+  it("uses scoped metadata as a suggestion and shows the authoritative overlap response for an edited date", async () => {
+    groupRows.ongoing = [membership];
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("admin/memberships"))
+        throw Object.assign(new Error("membership_overlap"), { status: 409 });
+      return [] as never;
     });
-    const startDateInput = screen.getByLabelText(/Start date/);
-    fireEvent.change(startDateInput, { target: { value: "01/01/2020" } });
-    expect(startDateInput).toHaveAttribute("aria-invalid", "true");
-    expect(startDateInput).toHaveAccessibleDescription(/start date must be/i);
+    providers(<MembershipAssignmentForm userId={userId} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
+    const date = screen.getByLabelText(/Start date/);
+    expect(date).toHaveValue("01/04/2099");
+    fireEvent.change(date, { target: { value: "01/01/2020" } });
+    expect(date).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "Assign CSA package" })).toBeDisabled();
-    fireEvent.change(startDateInput, { target: { value: "01/02/2099" } });
-
-    expect(screen.getByRole("status")).toHaveTextContent(/overlap|conflict/i);
-    expect(startDateInput).toHaveAccessibleDescription(/must be .* or later/i);
-    expect(screen.getByRole("button", { name: "Assign CSA package" })).toBeDisabled();
-    expect(vi.mocked(api).mock.calls.some(([path]) => path.startsWith("admin/memberships"))).toBe(
-      false,
-    );
-  });
-
-  it("shows the backend incomplete-customer error without creating another customer", async () => {
-    const price = {
-      id: "p1",
-      duration_months: 3,
-      monthly_price_vnd: "500000",
-      total_price_vnd: "1500000",
-      is_active: true,
-      sort_order: 0,
-      created_at: "",
-      updated_at: "",
-    };
-    const packageItem = {
-      id: "pkg1",
-      name: "CSA 3 months",
-      description: "",
-      translations: [],
-      price_options: [price],
-      quota_policy: "expire" as const,
-      items: [],
-      is_active: true,
-      created_at: "",
-      updated_at: "",
-    };
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [packageItem], meta });
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/csa-customers/${customer.id}` && !init?.method) return customer;
-      if (path.startsWith("admin/memberships")) throw new Error("csa_customer_incomplete");
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    providers(<MembershipAssignmentForm customerId={customer.id} />);
-    expect(await screen.findByText(customer.name)).toBeVisible();
-    fireEvent.click(await screen.findByRole("radio", { name: /CSA 3 months/ }));
-    selectOption(screen.getByRole("textbox", { name: "Price option" }), price.id);
-    fireEvent.change(screen.getByRole("textbox", { name: "Order reference" }), {
-      target: { value: "FB-INCOMPLETE" },
-    });
-    fireEvent.change(screen.getByLabelText(/Start date/), { target: { value: "01/05/2099" } });
+    fireEvent.change(date, { target: { value: "01/12/2098" } });
+    const reference = screen.getByRole("textbox", { name: "Order reference" });
+    fireEvent.change(reference, { target: { value: "FB-OVERLAP" } });
     fireEvent.click(screen.getByRole("button", { name: "Assign CSA package" }));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Assign CSA package" }),
     );
-
-    expect(
-      await screen.findByText(
-        "This customer is missing required information. Complete the customer profile before assigning a package.",
-      ),
-    ).toBeVisible();
-    expect(
-      vi
-        .mocked(api)
-        .mock.calls.some(([path, init]) =>
-          Boolean(path === "admin/csa-customers" && init?.method === "POST"),
-        ),
-    ).toBe(false);
-    expect(screen.queryByRole("link", { name: "Customer details" })).toBeNull();
+    expect(await screen.findByText(/dates overlap/)).toBeVisible();
+    expect(reference).toHaveValue("FB-OVERLAP");
+    expect(date).toHaveValue("01/12/2098");
     expect(navigation.replace).not.toHaveBeenCalled();
   });
-});
 
-describe("CSA account revalidation", () => {
-  it("clears the selection and refreshes the customer when linking returns 404", async () => {
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`) return account as never;
-      if (path.endsWith("/link-user"))
-        throw Object.assign(new Error("request_failed"), { status: 404 });
-      if (path === `${createPath}/${customer.id}`) return customer as never;
-      return [] as never;
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
+  async function openAssignmentReview() {
+    const view = providers(<MembershipAssignmentForm userId={userId} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
+    const reference = screen.getByRole("textbox", { name: "Order reference" });
+    fireEvent.change(reference, { target: { value: "FB-REVIEW" } });
+    const assign = screen.getByRole("button", { name: "Assign CSA package" });
+    await waitFor(() => expect(assign).toBeEnabled());
+    fireEvent.click(assign);
     const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: account.email } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    fireEvent.click(await dialog.findByRole("radio"));
-    expect(await dialog.findByText(account.shipping_address!.address)).toBeVisible();
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm link" }));
-    expect(await dialog.findByRole("alert")).toHaveTextContent(
-      adminDictionaries.en.common.requestFailed,
-    );
-    expect(dialog.getByRole("button", { name: "Confirm link" })).toBeDisabled();
-    expect(dialog.queryByText(account.shipping_address!.address)).not.toBeInTheDocument();
-    expect(dialog.queryByRole("radio")).not.toBeInTheDocument();
-    expect(
-      vi.mocked(api).mock.calls.filter(([path]) => path === `${createPath}/${customer.id}`),
-    ).toHaveLength(2);
+    return {
+      view,
+      reference,
+      assign,
+      dialog,
+      confirm: dialog.getByRole("button", { name: "Assign CSA package" }),
+    };
+  }
+
+  it("checks the exact package and requires review again if its price changed under the same ID", async () => {
+    const { confirm, reference, assign } = await openAssignmentReview();
+    const updated = {
+      ...packageRecord,
+      price_options: [
+        {
+          ...packageRecord.price_options[0],
+          monthly_price_vnd: "600000",
+          total_price_vnd: "1800000",
+        },
+      ],
+    };
+    packageDetail.mockResolvedValueOnce(updated);
+    packageApi.mockResolvedValue({ data: [updated], meta });
+
+    fireEvent.click(confirm);
+    expect(await screen.findByText(/Pricing or duration has changed/)).toBeVisible();
+    expect(packageDetail).toHaveBeenCalledExactlyOnceWith(packageRecord.id);
+    expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    expect(reference).toHaveValue("FB-REVIEW");
+    await waitFor(() => expect(assign).toBeEnabled());
+    fireEvent.click(assign);
+    expect(within(screen.getByRole("dialog")).getByText(/1,800,000/)).toBeVisible();
   });
 
-  it("closes the link dialog if the customer is gone after a link 404", async () => {
-    const missing = Object.assign(new Error("request_failed"), { status: 404 });
-    let customerReads = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`) return account as never;
-      if (path.endsWith("/link-user")) throw missing;
-      if (path === `${createPath}/${customer.id}` && customerReads++ === 0)
-        return customer as never;
-      throw missing;
-    });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: account.email } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    fireEvent.click(await dialog.findByRole("radio"));
-    expect(await dialog.findByText(account.shipping_address!.address)).toBeVisible();
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm link" }));
-    expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Link account" })).not.toBeInTheDocument();
+  it("keeps the reviewed date fixed and stops when the suggested date changes during preflight", async () => {
+    const exact = deferred<MembershipPackage>();
+    packageDetail.mockReturnValueOnce(exact.promise);
+    const { view, confirm, dialog } = await openAssignmentReview();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(packageDetail).toHaveBeenCalledOnce());
+    suggestedDate = "2099-05-01";
+    expect(dialog.getByText("01/04/2099")).toBeVisible();
+    await act(async () => exact.resolve(packageRecord));
+    expect(await screen.findByText(/The suggested start date has changed/)).toBeVisible();
+    expect(view.container.querySelector("#membership-start-date")).toHaveValue("01/05/2099");
+    expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
 
-  it("clears the matching phone lookup after the account was deleted", async () => {
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) return account as never;
-      if (path === fromUserPath) {
-        throw Object.assign(new Error("csa_customer_user_not_found"), { status: 404 });
+  it("releases the draft after Core confirms a contract storage rollback", async () => {
+    const { confirm, reference, assign } = await openAssignmentReview();
+    const read = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (init?.method === "POST" && path.startsWith("admin/memberships")) {
+        throw Object.assign(new Error("csa_contract_pdf_storage_error"), { status: 503 });
       }
-      return [] as never;
+      return read(path, init);
     });
-    providers(<CSACustomerForm />);
-    checkPhone("0909000000");
-    fireEvent.click(await screen.findByRole("button", { name: "Use this account" }));
-    const submit = screen.getByRole("button", { name: "Create CSA customer" });
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit);
+    fireEvent.click(confirm);
+    expect(await screen.findByText(/The package assignment was rolled back/)).toBeVisible();
+    expect(reference).toHaveValue("FB-REVIEW");
+    await waitFor(() => expect(assign).toBeEnabled());
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
+  it("stops a first assignment if User history changes while the package read is pending", async () => {
+    detail = { ...customer, has_csa_membership: false, csa_summary: null };
+    const exact = deferred<MembershipPackage>();
+    packageDetail.mockReturnValueOnce(exact.promise);
+    providers(<MembershipAssignmentForm userId={userId} first />);
+    fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Order reference" }), {
+      target: { value: "FB-FIRST-RACE" },
+    });
+    fireEvent.change(screen.getByLabelText(/Start date/), { target: { value: "01/05/2099" } });
+    const assign = screen.getByRole("button", { name: "Assign CSA package" });
+    await waitFor(() => expect(assign).toBeEnabled());
+    fireEvent.click(assign);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Assign CSA package" }),
+    );
+    await waitFor(() => expect(packageDetail).toHaveBeenCalledOnce());
+    detail = customer;
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    expect(await screen.findByText(/already has CSA membership history/)).toBeVisible();
+    await act(async () => exact.resolve(packageRecord));
+    expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("warns about a changed price in the committed Membership without replaying the assignment", async () => {
+    const { confirm } = await openAssignmentReview();
+    const read = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path.startsWith("admin/memberships") && init?.method === "POST") {
+        return {
+          ...membership,
+          ...JSON.parse(String(init.body)),
+          total_price_vnd: "1800000",
+          monthly_price_vnd: "600000",
+        };
+      }
+      return read(path, init);
+    });
+    fireEvent.click(confirm);
     expect(
-      await screen.findByText("This account no longer exists. Choose another account."),
+      await screen.findByText(/The membership was assigned with different pricing or duration/),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("tab", { name: "New customer" }));
-    expect(screen.queryByText(account.name + " · 0909000000")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Use this account" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check" })).toBeEnabled();
+    expect(navigation.replace).toHaveBeenCalledWith(`/csa-customers/${userId}`);
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 
-  it("retires the phone lookup when the first account details request is denied", async () => {
-    const forbidden = Object.assign(new Error("forbidden"), { status: 403 });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      throw forbidden;
-    });
-    providers(<CSACustomerForm />);
-    checkPhone("0909000000");
-    fireEvent.click(await screen.findByRole("button", { name: "Use this account" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      adminDictionaries.en.common.forbidden,
-    );
-    fireEvent.click(screen.getByRole("tab", { name: "New customer" }));
-    expect(screen.queryByRole("button", { name: "Use this account" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check" })).toBeEnabled();
-  });
-
-  it("waits for reconnection before showing a cached account or allowing creation", async () => {
-    let reads = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) {
-        reads += 1;
-        return account as never;
+  it("rechecks supported delivery after a rejection even when the saved address version is unchanged", async () => {
+    const { confirm, reference, assign } = await openAssignmentReview();
+    const read = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path.startsWith("admin/memberships") && init?.method === "POST") {
+        detail = { ...customer, shipping_address: { ...shippingAddress, is_supported: false } };
+        throw Object.assign(new Error("membership_shipping_address_unavailable"), { status: 400 });
       }
-      return [] as never;
+      return read(path, init);
     });
-    providers(<CSACustomerForm />);
-    await searchAccounts();
-    fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
+    fireEvent.click(confirm);
+    const checkAddress = await screen.findByRole("button", { name: "Check address again" });
+    const address = screen.getByRole("region", { name: "Address" });
+    expect(address).toContainElement(checkAddress);
+    expect(
+      screen.getAllByText("A supported account shipping address and valid contact are required."),
+    ).toHaveLength(1);
+    await waitFor(() => expect(checkAddress).toBeEnabled());
+    expect(assign).toBeDisabled();
+    detail = customer;
+    fireEvent.click(checkAddress);
+    await waitFor(() => expect(assign).toBeEnabled());
+    expect(reference).toHaveValue("FB-REVIEW");
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
+  it("rechecks first-assignment history before POST and keeps the additional-assignment destination", async () => {
+    detail = { ...customer, has_csa_membership: false, csa_summary: null };
+    providers(<MembershipAssignmentForm userId={userId} first />);
+    fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Order reference" }), {
+      target: { value: "FB-FIRST-RACE" },
+    });
+    const assign = screen.getByRole("button", { name: "Assign CSA package" });
+    await waitFor(() => expect(assign).toBeEnabled());
+    fireEvent.click(assign);
+    detail = customer;
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Assign CSA package" }),
+    );
+    expect(await screen.findByText(/already has CSA membership history/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "View details" })).toHaveAttribute(
+      "href",
+      `/csa-customers/${userId}`,
+    );
+    expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("does not retry an assignment when the server outcome is unknown", async () => {
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path.startsWith("admin/memberships") && init?.method === "POST") {
+        throw Object.assign(new Error("request_timeout"), { status: 504 });
+      }
+      return original(path, init);
+    });
+    providers(<MembershipAssignmentForm userId={userId} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Order reference" }), {
+      target: { value: "FB-TIMEOUT" },
+    });
+    const assign = screen.getByRole("button", { name: "Assign CSA package" });
+    await waitFor(() => expect(assign).toBeEnabled());
+    fireEvent.click(assign);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Assign CSA package" }),
+    );
+    expect(await screen.findByText(/assignment outcome is unknown/i)).toBeVisible();
+    expect(assign).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Order reference" })).toHaveValue("FB-TIMEOUT");
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(navigation.replace).not.toHaveBeenCalled();
+
+    const check = screen.getByRole("button", { name: "Check assignment result" });
+    fireEvent.click(check);
+    expect(await screen.findByText(/matching membership has not been found/i)).toBeVisible();
+    expect(assign).toBeDisabled();
+    groupRows.ongoing = [
+      {
+        ...membership,
+        package_id: "available-package",
+        price_option_id: "available-price",
+        start_date: suggestedDate,
+        farmbrite_order_reference: "FB-TIMEOUT",
+      },
+    ];
+    fireEvent.click(check);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeEnabled(),
+      expect(navigation.replace).toHaveBeenCalledWith(`/csa-customers/${userId}`),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Choose another account" }));
-    const candidate = await screen.findByRole("button", { name: /Web User/ });
-    await waitFor(() => expect(candidate).toBeEnabled());
-    act(() => onlineManager.setOnline(false));
-    fireEvent.click(candidate);
-    expect(await screen.findByText(adminDictionaries.en.users.offline)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeDisabled();
-    expect(screen.queryByDisplayValue(account.shipping_address!.address)).not.toBeInTheDocument();
-    expect(reads).toBe(1);
-    act(() => onlineManager.setOnline(true));
+    expect(await screen.findByText(/A matching membership was found/)).toBeVisible();
+    expect(screen.queryByText("CSA package assigned from the order.")).not.toBeInTheDocument();
+    expect(envelope).toHaveBeenCalledWith(
+      `admin/memberships?user_id=${userId}&locale=en&page=1&search=FB-TIMEOUT`,
+      expect.anything(),
+    );
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
+  it("reports a missing login phone separately from a supported shipping address", async () => {
+    detail = {
+      ...customer,
+      login_phone_number: null,
+      shipping_address: { ...shippingAddress, phone_number: "" },
+    };
+    providers(<MembershipAssignmentForm userId={userId} />);
+    const address = within(await screen.findByRole("region", { name: "Address" }));
+    expect(address.getByText(/Update the account name and valid login phone/)).toBeVisible();
+    expect(address.getByText(shippingAddress.address)).toBeVisible();
+    expect(address.queryByRole("button", { name: "Edit address" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assign CSA package" })).toBeDisabled();
+  });
+
+  it("keeps the first assignment draft while a missing canonical address is saved", async () => {
+    detail = { ...customer, has_csa_membership: false, csa_summary: null, shipping_address: null };
+    const normalApi = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path.startsWith("public/shipping-areas"))
+        return [
+          {
+            province_code: "79",
+            province_name: "Ho Chi Minh City",
+            wards: [{ ward_code: "001", ward_name: "Ben Nghe Ward", shipping_fee_vnd: "30000" }],
+          },
+        ] as never;
+      if (init?.method === "PUT") {
+        detail = { ...detail, shipping_address: shippingAddress };
+        return shippingAddress as never;
+      }
+      if (path.startsWith("admin/memberships") && init?.method === "POST") {
+        detail = { ...detail, has_csa_membership: true, csa_summary: summary };
+        return { ...membership, ...JSON.parse(String(init.body)) } as never;
+      }
+      return normalApi(path, init);
+    });
+    providers(<MembershipAssignmentForm userId={userId} first />);
+    fireEvent.click(await screen.findByRole("radio", { name: /Available package/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Order reference" }), {
+      target: { value: "FB-FIRST" },
+    });
+    fireEvent.change(screen.getByLabelText(/Start date/), { target: { value: "03/05/2099" } });
+    expect(screen.getByRole("button", { name: "Assign CSA package" })).toBeDisabled();
+    const customerSection = screen
+      .getByRole("heading", { name: customer.name })
+      .closest("section")!;
+    const addressSection = within(within(customerSection).getByRole("region", { name: "Address" }));
+    const addressWarning = addressSection.getByText(
+      "Add a shipping address before assigning a CSA package.",
+    );
+    expect(
+      addressSection.getByText("No address saved.").compareDocumentPosition(addressWarning) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(addressSection.getByRole("button", { name: "Add address" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /Province/ })).toBeEnabled());
+    selectOption(screen.getByRole("combobox", { name: /Province/ }), "79");
+    selectOption(screen.getByRole("combobox", { name: /Ward/ }), "001");
+    fireEvent.change(screen.getByRole("textbox", { name: /Detailed address/ }), {
+      target: { value: shippingAddress.address },
+    });
+    const save = within(customerSection).getByRole("button", { name: "Save address" });
+    await waitFor(() => expect(save).toBeEnabled());
+    detail = { ...detail, can_edit_shipping_address: false, note: "Address permission changed" };
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    expect(await screen.findByText("Address permission changed")).toBeVisible();
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: /Detailed address/ })).toBeDisabled();
+    fireEvent.click(save);
+    expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+
+    detail = { ...detail, can_edit_shipping_address: true };
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: "Assign CSA package" })).toBeEnabled(),
     );
-    expect(reads).toBe(2);
-  });
-
-  it("verifies that managed create rechecks a newly registered phone and exposes account handoff", async () => {
-    let lookups = 0;
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) {
-        return (
-          lookups++ === 0 ? { ...availablePhone, phone: accountLookup.phone } : accountLookup
-        ) as never;
-      }
-      if (path.startsWith("public/shipping-areas")) return supportedShippingAreas as never;
-      if (path === createPath)
-        throw Object.assign(new Error("csa_customer_phone_has_account"), { status: 409 });
-      return [] as never;
+    expect(addressWarning).not.toBeInTheDocument();
+    const put = vi.mocked(api).mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(put?.[0]).toBe(`admin/users/${userId}/shipping-address`);
+    expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({
+      expected_updated_at: null,
+      address: shippingAddress.address,
     });
-    providers(<CSACustomerForm />);
-    checkPhone("0909000000");
-    await fillManagedCustomer();
-    fireEvent.click(screen.getByRole("button", { name: "Create CSA customer" }));
-    expect(await screen.findByRole("button", { name: "Use this account" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Create CSA customer" })).toBeDisabled();
-    expect(lookups).toBe(2);
-  });
-
-  it.each([true, false])(
-    "verifies revalidation of from-user conflict, existing linked account=%s",
-    async (linked) => {
-      let lookupReads = 0;
-      let accountReads = 0;
-      vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-      vi.mocked(api).mockImplementation(async (path) => {
-        if (path === `admin/users/${account.id}`) {
-          return (
-            accountReads++ === 0 || !linked
-              ? account
-              : {
-                  ...account,
-                  has_csa_membership: true,
-                  csa_summary: {
-                    membership_id: "87703641-2dce-4cac-8fc4-91e55f03e95f",
-                    package_name: "Existing CSA package",
-                    duration_months: 3,
-                    status: "active",
-                    start_date: "2026-09-01",
-                    end_date: "2026-12-01",
-                    last_receipt_date: "2026-11-30",
-                  },
-                }
-          ) as never;
-        }
-        if (path === lookupPath) {
-          return (
-            lookupReads++ === 0
-              ? accountLookup
-              : {
-                  ...accountLookup,
-                  status: "customer_exists",
-                  customer: { id: customer.id, is_linked: false },
-                }
-          ) as never;
-        }
-        if (path === fromUserPath) {
-          throw Object.assign(
-            new Error(linked ? "csa_customer_user_exists" : "csa_customer_phone_exists"),
-            { status: 409 },
-          );
-        }
-        return [] as never;
-      });
-      providers(<CSACustomerForm />);
-      await searchAccounts();
-      fireEvent.click(await screen.findByRole("button", { name: /Web User/ }));
-      const submit = screen.getByRole("button", { name: "Create CSA customer" });
-      await waitFor(() => expect(submit).toBeEnabled());
-      fireEvent.click(submit);
-      if (linked) {
-        expect(await screen.findByText(adminDictionaries.en.csaCustomers.userExists)).toBeVisible();
-      } else {
-        expect(await screen.findByRole("link", { name: "Open customer to link" })).toBeVisible();
-      }
-      expect(submit).toBeDisabled();
-      expect(accountReads).toBe(2);
-      expect(lookupReads).toBe(linked ? 1 : 2);
-    },
-  );
-
-  it("clears the matching phone lookup after read access is denied", async () => {
-    let reads = 0;
-    const forbidden = Object.assign(new Error("forbidden"), { status: 403 });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === lookupPath) return accountLookup as never;
-      if (path === `admin/users/${account.id}`) {
-        if (reads++ === 0) return account as never;
-        throw forbidden;
-      }
-      if (path === fromUserPath) throw forbidden;
-      return [] as never;
-    });
-    providers(<CSACustomerForm />);
-    checkPhone("0909000000");
-    fireEvent.click(await screen.findByRole("button", { name: "Use this account" }));
-    const submit = screen.getByRole("button", { name: "Create CSA customer" });
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit);
-    await waitFor(() => expect(reads).toBe(2));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      adminDictionaries.en.common.forbidden,
+    expect(screen.getByRole("textbox", { name: "Order reference" })).toHaveValue("FB-FIRST");
+    expect(screen.getByLabelText(/Start date/)).toHaveValue("03/05/2099");
+    expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Assign CSA package" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Assign CSA package" }),
     );
-    expect(submit).toBeDisabled();
-    fireEvent.click(screen.getByRole("tab", { name: "New customer" }));
-    expect(screen.queryByText(account.name + " · 0909000000")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Use this account" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check" })).toBeEnabled();
-  });
-
-  it("waits for reconnection before showing a cached address or allowing a link", async () => {
-    let reads = 0;
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [account], meta });
-    vi.mocked(api).mockImplementation(async (path) => {
-      if (path === `admin/users/${account.id}`) {
-        reads += 1;
-        return account as never;
-      }
-      if (path === `${createPath}/${customer.id}`) return customer as never;
-      return [] as never;
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(`/csa-customers/${userId}`),
+    );
+    const post = vi.mocked(api).mock.calls.find(([, init]) => init?.method === "POST");
+    expect(post?.[0]).toBe("admin/memberships?locale=en");
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      user_id: userId,
+      package_id: "available-package",
+      price_option_id: "available-price",
+      start_date: "2099-05-03",
+      farmbrite_order_reference: "FB-FIRST",
     });
-    providers(<CSACustomerDetail customerId={customer.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Link account" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByRole("searchbox"), { target: { value: account.email } });
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    fireEvent.click(await dialog.findByRole("radio"));
-    expect(await dialog.findByText(account.shipping_address!.address)).toBeVisible();
-    fireEvent.click(dialog.getByRole("button", { name: "Search" }));
-    const candidate = await dialog.findByRole("radio");
-    await waitFor(() => expect(candidate).toBeEnabled());
-    act(() => onlineManager.setOnline(false));
-    fireEvent.click(candidate);
-    expect(await dialog.findByText(adminDictionaries.en.users.offline)).toBeVisible();
-    expect(dialog.getByRole("button", { name: "Confirm link" })).toBeDisabled();
-    expect(dialog.queryByText(account.shipping_address!.address)).not.toBeInTheDocument();
-    expect(reads).toBe(1);
-    act(() => onlineManager.setOnline(true));
-    await waitFor(() => expect(dialog.getByRole("button", { name: "Confirm link" })).toBeEnabled());
-    expect(reads).toBe(2);
   });
 });

@@ -1,8 +1,84 @@
-.wrapText {
+.layout {
+  container-type: inline-size;
+}
+
+.detailGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--mantine-spacing-md);
+}
+
+.compactFields > div {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: var(--mantine-spacing-xs);
+}
+
+.compactFields > div > dt {
+  flex: 0 1 8.5rem;
   overflow-wrap: anywhere;
 }
 
-.installmentTable :is(th, td) {
+.compactFields > div > dd {
+  flex: 1;
+  min-inline-size: min(6rem, 100%);
+}
+
+.alignedFields {
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+}
+
+.alignedFields > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  column-gap: inherit;
+}
+
+.alignedFields dt {
   overflow-wrap: anywhere;
-  vertical-align: top;
+}
+
+.actions :global(.mantine-Button-root) {
+  max-inline-size: 100%;
+  min-block-size: var(--button-height);
+  block-size: auto;
+}
+
+.actions :global(.mantine-Button-label) {
+  block-size: auto;
+  line-height: var(--mantine-line-height-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.paymentList {
+  list-style: none;
+}
+
+.paymentList > li + li {
+  border-block-start: 1px solid var(--border);
+  margin-block-start: var(--mantine-spacing-sm);
+  padding-block-start: var(--mantine-spacing-sm);
+}
+
+.paymentMetadata {
+  overflow-wrap: anywhere;
+}
+
+.note {
+  white-space: pre-wrap;
+}
+
+@container (width >= 55rem) {
+  .detailGrid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .profile {
+    grid-area: 1 / 2 / 3;
+  }
 }

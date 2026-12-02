@@ -826,7 +826,7 @@ describe("users and points", () => {
     expect(screen.getByTestId("user-harness-total")).toHaveTextContent("2");
   });
 
-  it("shows read-only orders and terminal CSA history with a link to Points even at zero", async () => {
+  it("links terminal CSA history and zero Points while orders remain read-only", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({
       data: {
         ...user,
@@ -857,7 +857,11 @@ describe("users and points", () => {
     const points = screen.getByRole("link", { name: "Manage points" });
     expect(points).toHaveAttribute("href", `/points/${user.id}`);
     expect(within(points).getByText("0")).toBeVisible();
-    expect(screen.queryByRole("link", { name: /CSA|orders/i })).toBeNull();
+    expect(screen.getByText("Historic CSA package").closest("a")).toHaveAttribute(
+      "href",
+      `/csa-customers/${user.id}`,
+    );
+    expect(screen.queryByRole("link", { name: /orders/i })).toBeNull();
     expect(screen.getByText("Private note Second line")).toHaveStyle({ whiteSpace: "pre-wrap" });
     expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
     fireEvent.click(within(points).getByRole("heading", { name: "Points" }));

@@ -116,7 +116,7 @@ admin/membership-products	GET,POST	no
 admin/membership-products/{product}	GET,PATCH,DELETE	no
 admin/membership-packages	GET,POST	no
 admin/membership-packages/{package}	GET,PATCH,DELETE	no
-admin/memberships	POST	no
+admin/memberships	GET,POST	no
 admin/memberships/{membership}	GET	no
 admin/memberships/{membership}/history	GET	no
 admin/memberships/{membership}/revoke	POST	no
@@ -125,11 +125,6 @@ admin/csa-purchase-requests/{request}	GET	no
 admin/csa-purchase-requests/{request}/approve	POST	no
 admin/csa-purchase-requests/{request}/reject	POST	no
 admin/csa-purchase-requests/{request}/mark-refunded	POST	no
-admin/csa-customers	GET,POST	no
-admin/csa-customers/lookup	POST	no
-admin/csa-customers/from-user	POST	no
-admin/csa-customers/{customer}	GET	no
-admin/csa-customers/{customer}/link-user	POST	no
 admin/membership-usage	POST	no
 admin/membership-usage/{usage}	GET	no
 admin/membership-usage/{usage}/undo	POST	no

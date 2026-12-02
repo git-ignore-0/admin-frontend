@@ -720,7 +720,7 @@ describe("admin sidebar navigation", () => {
     expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
   });
   it("opens a keyboard accessible collapsed menu and closes on Escape", async () => {
-    renderShell("/csa-customers/new");
+    renderShell("/memberships/assign");
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     const trigger = screen.getByRole("button", { name: "CSA" });
     trigger.focus();

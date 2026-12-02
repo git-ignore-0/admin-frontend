@@ -2,6 +2,7 @@ import { isoDateToAdminInput, membershipLastReceiptDate } from "@/lib/admin-date
 import { requirePaginatedList, requireResponseEntity } from "@/lib/api-response";
 import type { PaginationMeta, StoreOrder } from "@/lib/types";
 import { api, apiEnvelope } from "@/lib/client-api";
+import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import { formatMembershipUnits } from "@/lib/membership-format";
 import type { AdminLocale } from "@/lib/admin-i18n";
@@ -74,8 +75,6 @@ export type CSASelection = {
   order_id: string | null;
   reopen_until: string | null;
   server_time: string;
-  customer_id?: string;
-  customer_name?: string;
   lines: {
     product_id: string;
     quantity: number;
@@ -85,6 +84,8 @@ export type CSASelection = {
     quota_cost: string;
   }[];
 };
+export type AdminCSASelection = CSASelection & { user_id: string; user_name: string };
+
 export type CSASelectionEvent = {
   id?: string;
   action: string;
@@ -100,7 +101,7 @@ export type CSASelectionEvent = {
 export type RoundPage<T> = { data: T[]; meta: PaginationMeta };
 export type RoundDates = Pick<CSARound, "opens_at" | "closes_at" | "delivery_date">;
 export type RoundParticipants = {
-  data: CSASelection[];
+  data: AdminCSASelection[];
   meta: PaginationMeta;
   demand: {
     product_id: string;
@@ -330,8 +331,8 @@ export async function getRoundParticipants(
 ): Promise<RoundParticipants> {
   const path = `admin/csa-rounds/${id}/selections?page=${page}&page_size=${pageSize}&locale=${locale}`;
   const payload = signal
-    ? await apiEnvelope<CSASelection[], PaginationMeta>(path, { signal })
-    : await apiEnvelope<CSASelection[], PaginationMeta>(path);
+    ? await apiEnvelope<AdminCSASelection[], PaginationMeta>(path, { signal })
+    : await apiEnvelope<AdminCSASelection[], PaginationMeta>(path);
   const pageResult = requirePaginatedList(payload, undefined, page);
   if (
     !hasRoundDemand(pageResult) ||
@@ -339,6 +340,11 @@ export async function getRoundParticipants(
       (row) =>
         isApiObject(row) &&
         typeof row.id === "string" &&
+        typeof row.membership_id === "string" &&
+        UUID_PATH_SEGMENT.test(row.membership_id) &&
+        typeof row.user_id === "string" &&
+        UUID_PATH_SEGMENT.test(row.user_id) &&
+        typeof row.user_name === "string" &&
         (row.round_id === undefined ||
           (typeof row.round_id === "string" && row.round_id.toLowerCase() === id.toLowerCase())) &&
         Array.isArray(row.lines) &&

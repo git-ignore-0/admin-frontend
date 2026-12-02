@@ -277,7 +277,8 @@ it("shows demand, member selections, history and the existing order link", async
         id,
         round_id: id,
         membership_id: id,
-        customer_name: "Member A",
+        user_id: id,
+        user_name: "Member A",
         state: "locked",
         order_id: id,
         reopen_until: null,
@@ -467,7 +468,17 @@ it("checks the latest order only when a member drawer is opened and gates reopen
       : { ...round, status: "closed" },
   );
   vi.mocked(apiEnvelope).mockResolvedValue({
-    data: [{ id, customer_name: "Member A", state: "locked", order_id: id, lines: [] }],
+    data: [
+      {
+        id,
+        membership_id: rootId,
+        user_id: id,
+        user_name: "Member A",
+        state: "locked",
+        order_id: id,
+        lines: [],
+      },
+    ],
     demand: [],
     meta: { page: 1, page_size: 20, total: 1 },
   } as never);
@@ -495,7 +506,8 @@ it.each(["Escape", "save", "permission_denied", "csrf_rejected"])(
       id,
       round_id: id,
       membership_id: membershipId,
-      customer_name: "Member A",
+      user_id: id,
+      user_name: "Member A",
       state: "locked" as const,
       order_id: id,
       reopen_until: null,
@@ -512,7 +524,7 @@ it.each(["Escape", "save", "permission_denied", "csrf_rejected"])(
         return {};
       }
       if (path === `admin/memberships/${membershipId}?locale=en`)
-        return { id: membershipId, status: "active" };
+        return { id: membershipId, user_id: id, status: "active" };
       if (path === `admin/store-orders/${id}`) {
         return storeOrderFixture({
           id,
@@ -600,13 +612,22 @@ it.each(["Escape", "save", "permission_denied", "csrf_rejected"])(
   },
 );
 
-it.each(["active", "revoked"])(
-  "checks membership %s before offering to reopen an unallocated order",
-  async (membershipStatus) => {
+it.each([
+  ["active", true],
+  ["revoked", true],
+  ["active", false],
+])(
+  "checks membership %s and owner match %s before offering to reopen an unallocated order",
+  async (membershipStatus, sameOwner) => {
     const membershipId = "1c2a3445-e248-4649-a9e3-a2d02e9a8c7f";
     const membershipPath = `admin/memberships/${membershipId}?locale=en`;
     vi.mocked(api).mockImplementation(async (path) => {
-      if (path === membershipPath) return { id: membershipId, status: membershipStatus };
+      if (path === membershipPath)
+        return {
+          id: membershipId,
+          user_id: sameOwner ? id : membershipId,
+          status: membershipStatus,
+        };
       if (path.startsWith("admin/store-orders/")) {
         return storeOrderFixture({
           id,
@@ -636,7 +657,8 @@ it.each(["active", "revoked"])(
         {
           id,
           membership_id: membershipId,
-          customer_name: "Member A",
+          user_id: id,
+          user_name: "Member A",
           state: "locked",
           order_id: id,
           lines: [],
@@ -654,7 +676,7 @@ it.each(["active", "revoked"])(
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(membershipPath, { signal: expect.any(AbortSignal) }),
     );
-    if (membershipStatus === "active") {
+    if (membershipStatus === "active" && sameOwner) {
       expect(await screen.findByRole("button", { name: "Reopen selection" })).toBeEnabled();
     } else {
       expect(screen.queryByRole("button", { name: "Reopen selection" })).not.toBeInTheDocument();
@@ -667,7 +689,8 @@ it("pages participants without fetching history or losing full demand labels", a
   const person = {
     id,
     membership_id: id,
-    customer_name: "First member",
+    user_id: id,
+    user_name: "First member",
     state: "locked",
     lines: [],
     reopen_until: null,
@@ -693,7 +716,7 @@ it("pages participants without fetching history or losing full demand labels", a
         new Promise((resolve) => {
           finishPage = () =>
             resolve({
-              data: [{ ...person, customer_name: "Second page member" }],
+              data: [{ ...person, user_name: "Second page member" }],
               meta: { page: 2, page_size: 20, total: 21 },
               demand,
             } as never);

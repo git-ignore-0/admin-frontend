@@ -3,7 +3,7 @@ import type { AdminDictionary, AdminLocale } from "@/lib/admin-i18n";
 import { requireResponseEntity } from "@/lib/api-response";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { formatVietnamPhone } from "@/lib/phone-number";
-import { adminUserStatuses } from "@/lib/types";
+import { adminUserStatuses, membershipStatuses } from "@/lib/types";
 import {
   apiErrorFields,
   type ClientApiError,
@@ -86,9 +86,10 @@ export function requireInvitedUserRecord(invitee: InvitedAdminUser) {
   }
 }
 
-export function requireAdminUserDetail(user: AdminUserDetail, id: string) {
-  requireAdminUserRecord(user, id);
-  const { csa_summary: csaSummary, has_csa_membership: hasCsaMembership } = user;
+export function requireAdminCsaSummary(
+  csaSummary: AdminUserListItem["csa_summary"],
+  hasCsaMembership: boolean,
+) {
   if (hasCsaMembership || csaSummary !== null) {
     if (
       !hasCsaMembership ||
@@ -98,7 +99,7 @@ export function requireAdminUserDetail(user: AdminUserDetail, id: string) {
       typeof csaSummary.package_name !== "string" ||
       !Number.isSafeInteger(csaSummary.duration_months) ||
       csaSummary.duration_months < 1 ||
-      !["active", "frozen", "scheduled", "ended", "revoked"].includes(csaSummary.status) ||
+      !membershipStatuses.includes(csaSummary.status) ||
       ![csaSummary.start_date, csaSummary.end_date, csaSummary.last_receipt_date].every(
         (date) => typeof date === "string" && isoDateToAdminInput(date),
       )
@@ -106,6 +107,11 @@ export function requireAdminUserDetail(user: AdminUserDetail, id: string) {
       throw invalidApiResponse();
     }
   }
+}
+
+export function requireAdminUserDetail(user: AdminUserDetail, id: string) {
+  requireAdminUserRecord(user, id);
+  requireAdminCsaSummary(user.csa_summary, user.has_csa_membership);
   const textFields = [user.phone, user.address, user.province_code, user.ward_code];
   if (
     typeof user.note !== "string" ||
@@ -152,13 +158,6 @@ export function requireUserShippingAddress(address: UserShippingAddress) {
     typeof address.is_supported !== "boolean" ||
     (address.shipping_fee_vnd !== null && typeof address.shipping_fee_vnd !== "string")
   ) {
-    throw invalidApiResponse();
-  }
-}
-
-export function requireAccountSearchRecord(user: AdminUserListItem) {
-  requireAccountIdentity(user);
-  if (typeof user.has_csa_membership !== "boolean" || typeof user.phone !== "string") {
     throw invalidApiResponse();
   }
 }
