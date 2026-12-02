@@ -575,14 +575,15 @@ function UserDetails({
   return (
     <>
       <SimpleGrid type="container" cols={{ base: 1, "28rem": 3 }} spacing="sm">
-        <Paper component="section" withBorder p="sm">
-          <UserSummaryContent
-            icon="orders"
-            title={t.users.orders}
-            value={numbers.format(user.store_order_count)}
-            description={user.store_order_count === 1 ? t.users.orderUnit : t.users.ordersUnit}
-          />
-        </Paper>
+        <UserSummaryLink
+          href={`/store-orders?user_id=${encodeURIComponent(user.id)}`}
+          label={t.users.orders}
+          disabled={navigationBlocked}
+          icon="orders"
+          title={t.users.orders}
+          value={numbers.format(user.store_order_count)}
+          description={user.store_order_count === 1 ? t.users.orderUnit : t.users.ordersUnit}
+        />
         {user.has_csa_membership ? (
           <UserSummaryLink
             href={`/csa-customers/${encodeURIComponent(user.id)}`}

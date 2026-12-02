@@ -17,6 +17,7 @@ import type {
 import type { AdminLocale } from "@/lib/admin-i18n";
 
 export type StoreOrderQuery = {
+  userId?: string;
   page?: number;
   pageSize?: number;
   search?: string;
@@ -65,10 +66,66 @@ export function buildStoreOrderQuery(query: StoreOrderQuery) {
   if (query.status) params.set("status", query.status);
   if (query.paymentStatus) params.set("payment_status", query.paymentStatus);
   if (query.sort) params.set("sort", query.sort);
+  if (query.userId !== undefined) params.set("user_id", query.userId);
   return params.toString();
 }
 
-const paymentStatuses = ["not_required", "unconfirmed", "received", "refund_required", "refunded"];
+const paymentStatuses: StorePaymentStatus[] = [
+  "not_required",
+  "unconfirmed",
+  "received",
+  "refund_required",
+  "refunded",
+];
+const storeOrderSorts: StoreOrderSort[] = [
+  "created_desc",
+  "created_asc",
+  "deadline_asc",
+  "total_desc",
+];
+
+export type StoreOrderListContext = {
+  // undefined means unfiltered; null means a filter was present but invalid.
+  userId: string | null | undefined;
+  search: string;
+  status: StoreOrderDisplayStatus | "";
+  paymentStatus: StorePaymentStatus | "";
+  sort: StoreOrderSort;
+  page: number;
+};
+
+export function readStoreOrderListContext(
+  params: Pick<URLSearchParams, "get" | "getAll">,
+): StoreOrderListContext {
+  const owners = params.getAll("user_id");
+  const rawPage = params.get("page") ?? "";
+  const page = /^[1-9]\d*$/u.test(rawPage) ? Number(rawPage) : 1;
+  return {
+    userId: !owners.length
+      ? undefined
+      : owners.length === 1 && UUID_PATH_SEGMENT.test(owners[0])
+        ? owners[0].toLowerCase()
+        : null,
+    search: (params.get("search") ?? "").trim(),
+    status: storeOrderDisplayStatuses.find((value) => params.get("status") === value) ?? "",
+    paymentStatus: paymentStatuses.find((value) => params.get("payment_status") === value) ?? "",
+    sort: storeOrderSorts.find((value) => params.get("sort") === value) ?? "created_desc",
+    page: page <= 10_000 ? page : 1,
+  };
+}
+
+export function storeOrderListHref(context: Partial<StoreOrderListContext>, orderId?: string) {
+  const params = new URLSearchParams();
+  if (context.userId !== undefined) params.set("user_id", context.userId ?? "");
+  if (context.search) params.set("search", context.search);
+  if (context.status) params.set("status", context.status);
+  if (context.paymentStatus) params.set("payment_status", context.paymentStatus);
+  if (context.sort && context.sort !== "created_desc") params.set("sort", context.sort);
+  if (context.page && context.page > 1) params.set("page", String(context.page));
+  const path = orderId ? `/store-orders/${encodeURIComponent(orderId)}` : "/store-orders";
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
+}
 const selectionStates = [
   "selecting",
   "locked",
@@ -111,6 +168,9 @@ function hasStoreOrderSummary(order: StoreOrder) {
 }
 
 export async function listStoreOrders(query: StoreOrderQuery = {}, signal?: AbortSignal) {
+  if (query.userId !== undefined && !UUID_PATH_SEGMENT.test(query.userId)) {
+    throw invalidApiResponse();
+  }
   const payload = requirePaginatedList(
     await apiEnvelope<StoreOrder[], PaginationMeta>(
       `admin/store-orders?${buildStoreOrderQuery(query)}`,

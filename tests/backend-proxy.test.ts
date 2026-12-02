@@ -521,16 +521,18 @@ describe("admin backend proxy", () => {
   ])("forwards only the Store order list query contract (%s)", async (status) => {
     const path = ["admin", "store-orders"];
     const base = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
     vi.stubGlobal("fetch", upstream);
 
     const allowed = await GET(
       pageRequest(
-        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&sort=deadline_asc`,
+        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&sort=deadline_asc&user_id=${userId}`,
       ),
       { params: Promise.resolve({ path }) },
     );
     expect(allowed.status).toBe(200);
+    expect(new URL(String(upstream.mock.calls[0][0])).searchParams.get("user_id")).toBe(userId);
     upstream.mockClear();
 
     for (const query of [
@@ -544,6 +546,9 @@ describe("admin backend proxy", () => {
       "?page_size=51",
       `?search=${"x".repeat(201)}`,
       "?page_size=20&page_size=50",
+      "?user_id=",
+      "?user_id=unknown",
+      `?user_id=${userId}&user_id=${userId}`,
     ]) {
       const blocked = await GET(pageRequest(`${base}${query}`), {
         params: Promise.resolve({ path }),
@@ -619,6 +624,7 @@ describe("admin backend proxy", () => {
       `${query}&creation_key=${versionId}`,
       `${query}&page=1`,
       `${query}&sort=created_desc`,
+      `${query}&user_id=${versionId}`,
       `${query}&unexpected=1`,
     ]) {
       expect((await send(invalid)).status).toBe(404);

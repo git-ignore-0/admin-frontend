@@ -1,8 +1,11 @@
 "use client";
 import {
+  Alert,
   Box,
   Button,
   Divider,
+  Group,
+  Paper,
   SegmentedControl,
   Stack,
   Table,
@@ -10,11 +13,11 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { IconPlus } from "@tabler/icons-react";
+import { IconPlus, IconUser, IconX } from "@tabler/icons-react";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
@@ -25,59 +28,170 @@ import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
+import { openRecordFromRow } from "@/components/record-row-navigation";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { formatAdminDateTime } from "@/lib/admin-date";
-import { requestErrorMessage } from "@/lib/client-error";
+import { userAccountPhone } from "@/lib/admin-users";
+import { useAdminUserDetail } from "@/lib/admin-users-query";
+import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import {
   formatStoreMoney,
   storeOrderHasDeadline,
   formatStoreDeliveryDate,
+  readStoreOrderListContext,
   storeDeliveryDate,
   storeOrderDisplayStatuses,
-  type StoreOrderDisplayStatus,
+  storeOrderListHref,
+  type StoreOrderListContext,
 } from "@/lib/store-orders";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import { storeOrdersCopy, storeOrderStatusLabel } from "@/lib/store-orders-copy";
 import type { StoreOrderSort, StorePaymentStatus } from "@/lib/types";
 import { useStoreOrderList } from "@/lib/use-store-order-list";
 
+type StoreOrderOpener = { listHref: string; orderId: string; x: number; y: number; left: number };
+
+// A breadcrumb opens a new history entry. Keep its opener in the current admin session only.
+const breadcrumbOpeners = new WeakMap<QueryClient, StoreOrderOpener>();
+
 export function StoreOrderList() {
-  const router = useRouter();
+  const client = useQueryClient();
   const { ref: contentRef, width: contentWidth } = useElementSize();
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<StoreOrderDisplayStatus | "">("");
-  const [paymentStatus, setPaymentStatus] = useState<StorePaymentStatus | "">("");
-  const [sort, setSort] = useState<StoreOrderSort>("created_desc");
+  const searchParams = useSearchParams()?.toString() ?? "";
+  const context = useMemo(
+    () => readStoreOrderListContext(new URLSearchParams(searchParams)),
+    [searchParams],
+  );
+  const { userId, search, status, paymentStatus, sort, page } = context;
+  const listHref = storeOrderListHref(context);
+  const scoped = userId !== undefined;
+  const ownerQuery = useAdminUserDetail(userId ?? null, locale);
+  const ownerMissing = (ownerQuery.error as ClientApiError | null)?.status === 404;
+  const owner = ownerMissing || ownerQuery.accessDenied ? undefined : ownerQuery.data?.data;
+  const ownerError = !scoped
+    ? ""
+    : userId === null
+      ? c.invalidUserFilter
+      : ownerQuery.accessDenied
+        ? t.common.forbidden
+        : ownerMissing
+          ? c.userNotFound
+          : ownerQuery.error
+            ? requestErrorMessage(ownerQuery.error, t)
+            : ownerQuery.waitingForConnection
+              ? t.users.offline
+              : "";
+  const [query, setQuery] = useState(search);
+  useEffect(() => setQuery(search), [search]);
+  const listRoot = useRef<HTMLDivElement>(null);
+  const tableScroll = useRef<HTMLDivElement>(null);
+  const restoredFrom = useRef<string | null>(null);
+  const isCurrentLocation = useCallback(
+    () =>
+      window.location.pathname === "/store-orders" &&
+      new URLSearchParams(window.location.search).toString() === searchParams,
+    [searchParams],
+  );
+  const navigateList = useCallback(
+    (changes: Partial<StoreOrderListContext>) => {
+      if (!isCurrentLocation()) return;
+      const href = storeOrderListHref({ ...context, ...changes });
+      if (href !== window.location.pathname + window.location.search) {
+        window.history.replaceState(null, "", href);
+      }
+    },
+    [context, isCurrentLocation],
+  );
+  const setPage = useCallback((page: number) => navigateList({ page }), [navigateList]);
   const errorMessage = useCallback((error: unknown) => requestErrorMessage(error, t), [t]);
-  const { error, items, loading, meta, page, reload, setPage } = useStoreOrderList({
+  const list = useStoreOrderList({
+    userId: userId ?? undefined,
+    enabled: !scoped || Boolean(owner),
+    retire: scoped && (ownerQuery.accessDenied || ownerMissing),
+    page,
+    onPage: setPage,
+    isCurrentLocation,
     search,
     sort,
     status,
     paymentStatus,
     getErrorMessage: errorMessage,
   });
+  const { items, meta } = list;
+  const loading = list.loading || (scoped && !owner && !ownerError);
+  const error = list.error || ownerError;
+  const ownerLabel =
+    owner && !list.accessDenied
+      ? [owner.name, userAccountPhone(owner)].filter(Boolean).join(" · ")
+      : "";
+
+  // Store detail is a full route. Preserve the opener on this list's browser history entry.
+  function rememberOrder(orderId: string) {
+    const opener = {
+      listHref,
+      orderId,
+      x: window.scrollX,
+      y: window.scrollY,
+      left: tableScroll.current?.scrollLeft ?? 0,
+    };
+    breadcrumbOpeners.set(client, opener);
+    window.history.replaceState({ ...window.history.state, storeOrderOpener: opener }, "");
+  }
+
+  useLayoutEffect(() => {
+    if (!isCurrentLocation() || loading || (!items && !error)) return;
+    const { hash } = window.location;
+    const saved = window.history.state?.storeOrderOpener as StoreOrderOpener | undefined;
+    const historyOpener = saved?.listHref === listHref ? saved : undefined;
+    const anchor = "#store-order-";
+    const orderId =
+      historyOpener?.orderId ?? (hash.startsWith(anchor) ? hash.slice(anchor.length) : "");
+    if (!orderId) {
+      restoredFrom.current = null;
+      return;
+    }
+    const key = `${listHref}:${orderId}`;
+    if (restoredFrom.current === key) return;
+    restoredFrom.current = key;
+    const target = document.getElementById(`store-order-${orderId}`);
+    const breadcrumbOpener = breadcrumbOpeners.get(client);
+    const opener =
+      historyOpener ??
+      (breadcrumbOpener?.listHref === listHref && breadcrumbOpener.orderId === orderId
+        ? breadcrumbOpener
+        : undefined);
+    if (opener && target) {
+      if (tableScroll.current) tableScroll.current.scrollLeft = opener.left;
+      if (window.scrollX !== opener.x || window.scrollY !== opener.y) {
+        window.scrollTo(opener.x, opener.y);
+      }
+    } else {
+      target?.scrollIntoView?.({ block: "nearest" });
+    }
+    (target ?? listRoot.current)?.focus({ preventScroll: true });
+  }, [client, isCurrentLocation, listHref, items, error, loading]);
+
+  function refresh() {
+    if (userId) void ownerQuery.refetch({ cancelRefetch: false });
+    list.reload();
+  }
 
   function submit(value: string) {
     if (loading) return;
     const next = value.trim();
-    setPage(1);
-    if (next === search && page === 1) reload();
-    else setSearch(next);
+    if (next === search && page === 1) refresh();
+    else navigateList({ search: next, page: 1 });
   }
 
   function clear() {
     setQuery("");
-    setSearch("");
-    setStatus("");
-    setPaymentStatus("");
-    setSort("created_desc");
-    setPage(1);
+    navigateList({ search: "", status: "", paymentStatus: "", sort: "created_desc", page: 1 });
   }
 
-  const filtersApplied = Boolean(search || status || paymentStatus || sort !== "created_desc");
+  const narrowingFilters = Boolean(search || status || paymentStatus);
+  const filtersApplied = narrowingFilters || sort !== "created_desc";
   const initialLoading = loading && items === null;
   const compactStatusFilter = contentWidth < 880;
   const statusOptions = [
@@ -89,12 +203,13 @@ export function StoreOrderList() {
   ];
 
   function changeStatus(value: string | null) {
-    setStatus((value ?? "") as StoreOrderDisplayStatus | "");
-    setPage(1);
+    const status = storeOrderDisplayStatuses.find((status) => status === value) ?? "";
+    navigateList({ status, page: 1 });
   }
 
   const table = (
     <Table.ScrollContainer
+      ref={tableScroll}
       type="native"
       minWidth={800}
       role="region"
@@ -126,18 +241,19 @@ export function StoreOrderList() {
               const deliveryDate = storeDeliveryDate(item);
               const formattedDeliveryDate = formatStoreDeliveryDate(item);
               return (
-                <Table.Tr
-                  style={{ cursor: "pointer" }}
-                  key={item.id}
-                  onClick={() => router.push(`/store-orders/${item.id}`)}
-                >
+                <Table.Tr style={{ cursor: "pointer" }} key={item.id} onClick={openRecordFromRow}>
                   <Table.Td>
                     <Stack gap={4}>
                       <DataListRecordLink
-                        component={Link}
+                        component={AdminNavigationLink}
+                        id={`store-order-${item.id}`}
+                        data-record-link
                         aria-label={`${item.reference_code}: ${item.shipping_address.recipient_name}`}
-                        href={`/store-orders/${item.id}`}
-                        onClick={(event) => event.stopPropagation()}
+                        href={storeOrderListHref(context, item.id)}
+                        onNavigate={(event) => {
+                          if (isCurrentLocation()) rememberOrder(item.id);
+                          else event.preventDefault();
+                        }}
                       >
                         {item.reference_code}
                       </DataListRecordLink>
@@ -212,8 +328,7 @@ export function StoreOrderList() {
           onChange: (value) => {
             setQuery(value);
             if (!value.trim() && search) {
-              setSearch("");
-              setPage(1);
+              navigateList({ search: "", page: 1 });
             }
           },
           onSubmit: submit,
@@ -246,8 +361,10 @@ export function StoreOrderList() {
                 disabled={loading}
                 value={paymentStatus}
                 onChange={(value) => {
-                  setPaymentStatus((value ?? "") as StorePaymentStatus | "");
-                  setPage(1);
+                  navigateList({
+                    paymentStatus: (value ?? "") as StorePaymentStatus | "",
+                    page: 1,
+                  });
                 }}
                 data={[
                   { value: "", label: c.all },
@@ -260,8 +377,7 @@ export function StoreOrderList() {
                 disabled={loading}
                 value={sort}
                 onChange={(value) => {
-                  setSort(value as StoreOrderSort);
-                  setPage(1);
+                  navigateList({ sort: value as StoreOrderSort, page: 1 });
                 }}
                 data={Object.entries(c.sorts).map(([value, label]) => ({ value, label }))}
               />
@@ -270,9 +386,9 @@ export function StoreOrderList() {
         }}
         refresh={{
           label: c.refreshList,
-          onRefresh: reload,
+          onRefresh: refresh,
           loading: loading && items !== null,
-          disabled: initialLoading,
+          disabled: initialLoading || userId === null,
         }}
         primaryAction={
           <Button
@@ -284,29 +400,71 @@ export function StoreOrderList() {
           </Button>
         }
       />
-      <DataListPaper>
+      {scoped && (
+        <Paper withBorder p="sm" role="region" aria-label={c.userFilter}>
+          <Group justify="space-between" gap="xs">
+            <Group gap="xs" wrap="nowrap" miw={0}>
+              <IconUser size={16} aria-hidden />
+              <Stack gap={2} miw={0} style={{ overflowWrap: "anywhere" }}>
+                <Text size="sm" fw={600}>
+                  {c.userFilter}
+                </Text>
+                {ownerLabel && (
+                  <Text size="sm" c="dimmed">
+                    {ownerLabel}
+                  </Text>
+                )}
+                {!ownerLabel && !error && (
+                  <Text size="sm" c="dimmed" role="status">
+                    {c.loadingUserFilter}
+                  </Text>
+                )}
+              </Stack>
+            </Group>
+            <Button
+              variant="default"
+              size="compact-sm"
+              rightSection={<IconX size={14} aria-hidden />}
+              onClick={() => {
+                listRoot.current?.focus({ preventScroll: true });
+                navigateList({ userId: undefined, page: 1 });
+              }}
+            >
+              {c.clearUserFilter}
+            </Button>
+          </Group>
+        </Paper>
+      )}
+      <DataListPaper ref={listRoot} tabIndex={-1}>
         {items?.length ? table : null}
         <Box p={error && !loading ? "md" : undefined}>
-          <ListState
-            embedded
-            loadingPlaceholder={table}
-            empty={c.empty}
-            noResults={filtersApplied ? c.empty : undefined}
-            action={
-              filtersApplied && items?.length === 0 ? (
-                <Button variant="default" onClick={clear}>
-                  {t.common.clearFilters}
-                </Button>
-              ) : undefined
-            }
-            error={loading ? "" : error}
-            hasData={items !== null}
-            isEmpty={items?.length === 0}
-            loading={initialLoading}
-            loadingLabel={c.loading}
-            onRetry={reload}
-            retryLabel={t.common.retry}
-          />
+          {userId === null ? (
+            <Alert color="red" role="alert">
+              {c.invalidUserFilter}
+            </Alert>
+          ) : (
+            <ListState
+              embedded
+              loadingPlaceholder={table}
+              empty={scoped ? c.noOrders : c.empty}
+              noResults={narrowingFilters ? c.empty : undefined}
+              description={scoped && !narrowingFilters ? c.emptyUserOrders : undefined}
+              action={
+                filtersApplied && items?.length === 0 ? (
+                  <Button variant="default" onClick={clear}>
+                    {t.common.clearFilters}
+                  </Button>
+                ) : undefined
+              }
+              error={loading ? "" : error}
+              hasData={items !== null}
+              isEmpty={items?.length === 0}
+              loading={initialLoading}
+              loadingLabel={c.loading}
+              onRetry={refresh}
+              retryLabel={t.common.retry}
+            />
+          )}
         </Box>
         {meta && (
           <>

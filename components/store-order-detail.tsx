@@ -20,8 +20,9 @@ import {
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { IconRefresh } from "@tabler/icons-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { CSAOrderPanel } from "@/components/csa-order-panel";
@@ -36,6 +37,7 @@ import { useToast } from "@/components/toast-provider";
 import { useAcknowledgeStoreOrderCreation } from "@/lib/use-store-order-creation";
 import { formatAdminDate, formatAdminDateTime } from "@/lib/admin-date";
 import { useAdminMutationIntent } from "@/lib/admin-mutation-intent";
+import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import {
   isProtectedDataError,
   isUncertainMutationError,
@@ -51,10 +53,12 @@ import {
   MAX_STORE_QUANTITY,
   mutateStoreOrder,
   parseStoreQuantity,
+  readStoreOrderListContext,
   reconcileStoreFarmDraft,
   reflectsStoreOrderAction,
   storeDeadlineRemainingMs,
   storeOrderHasDeadline,
+  storeOrderListHref,
   storeQuantityDisplayValue,
   storeQuantityInputValue,
   storeQuantityPasteReplacement,
@@ -131,12 +135,33 @@ function parseRestockQuantity(raw: string, max: number) {
   return raw === "" ? 0 : parseStoreQuantity(raw, 0, max);
 }
 
-export function StoreOrderDetail({ orderId }: { orderId: string }) {
+export function StoreOrderDetail({
+  orderId,
+  listSearch = "",
+}: {
+  orderId: string;
+  listSearch?: string;
+}) {
   const routeId = orderId.toLowerCase();
-  return <StoreOrderDetailContent key={routeId} orderId={routeId} />;
+  return (
+    <StoreOrderDetailContent
+      key={routeId}
+      orderId={routeId}
+      pathname={`/store-orders/${encodeURIComponent(orderId)}`}
+      listSearch={listSearch}
+    />
+  );
 }
 
-function StoreOrderDetailContent({ orderId }: { orderId: string }) {
+function StoreOrderDetailContent({
+  orderId,
+  pathname,
+  listSearch,
+}: {
+  orderId: string;
+  pathname: string;
+  listSearch: string;
+}) {
   const { locale, t } = useAdminI18n();
   const toast = useToast();
   const c = storeOrdersCopy(locale);
@@ -157,6 +182,15 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
     (savedIntent?.phase === "pending" || savedIntent?.phase === "unknown") &&
     savedIntent.payload.action === "approve";
   const [order, setOrder] = useState<StoreOrder | null>(null);
+  const orderLabel = order?.reference_code ?? t.breadcrumb.orderDetails;
+  const breadcrumbs = useMemo(() => {
+    const href = storeOrderListHref(readStoreOrderListContext(new URLSearchParams(listSearch)));
+    const fragment = UUID_PATH_SEGMENT.test(orderId) ? `#store-order-${orderId}` : "";
+    return [{ label: t.common.storeOrders, href: href + fragment }, { label: orderLabel }];
+  }, [listSearch, orderId, orderLabel, t.common.storeOrders]);
+  const breadcrumb = (
+    <AdminBreadcrumbForRoute pathname={pathname} search={listSearch} items={breadcrumbs} />
+  );
   useAcknowledgeStoreOrderCreation(order?.id);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -305,6 +339,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
   if (!order) {
     return (
       <Stack gap="md" miw={0} ref={layoutRef}>
+        {breadcrumb}
         <VisuallyHidden component="h1">{t.breadcrumb.orderDetails}</VisuallyHidden>
         {loading ? (
           <>
@@ -707,6 +742,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
 
   return (
     <Stack gap="md" miw={0} ref={layoutRef}>
+      {breadcrumb}
       <Group component="header" justify="space-between" align="flex-start" gap="md">
         <Stack gap="xs" miw={0} style={{ overflowWrap: "anywhere" }}>
           <Title order={1}>{order.reference_code}</Title>

@@ -1,41 +1,339 @@
 import { selectOption } from "@/tests/select-option";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime";
+import type { NextRouter } from "next/router";
 import { deferred } from "@/tests/deferred";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
+import { AdminNavigationProvider } from "@/components/admin-navigation-link";
+import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderList } from "@/components/store-order-list";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation";
 import { apiEnvelope } from "@/lib/client-api";
+import type { AdminUserDetail } from "@/lib/types";
 import { historicalStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 let contentWidth = 1024;
+let publishLocation = true;
 
 vi.mock("@/lib/client-api", () => ({ apiEnvelope: vi.fn(), api: vi.fn() }));
 vi.mock("@mantine/hooks", async (original) => ({
   ...(await original<typeof import("@mantine/hooks")>()),
   useElementSize: () => ({ ref: { current: null }, width: contentWidth, height: 0 }),
 }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => navigation,
-  usePathname: () => "/store-orders",
-}));
+vi.mock("next/navigation", async () => {
+  const { useMemo, useSyncExternalStore } = await import("react");
+  const subscribe = (notify: () => void) => {
+    window.addEventListener("popstate", notify);
+    return () => window.removeEventListener("popstate", notify);
+  };
+  return {
+    useRouter: () => navigation,
+    usePathname: () => useSyncExternalStore(subscribe, () => window.location.pathname),
+    useSearchParams: () => {
+      const search = useSyncExternalStore(subscribe, () => window.location.search);
+      return useMemo(() => new URLSearchParams(search), [search]);
+    },
+  };
+});
+
+beforeEach(() => {
+  publishLocation = true;
+  window.history.replaceState(null, "", "/store-orders");
+  const replace = window.history.replaceState.bind(window.history);
+  vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
+    replace(...args);
+    if (publishLocation) window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+});
 
 afterEach(() => {
   cleanup();
+  vi.mocked(window.history.replaceState).mockRestore();
+  vi.unstubAllGlobals();
   contentWidth = 1024;
   vi.clearAllMocks();
 });
 
-function view(locale: "vi" | "en" = "vi") {
-  return render(
-    <AdminI18nProvider initialLocale={locale}>
-      <StoreOrderList />
-    </AdminI18nProvider>,
+function scene(locale: "vi" | "en" = "vi", showList = true) {
+  return (
+    <RouterContext.Provider value={navigation as unknown as NextRouter}>
+      <AdminI18nProvider initialLocale={locale}>
+        <AdminQueryProvider>
+          <AdminNavigationProvider value={navigation.push}>
+            {showList && <StoreOrderList />}
+          </AdminNavigationProvider>
+        </AdminQueryProvider>
+      </AdminI18nProvider>
+    </RouterContext.Provider>
   );
 }
+
+function view(locale: "vi" | "en" = "vi") {
+  return render(scene(locale));
+}
+
+const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+const otherUserId = "96615535-50c1-4fc9-b3cf-9048c65cdf52";
+
+function storeUser(id: string, name: string, count = 0): AdminUserDetail {
+  return {
+    id,
+    name,
+    email: null,
+    login_phone_number: "+84987654321",
+    email_verified: false,
+    phone: "+84987654321",
+    address: "",
+    province_code: "",
+    ward_code: "",
+    status: "active",
+    date_joined: "2026-10-31T10:00:00Z",
+    points_balance: 0,
+    has_csa_membership: false,
+    csa_summary: null,
+    store_order_count: count,
+    note: "",
+    referral_code: "",
+    source: "organic",
+    referrer: null,
+    invited_count: 0,
+  };
+}
+
+describe("Store order User filter", () => {
+  it("sends exact ownership with the active filters, includes list context on the record link and clears only the owner", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/store-orders?user_id=${userId}&search=NFV&status=delivered&payment_status=received&sort=created_asc&page=2`,
+    );
+    const order = historicalStoreOrderFixture();
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      if (path.startsWith("admin/users/")) return { data: storeUser(userId, "Lan Nguyen", 21) };
+      const query = new URLSearchParams(path.split("?")[1]);
+      const page = Number(query.get("page"));
+      return { data: [order], meta: { page, page_size: 20, total: 21 } };
+    });
+    view();
+    const context = screen.getByRole("region", { name: "Đang lọc theo người dùng" });
+    expect(await within(context).findByText("Lan Nguyen · 0987654321")).toBeVisible();
+    expect(context).not.toHaveTextContent(userId);
+    const link = await screen.findByRole("link", { name: /^NFV-STORE-001:/ });
+    const params = Object.fromEntries(new URLSearchParams(window.location.search));
+    expect(
+      Object.fromEntries(new URL(link.getAttribute("href")!, window.location.href).searchParams),
+    ).toEqual(params);
+    const request = vi
+      .mocked(apiEnvelope)
+      .mock.calls.find(([path]) => path.startsWith("admin/store-orders?"))?.[0];
+    expect(Object.fromEntries(new URLSearchParams(request?.split("?")[1]))).toEqual({
+      ...params,
+      page_size: "20",
+    });
+    expect(screen.getByRole("link", { name: "Tạo đơn hàng" })).toHaveAttribute(
+      "href",
+      "/store-orders/new",
+    );
+    fireEvent.click(within(context).getByRole("button", { name: "Bỏ lọc người dùng" }));
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({
+      search: "NFV",
+      status: "delivered",
+      payment_status: "received",
+      sort: "created_asc",
+    });
+    expect(screen.queryByRole("region", { name: "Đang lọc theo người dùng" })).toBeNull();
+  });
+
+  it("distinguishes a zero-order User from another filter missing all orders", async () => {
+    window.history.replaceState(null, "", `/store-orders?user_id=${userId}&search=NFV`);
+    vi.mocked(apiEnvelope).mockImplementation(async (path) =>
+      path.startsWith("admin/users/")
+        ? { data: storeUser(userId, "Lan Nguyen") }
+        : { data: [], meta: { page: 1, page_size: 20, total: 0 } },
+    );
+    view();
+    expect(await screen.findByText("Không có đơn hàng phù hợp.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+    expect(await screen.findByText("Người dùng này chưa có đơn hàng.")).toBeVisible();
+    expect(window.location.search).toBe(`?user_id=${userId}`);
+  });
+
+  it.each(["", "bad", `${userId}&user_id=${userId}`])(
+    "blocks an invalid or repeated owner (%s) before requesting orders",
+    async (value) => {
+      window.history.replaceState(null, "", `/store-orders?user_id=${value}`);
+      view();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Bộ lọc người dùng không hợp lệ");
+      expect(apiEnvelope).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([403, 404, 503])(
+    "keeps the owner filter and blocks the order read when identity lookup returns %s",
+    async (status) => {
+      window.history.replaceState(null, "", `/store-orders?user_id=${userId}`);
+      vi.mocked(apiEnvelope).mockRejectedValue(
+        Object.assign(new Error(status === 403 ? "forbidden" : "user_lookup"), { status }),
+      );
+      view();
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Bỏ lọc người dùng" })).toBeVisible();
+      expect(window.location.search).toBe(`?user_id=${userId}`);
+      expect(apiEnvelope).toHaveBeenCalledExactlyOnceWith(
+        `admin/users/${userId}?locale=vi`,
+        expect.any(Object),
+      );
+    },
+  );
+
+  it("ignores an old owner order response after switching to another User", async () => {
+    const old = deferred<unknown>();
+    window.history.replaceState(null, "", `/store-orders?user_id=${userId}`);
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      if (path.startsWith("admin/users/"))
+        return {
+          data: path.includes(userId)
+            ? storeUser(userId, "Lan Nguyen")
+            : storeUser(otherUserId, "Hai Tran"),
+        };
+      if (path.includes(userId)) return old.promise as never;
+      return {
+        data: [storeOrderFixture({ reference_code: "SECOND-OWNER" })],
+        meta: { page: 1, page_size: 20, total: 1 },
+      };
+    });
+    view();
+    await screen.findByText(/Lan Nguyen/);
+    expect(await screen.findByText("Đang tải đơn hàng…")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(apiEnvelope).toHaveBeenCalledWith(
+        expect.stringContaining(`user_id=${userId}`),
+        expect.any(Object),
+      ),
+    );
+    act(() => window.history.replaceState(null, "", `/store-orders?user_id=${otherUserId}`));
+    expect(screen.queryByText(/Lan Nguyen/)).toBeNull();
+    expect(await screen.findByText("SECOND-OWNER")).toBeVisible();
+    await act(async () =>
+      old.resolve({
+        data: [storeOrderFixture({ reference_code: "OLD-OWNER" })],
+        meta: { page: 1, page_size: 20, total: 1 },
+      }),
+    );
+    expect(screen.queryByText("OLD-OWNER")).toBeNull();
+    expect(screen.getByText(/Hai Tran/)).toBeVisible();
+  });
+
+  it("leaves the User filter cleared when the old page shrinks before the router publishes the URL", async () => {
+    const old = deferred<unknown>();
+    window.history.replaceState(null, "", `/store-orders?user_id=${userId}&search=NFV&page=2`);
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      if (path.startsWith("admin/users/")) return { data: storeUser(userId, "Lan Nguyen", 21) };
+      if (path.includes(`user_id=${userId}`)) return old.promise as never;
+      return {
+        data: [storeOrderFixture({ reference_code: "CURRENT-ORDER" })],
+        meta: { page: 1, page_size: 20, total: 1 },
+      };
+    });
+    view();
+    await waitFor(() =>
+      expect(apiEnvelope).toHaveBeenCalledWith(
+        expect.stringContaining(`user_id=${userId}`),
+        expect.any(Object),
+      ),
+    );
+    // Next writes history synchronously and publishes useSearchParams in a transition.
+    publishLocation = false;
+    fireEvent.click(screen.getByRole("button", { name: "Bỏ lọc người dùng" }));
+    await act(async () => old.resolve({ data: [], meta: { page: 2, page_size: 20, total: 1 } }));
+    expect(window.location.search).toBe("?search=NFV");
+    publishLocation = true;
+    act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+    expect(await screen.findByText("CURRENT-ORDER")).toBeVisible();
+  });
+
+  it("keeps the owner on a transient order refresh and removes protected data on denial", async () => {
+    window.history.replaceState(null, "", `/store-orders?user_id=${userId}`);
+    const order = storeOrderFixture({ reference_code: "PRIVATE-ORDER" });
+    let error: Error | undefined;
+    let retry: Promise<never> | undefined;
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      if (path.startsWith("admin/users/")) return { data: storeUser(userId, "Lan Nguyen", 1) };
+      if (retry) return retry;
+      if (error) throw error;
+      return { data: [order], meta: { page: 1, page_size: 20, total: 1 } };
+    });
+    view();
+    expect(await screen.findByText("PRIVATE-ORDER")).toBeVisible();
+    error = new Error("network_error");
+    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getByText("PRIVATE-ORDER")).toBeVisible();
+    expect(screen.getByText(/Lan Nguyen/)).toBeVisible();
+    error = Object.assign(new Error("forbidden"), { status: 403 });
+    fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+    await waitFor(() => expect(screen.queryByText("PRIVATE-ORDER")).toBeNull());
+    expect(screen.queryByText(/Lan Nguyen/)).toBeNull();
+    expect(window.location.search).toBe(`?user_id=${userId}`);
+
+    const pending = deferred<never>();
+    retry = pending.promise;
+    fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+    expect(screen.queryByText(/Lan Nguyen/)).toBeNull();
+    await act(async () => pending.reject(new Error("network_error")));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByText(/Lan Nguyen/)).toBeNull();
+    expect(screen.queryByText("PRIVATE-ORDER")).toBeNull();
+
+    retry = undefined;
+    error = undefined;
+    fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+    expect(await screen.findByText("PRIVATE-ORDER")).toBeVisible();
+    expect(screen.getByText(/Lan Nguyen/)).toBeVisible();
+  });
+
+  it.each(["browser history", "breadcrumb"])(
+    "restores focus and scroll to the opened order after returning by %s",
+    async (source) => {
+      const order = storeOrderFixture();
+      vi.mocked(apiEnvelope).mockResolvedValue({
+        data: [order],
+        meta: { page: 2, page_size: 20, total: 21 },
+      });
+      const listHref = "/store-orders?search=NFV&page=2";
+      window.history.replaceState(null, "", listHref);
+      const list = view();
+      const link = await screen.findByRole("link", { name: /^NFV-STORE-001:/ });
+      screen.getByRole("region", { name: "Đơn hàng Store" }).scrollLeft = 120;
+      vi.stubGlobal("scrollX", 48);
+      vi.stubGlobal("scrollY", 350);
+      fireEvent.click(link);
+      expect(navigation.push).toHaveBeenCalledExactlyOnceWith(
+        `/store-orders/${order.id}?search=NFV&page=2`,
+        expect.any(Object),
+      );
+      const state = window.history.state;
+      list.rerender(scene("vi", false));
+      vi.stubGlobal("scrollX", 0);
+      vi.stubGlobal("scrollY", 0);
+      const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+      try {
+        if (source === "browser history") window.history.replaceState(state, "", listHref);
+        else window.history.replaceState(null, "", `${listHref}#store-order-${order.id}`);
+        list.rerender(scene());
+        expect(await screen.findByRole("link", { name: /^NFV-STORE-001:/ })).toHaveFocus();
+        expect(scrollTo).toHaveBeenCalledWith(48, 350);
+        expect(screen.getByRole("region", { name: "Đơn hàng Store" }).scrollLeft).toBe(120);
+      } finally {
+        scrollTo.mockRestore();
+      }
+    },
+  );
+});
 
 describe("Store order list", () => {
   it.each([
@@ -48,11 +346,7 @@ describe("Store order list", () => {
         data: [],
         meta: { page: 1, page_size: 20, total: 0 },
       });
-      render(
-        <AdminI18nProvider initialLocale={locale}>
-          <StoreOrderList />
-        </AdminI18nProvider>,
-      );
+      view(locale);
 
       await screen.findByText(
         locale === "vi" ? "Không có đơn hàng phù hợp." : "No matching Store orders.",
@@ -89,11 +383,7 @@ describe("Store order list", () => {
     expect(screen.getByRole("button", { name: "Bộ lọc (1)" })).toBeVisible();
 
     contentWidth = 1024;
-    rerender(
-      <AdminI18nProvider initialLocale="vi">
-        <StoreOrderList />
-      </AdminI18nProvider>,
-    );
+    rerender(scene());
     const statuses = screen.getByRole("radiogroup", { name: "Trạng thái" });
     expect(within(statuses).getByRole("radio", { name: "Đã hủy" })).toBeChecked();
     expect(screen.queryByRole("combobox", { name: "Trạng thái" })).not.toBeInTheDocument();
@@ -710,11 +1000,17 @@ it.each([
     expect(delivery).toHaveStyle({ whiteSpace: "nowrap" });
     expect(amount).toHaveStyle({ textAlign: "right" });
     expect(orderLink).toHaveAttribute("href", `/store-orders/${order.id}`);
-    // Check click propagation without invoking JSDOM's unsupported document navigation.
-    fireEvent(orderLink, new Event("click", { bubbles: true }));
-    expect(navigation.push).not.toHaveBeenCalled();
+    fireEvent.click(orderLink);
+    expect(navigation.push).toHaveBeenCalledExactlyOnceWith(
+      `/store-orders/${order.id}`,
+      expect.any(Object),
+    );
+    navigation.push.mockClear();
     fireEvent.click(row);
-    expect(navigation.push).toHaveBeenCalledExactlyOnceWith(`/store-orders/${order.id}`);
+    expect(navigation.push).toHaveBeenCalledExactlyOnceWith(
+      `/store-orders/${order.id}`,
+      expect.any(Object),
+    );
   },
 );
 

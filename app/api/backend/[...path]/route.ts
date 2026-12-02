@@ -172,7 +172,15 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
   }
   if (resource === "store-orders") {
     if (request.method !== "GET" || id !== undefined) return params.size > 0;
-    const allowed = new Set(["page", "page_size", "search", "status", "payment_status", "sort"]);
+    const allowed = new Set([
+      "page",
+      "page_size",
+      "search",
+      "status",
+      "payment_status",
+      "sort",
+      "user_id",
+    ]);
     const statuses = new Set([
       "payment_pending",
       "pending_review",
@@ -200,7 +208,8 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       (params.has("search") && (params.get("search")?.length ?? 0) > 200) ||
       (params.has("status") && !statuses.has(params.get("status") ?? "")) ||
       (params.has("payment_status") && !paymentStatuses.has(params.get("payment_status") ?? "")) ||
-      (params.has("sort") && !sorts.has(params.get("sort") ?? ""))
+      (params.has("sort") && !sorts.has(params.get("sort") ?? "")) ||
+      (params.has("user_id") && !UUID_PATH_SEGMENT.test(params.get("user_id") ?? ""))
     );
   }
   if (resource === "vouchers" || resource === "csa-coupons") {

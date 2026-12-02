@@ -861,7 +861,10 @@ describe("users and points", () => {
       "href",
       `/csa-customers/${user.id}`,
     );
-    expect(screen.queryByRole("link", { name: /orders/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute(
+      "href",
+      `/store-orders?user_id=${user.id}`,
+    );
     expect(screen.getByText("Private note Second line")).toHaveStyle({ whiteSpace: "pre-wrap" });
     expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
     fireEvent.click(within(points).getByRole("heading", { name: "Points" }));
@@ -915,7 +918,10 @@ describe("users and points", () => {
     );
     expect(screen.queryByRole("link", { name: "Points directory" })).toBeNull();
     expect(screen.getByText("Has not joined")).toBeVisible();
-    expect(screen.queryByRole("link", { name: /CSA|orders/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /CSA/i })).toBeNull();
+    const orders = screen.getByRole("link", { name: "Orders" });
+    expect(orders).toHaveAttribute("href", `/store-orders?user_id=${user.id}`);
+    expect(within(orders).getByText("0")).toBeVisible();
     const address = screen.getByRole("region", { name: "Address" });
     expect(await within(address).findByText("Sample Ward, Sample City")).toBeVisible();
     expect(screen.queryByText("Transaction history")).not.toBeInTheDocument();

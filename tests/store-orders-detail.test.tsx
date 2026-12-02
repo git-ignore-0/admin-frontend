@@ -1,6 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import StoreOrderPage from "@/app/(admin)/store-orders/[id]/page";
+import {
+  AdminBreadcrumbProvider,
+  useAdminBreadcrumbs,
+} from "@/components/admin-breadcrumb-context";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderDetail } from "@/components/store-order-detail";
@@ -40,6 +45,68 @@ afterEach(() => {
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));
+});
+
+it("uses the loaded code and allowlisted list context in the Store detail breadcrumb", async () => {
+  const order = storeOrderFixture();
+  const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+  const searchParams = {
+    user_id: userId,
+    search: "NFV ABC",
+    status: "delivered",
+    payment_status: "received",
+    sort: "created_asc",
+    page: "2",
+    return_to: "https://elsewhere.invalid",
+  };
+  const page = await StoreOrderPage({
+    params: Promise.resolve({ id: order.id }),
+    searchParams: Promise.resolve(searchParams),
+  });
+  function BreadcrumbProbe() {
+    const items = useAdminBreadcrumbs([]);
+    return (
+      <nav aria-label="Breadcrumb">
+        {items.map((item) =>
+          item.href ? (
+            <a key={item.label} href={item.href}>
+              {item.label}
+            </a>
+          ) : (
+            <span key={item.label}>{item.label}</span>
+          ),
+        )}
+      </nav>
+    );
+  }
+  vi.mocked(api).mockResolvedValueOnce(order);
+  render(
+    <AdminI18nProvider initialLocale="en">
+      <AdminBreadcrumbProvider
+        pathname={`/store-orders/${order.id}`}
+        search={new URLSearchParams(searchParams).toString()}
+      >
+        <BreadcrumbProbe />
+        <ToastProvider>
+          <AdminQueryProvider>{page}</AdminQueryProvider>
+        </ToastProvider>
+      </AdminBreadcrumbProvider>
+    </AdminI18nProvider>,
+  );
+  const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+  expect(await within(breadcrumb).findByText(order.reference_code)).toBeVisible();
+  const href = within(breadcrumb).getByRole("link", { name: "Orders" }).getAttribute("href")!;
+  const back = new URL(href, "https://admin.example.test");
+  expect(back.pathname).toBe("/store-orders");
+  expect(Object.fromEntries(back.searchParams)).toEqual({
+    user_id: userId,
+    search: "NFV ABC",
+    status: "delivered",
+    payment_status: "received",
+    sort: "created_asc",
+    page: "2",
+  });
+  expect(back.hash).toBe(`#store-order-${order.id}`);
 });
 
 function detailOrder() {
