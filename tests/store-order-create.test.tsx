@@ -54,7 +54,7 @@ vi.mock("@/components/store-order-product-picker", () => ({
   }) =>
     opened ? (
       <>
-        <button type="button" onClick={() => onAdd([product])}>
+        <button type="button" onClick={() => onAdd([pickedProduct])}>
           Select Tomato
         </button>
         <button type="button" onClick={() => onAdd([discontinuedProduct])}>
@@ -93,6 +93,7 @@ const product: StoreProduct = {
   created_at: "2026-10-31T10:00:00Z",
   updated_at: "2026-10-31T10:00:00Z",
 };
+let pickedProduct = product;
 const discontinuedProduct: StoreProduct = {
   ...product,
   id: "55555555-5555-4555-8555-555555555555",
@@ -137,19 +138,25 @@ function makeQuote(
   input: StoreOrderQuoteInput,
   storePrice = 45000,
   recipient = input.guest ?? address,
+  available = 10,
 ) {
   const lines = input.lines.map((line) => {
     const unitPrice = input.kind === "historical" ? Number(line.unit_price_vnd) : storePrice;
+    const basis = line.sale_mode === "weight" ? 1000 : 1;
     return {
       product_id: line.product_id,
       name: "Quoted Tomato",
       sku: "TOMATO-CURRENT",
-      unit_size: "1.250",
+      unit_size: line.sale_mode === "weight" ? "1.000" : "1.250",
       unit_label: "kg",
       quantity: line.quantity,
       unit_price_vnd: String(unitPrice),
-      subtotal_vnd: String(unitPrice * line.quantity),
-      available_quantity: input.kind === "historical" ? null : 10,
+      subtotal_vnd: String(Math.round((unitPrice * line.quantity) / basis)),
+      available_quantity: input.kind === "historical" ? null : available,
+      ...(line.sale_mode !== undefined && {
+        sale_mode: line.sale_mode,
+        price_basis_quantity: basis,
+      }),
     };
   });
   const subtotal = lines.reduce((sum, line) => sum + Number(line.subtotal_vnd), 0);
@@ -258,11 +265,17 @@ function addProduct(name = "Tomato") {
 function setupDraft(kind: "new" | "historical" = "new", buyer: "user" | "guest" = "user") {
   selectOrder(kind, buyer);
   addProduct();
-  fireEvent.change(screen.getByRole("textbox", { name: /Quantity/ }), { target: { value: "2" } });
+  const byWeight = pickedProduct.sale_mode === "weight";
+  fireEvent.change(screen.getByRole("textbox", { name: byWeight ? /Weight \(kg\)/ : /Quantity/ }), {
+    target: { value: "2" },
+  });
   if (kind === "historical") {
-    fireEvent.change(screen.getByRole("textbox", { name: /Unit price/ }), {
-      target: { value: "34000" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: byWeight ? /Price per kg/ : /Unit price/ }),
+      {
+        target: { value: "34000" },
+      },
+    );
     fireEvent.change(screen.getByRole("textbox", { name: /Delivery fee/i }), {
       target: { value: "7000" },
     });
@@ -396,7 +409,7 @@ it("rechecks a historical guest area without cache invalidation before both quot
   expect(dialog).not.toBeInTheDocument();
   expect(localStorage.getItem(recoverySlot)).toBeNull();
   expect(screen.getByRole("textbox", { name: "Detailed address" })).toHaveValue(address.address);
-  expect(screen.getByRole("textbox", { name: /Unit price/ })).toHaveValue("34000");
+  expect(screen.getByRole("textbox", { name: /Unit price/ })).toHaveValue("34.000");
 });
 
 it.each(["quote", "confirmation"] as const)(
@@ -425,7 +438,7 @@ it.each(["quote", "confirmation"] as const)(
     expect(localStorage.getItem(recoverySlot)).toBeNull();
     expect(screen.getByRole("textbox", { name: "Detailed address" })).toHaveValue(address.address);
     expect(screen.getByRole("textbox", { name: /Quantity/ })).toHaveValue("2");
-    expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("7000");
+    expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("7.000");
   },
 );
 
@@ -699,6 +712,7 @@ it("rechecks the same historical guest address after a rejection without discard
 });
 
 beforeEach(() => {
+  pickedProduct = product;
   let pending = Promise.resolve<unknown>(undefined);
   Object.defineProperty(navigator, "locks", {
     configurable: true,
@@ -950,12 +964,25 @@ it.each([
 ])("quotes and records historical unit price %s and delivery fee %s", async (unitPrice, fee) => {
   const expectedPrice = unitPrice ?? product.retail_price_vnd;
   const expectedFee = fee ?? "0";
+  const formatter = new Intl.NumberFormat("vi-VN");
+  const formattedPrice = formatter.format(BigInt(expectedPrice));
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
-    if (path.startsWith("/api/backend/admin/store-products?"))
+    if (path.startsWith("/api/backend/admin/store-products?")) {
+      const kind = new URL(path, "https://admin.test").searchParams.get("order_kind");
       return Response.json({
-        data: [{ ...product, retail_price_vnd: "59000" }],
+        data: [
+          {
+            ...product,
+            sale_mode: "unit",
+            min_order_quantity: 1,
+            price_basis_quantity: 1,
+            ...(kind === "new" && { available_quantity: 10, max_order_quantity: 10 }),
+            retail_price_vnd: "59000",
+          },
+        ],
         meta: { page: 1, page_size: 50, total: 1 },
       });
+    }
     if (path === quotePath) return makeQuote(readBody(init) as StoreOrderQuoteInput);
     return created(readBody(init) as StoreOrderCreateInput, { id: orderId });
   });
@@ -975,7 +1002,7 @@ it.each([
   expect(feeInput()).toHaveValue("0");
   addProduct();
   expect(screen.getByRole("textbox", { name: "Quantity · Tomato" })).toHaveValue("1");
-  expect(priceInput("Tomato")).toHaveValue("45000");
+  expect(priceInput("Tomato")).toHaveValue("45.000");
   expect(
     within(screen.getByRole("listitem", { name: "Tomato" })).getByText(
       formatStoreMoney("45000", "en"),
@@ -989,7 +1016,7 @@ it.each([
     fireEvent.change(screen.getByRole("textbox", { name: "Quantity · Tomato" }), {
       target: { value: "2" },
     });
-    expect(priceInput("Tomato")).toHaveValue(unitPrice);
+    expect(priceInput("Tomato")).toHaveValue(formattedPrice);
     await act(async () => fireEvent.click(screen.getByRole("radio", { name: "New order" })));
     expect(
       screen.queryByRole("textbox", { name: /Unit price \(VND\)|Delivery fee \(VND\)/ }),
@@ -998,16 +1025,16 @@ it.each([
     expect(
       fetcher.mock.calls.filter(([path]) => path.startsWith("/api/backend/admin/store-products?")),
     ).toHaveLength(2);
-    expect(priceInput("Tomato")).toHaveValue(unitPrice);
+    expect(priceInput("Tomato")).toHaveValue(formattedPrice);
     fireEvent.change(screen.getByRole("textbox", { name: "Delivery date" }), {
       target: { value: isoDateToAdminInput(storeOrderDateRange("historical").max) },
     });
   }
   addProduct("Basil");
-  expect(priceInput("Tomato")).toHaveValue(expectedPrice);
+  expect(priceInput("Tomato")).toHaveValue(formattedPrice);
   expect(screen.getByRole("textbox", { name: "Quantity · Basil" })).toHaveValue("1");
-  expect(priceInput("Basil")).toHaveValue("12000");
-  expect(feeInput()).toHaveValue(expectedFee);
+  expect(priceInput("Basil")).toHaveValue("12.000");
+  expect(feeInput()).toHaveValue(formatter.format(BigInt(expectedFee)));
   const tomatoQuantity = unitPrice === null ? 1 : 2;
   expectTotal(String(Number(expectedPrice) * tomatoQuantity + 12000 + Number(expectedFee)));
 
@@ -1205,8 +1232,8 @@ it.each([false, true])(
     expect(quantity).toHaveValue("2");
     expect(quantity).toBeEnabled();
     expect(quantity).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("textbox", { name: /Unit price/ })).toHaveValue("34000");
-    expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("7000");
+    expect(screen.getByRole("textbox", { name: /Unit price/ })).toHaveValue("34.000");
+    expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("7.000");
     expect(router.replace).not.toHaveBeenCalled();
   },
 );
@@ -1296,12 +1323,32 @@ it("keeps the draft and original key after a remounted retry gets a requote conf
 });
 
 it.each([
-  [/Quantity/, "2", "3"],
-  [/Unit price/, "34000", "35000"],
-  [/Delivery fee \(VND\)/, "7000", "8000"],
+  { name: /Quantity/, original: "2", corrected: "3", payload: { quantity: 3 } },
+  {
+    name: /Unit price/,
+    original: "34000",
+    corrected: "35000",
+    payload: { unit_price_vnd: "35000" },
+  },
+  { name: /Delivery fee \(VND\)/, original: "7000", corrected: "8000" },
+  {
+    name: /Weight \(kg\)/,
+    original: "2",
+    corrected: "0.535",
+    weight: true,
+    payload: { quantity: 535, sale_mode: "weight" },
+  },
+  {
+    name: /Price per kg/,
+    original: "34000",
+    corrected: "35000",
+    weight: true,
+    payload: { unit_price_vnd: "35000", sale_mode: "weight" },
+  },
 ])(
-  "blocks quote and creation after invalid numeric input in %s",
-  async (name, original, corrected) => {
+  "blocks quoting after invalid paste until $name is corrected",
+  async ({ name, original, corrected, weight, payload }) => {
+    if (weight) pickWeightProduct(2000);
     const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
       makeQuote(readBody(init) as StoreOrderQuoteInput),
     );
@@ -1310,19 +1357,58 @@ it.each([
     setupDraft("historical", "guest");
     await fillGuestAddress();
     const input = screen.getByRole<HTMLInputElement>("textbox", { name });
+    fireEvent.focus(input);
     input.select();
     fireEvent.paste(input, { clipboardData: { getData: () => "34\n000" } });
     expect(input).toHaveValue(original);
     expect(input).toHaveAttribute("aria-invalid", "true");
+    fireEvent.blur(input);
     submitDraft();
+    expect(input).toHaveFocus();
     expect(fetcher).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "" } });
     expect(input).toHaveValue("");
     submitDraft();
     expect(fetcher).not.toHaveBeenCalled();
+    expect(input).toHaveAttribute("aria-invalid", "true");
     fireEvent.change(input, { target: { value: corrected } });
+    expect(input).toHaveValue(corrected);
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
     submitDraft();
     expect(await screen.findByRole("dialog", { name: "Review order details" })).toBeVisible();
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(readBody(fetcher.mock.calls[0][1])).toMatchObject(
+      payload ? { lines: [payload] } : { shipping_fee_vnd: "8000" },
+    );
+  },
+);
+
+it.each(["unit", "weight"] as const)(
+  "refreshes the new-order stock limit for %s without changing the draft quantity",
+  async (saleMode) => {
+    if (saleMode === "weight") pickWeightProduct(2000);
+    const updated = {
+      ...pickedProduct,
+      sale_mode: saleMode,
+      min_order_quantity: saleMode === "weight" ? 500 : 1,
+      price_basis_quantity: saleMode === "weight" ? 1000 : 1,
+      available_quantity: saleMode === "weight" ? 1500 : 1,
+      max_order_quantity: saleMode === "weight" ? 1500 : 1,
+    };
+    const fetcher = vi.fn(async () =>
+      Response.json({ data: [updated], meta: { page: 1, page_size: 50, total: 1 } }),
+    );
+    stubOrderFetch(fetcher);
+    render(tree());
+    setupDraft("historical");
+    const quantity = screen.getByRole("textbox", { name: /Quantity|Weight/ });
+    fireEvent.click(screen.getByRole("radio", { name: "New order" }));
+    expect(await screen.findByText(/Above the last known limit/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Recheck stock" })).toBeEnabled();
+    expect(quantity).toHaveValue("2");
+    expect(fetcher).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("radio", { name: "Delivered order" }));
+    expect(screen.getByRole("textbox", { name: /Unit price|Price per kg/ })).toHaveValue("34.000");
   },
 );
 
@@ -1435,4 +1521,146 @@ it("restores the draft only when Backend confirms that an unknown request was cl
   expect(quantity).toBeEnabled();
   expect(screen.getByRole("button", { name: "Create order" })).toBeEnabled();
   expect(router.replace).not.toHaveBeenCalled();
+});
+
+it.each(["unit", "weight"] as const)(
+  "blocks a rejected keyboard edit before quoting %s",
+  async (mode) => {
+    const weight = mode === "weight";
+    if (weight) pickWeightProduct(2000);
+    const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
+      makeQuote(readBody(init) as StoreOrderQuoteInput, undefined, undefined, weight ? 2000 : 10),
+    );
+    stubOrderFetch(fetcher);
+    render(tree());
+    setupDraft();
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: weight ? /Weight/ : /Quantity/,
+    });
+    if (weight) fireEvent.change(input, { target: { value: "0.535" } });
+    fireEvent.focus(input);
+    if (weight) input.setSelectionRange(input.value.length, input.value.length);
+    else input.select();
+    expect(fireEvent.keyDown(input, { key: weight ? "9" : "0" })).toBe(false);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    submitDraft();
+    expect(fetcher).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: weight ? "0.536" : "3" } });
+    submitDraft();
+    expect(await screen.findByRole("dialog", { name: "Review order details" })).toBeVisible();
+    expect(readBody(fetcher.mock.calls[0][1])).toMatchObject({
+      lines: [{ quantity: weight ? 536 : 3 }],
+    });
+  },
+);
+
+function pickWeightProduct(available: number) {
+  pickedProduct = {
+    ...product,
+    sale_mode: "weight",
+    min_order_quantity: 500,
+    price_basis_quantity: 1000,
+    available_quantity: available,
+    max_order_quantity: available,
+  };
+}
+
+it("updates the draft to 1.5 kg after a new quote supersedes 2 kg availability", async () => {
+  pickWeightProduct(2000);
+  let available = 2000;
+  const fetcher = vi.fn(async (path: string, init: RequestInit) => {
+    if (path === quotePath)
+      return makeQuote(readBody(init) as StoreOrderQuoteInput, 45000, address, available);
+    available = 1500;
+    return Response.json(
+      { errors: [{ code: "store_requote_required", context: { reason: "confirmation_changed" } }] },
+      { status: 409 },
+    );
+  });
+  stubOrderFetch(fetcher);
+  render(tree());
+  selectOrder("new", "user");
+  addProduct();
+  const weight = screen.getByRole("textbox", { name: /Weight/ });
+  expect(weight).toHaveValue("0.5");
+  expect(weight).toHaveAccessibleDescription("Minimum 0.5 kg · Order up to 2 kg");
+  fireEvent.change(weight, { target: { value: "1.5" } });
+  submitDraft();
+  await approveQuote();
+  expect(await screen.findByText(/Get a new quote and confirm it again/)).toBeVisible();
+  submitDraft();
+  const dialog = await screen.findByRole("dialog", { name: "Review order details" });
+  expect(within(dialog).getByText("Available: 1.5 kg")).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(weight).toHaveAccessibleDescription("Minimum 0.5 kg · Order up to 1.5 kg");
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual([quotePath, collection, quotePath]);
+  for (const [, init] of fetcher.mock.calls) {
+    expect(readBody(init)).toMatchObject({
+      lines: [{ product_id: product.id, sale_mode: "weight", quantity: 1500 }],
+    });
+  }
+});
+
+it.each(["unit", "weight"] as const)(
+  "warns above the last %s availability and permits one quote when stock has increased",
+  async (mode) => {
+    const available = mode === "weight" ? 1500 : 1;
+    if (mode === "weight") pickWeightProduct(available);
+    else
+      pickedProduct = {
+        ...product,
+        sale_mode: "unit",
+        available_quantity: available,
+        max_order_quantity: available,
+      };
+    const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
+      makeQuote(
+        readBody(init) as StoreOrderQuoteInput,
+        45000,
+        address,
+        mode === "weight" ? 2000 : 2,
+      ),
+    );
+    stubOrderFetch(fetcher);
+    render(tree());
+    selectOrder("new", "user");
+    addProduct();
+    const quantity = screen.getByRole("textbox", {
+      name: mode === "weight" ? /Weight/ : /Quantity/,
+    });
+    fireEvent.change(quantity, { target: { value: "2" } });
+    expect(quantity).toHaveAccessibleDescription(/Above the last known limit/);
+    expect(fetcher).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Recheck stock" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review order details" });
+    expect(
+      within(dialog).getByText(mode === "weight" ? "Available: 2 kg" : "Available: 2"),
+    ).toBeVisible();
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([quotePath]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(quantity).not.toHaveAccessibleDescription(/Above the last known limit/);
+  },
+);
+
+it.each([
+  {
+    code: "store_quantity_invalid",
+    context: { product_id: product.id, sale_mode: "weight", min_order_quantity: 600 },
+  },
+  { code: "validation_error", fields: { lines: [{ quantity: ["invalid"] }] } },
+])("uses kilogram guidance for weight quote rejection $code", async (error) => {
+  pickWeightProduct(2000);
+  stubOrderFetch(async () => Response.json({ errors: [error] }, { status: 400 }));
+  render(tree());
+  selectOrder("new", "user");
+  addProduct();
+  submitDraft();
+  const message = await screen.findByText(/Enter a valid weight in kg/);
+  const weight = screen.getByRole("textbox", { name: /Weight/ });
+  expect(message).toBeVisible();
+  expect(weight).toBeInvalid();
+  expect(weight).toHaveAccessibleDescription(/Enter a valid weight in kg/);
+  expect(screen.queryByText("Check the quantity.")).not.toBeInTheDocument();
 });

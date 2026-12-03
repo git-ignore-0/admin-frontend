@@ -4,15 +4,22 @@ import { requirePaginatedList, requireResponseEntity } from "@/lib/api-response"
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse } from "@/lib/client-error";
-import { membershipStatuses, type AdminMembership, type PaginationMeta } from "@/lib/types";
+import {
+  membershipStatuses,
+  type AdminMembership,
+  type MembershipStatus,
+  type PaginationMeta,
+} from "@/lib/types";
 
 export const csaCustomerPath = "/csa-customers";
 
 export function readCsaCustomerListContext(params: Pick<URLSearchParams, "get">) {
   const page = Number(params.get("page"));
+  const status: MembershipStatus | "" =
+    membershipStatuses.find((value) => value === params.get("membership_status")) ?? "";
   return {
     search: (params.get("search") ?? "").trim(),
-    status: membershipStatuses.find((value) => value === params.get("membership_status")) ?? "",
+    status,
     page: Number.isSafeInteger(page) && page > 0 && page <= 10_000 ? page : 1,
   };
 }

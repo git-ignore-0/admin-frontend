@@ -1,3 +1,5 @@
+import { commerceCommandVersion, COMMERCE_CONTRACT_HEADER } from "@/lib/commerce-contract";
+import { isCommerceSaleMode, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import { isoDateToAdminInput } from "@/lib/admin-date";
 import { requirePaginatedList, requireResponseEntity } from "@/lib/api-response";
 import { requireCreationReceipt } from "@/lib/creation-receipt";
@@ -209,6 +211,7 @@ function timestamp(value: unknown): value is string {
 function requireAvailableFarmProduct(data: AvailableFarmProduct) {
   requireResponseEntity(data);
   if (
+    !isCommerceSaleMode(data.sale_mode) ||
     !uuid(data.id) ||
     ![data.sku, data.name_vi, data.name_en, data.unit_label_vi, data.unit_label_en].every(
       nonempty,
@@ -284,10 +287,23 @@ export function parseFarmSourceBlocker(value: unknown): FarmSourceBlocker | unde
   }
   if (code === "farm_product_supply_shortfall") {
     if (!isApiObject(context)) return undefined;
-    const { required_units, remaining_units, shortfall_units } = context;
-    if (!integer(required_units, 1) || !integer(remaining_units) || !integer(shortfall_units, 1))
+    const { required_units, remaining_units, shortfall_units, sale_mode } = context;
+    if (
+      !integer(required_units, 1) ||
+      !integer(remaining_units) ||
+      !integer(shortfall_units, 1) ||
+      (sale_mode !== undefined && !isCommerceSaleMode(sale_mode))
+    )
       return undefined;
-    return { code, context: { required_units, remaining_units, shortfall_units } };
+    return {
+      code,
+      context: {
+        required_units,
+        remaining_units,
+        shortfall_units,
+        ...(sale_mode === undefined ? {} : { sale_mode }),
+      },
+    };
   }
   if (context === undefined) return { code };
   if (
@@ -327,6 +343,7 @@ function requireSourceHistory(data: FarmProductHistoryEntry, farmId: string, pro
   if (
     !uuid(data.id) ||
     !farmProductHistoryActions.includes(data.action) ||
+    !isCommerceSaleMode(data.sale_mode) ||
     !timestamp(data.created_at) ||
     !(
       data.actor === null ||
@@ -360,6 +377,7 @@ function requireSourceHistory(data: FarmProductHistoryEntry, farmId: string, pro
 function requireStockBatch(data: FarmStockBatch, linkId?: string, batchId?: string) {
   requireResponseEntity(data);
   if (
+    !isCommerceSaleMode(data.sale_mode) ||
     !uuid(data.id, batchId) ||
     !uuid(data.farm_product_id, linkId) ||
     !day(data.start_date) ||
@@ -488,7 +506,7 @@ export function listFarmProductHistory(
   );
 }
 
-type SourceRevision = Pick<FarmProduct, "id" | "version" | "supply_generation">;
+type SourceRevision = Pick<FarmProduct, "id" | "version" | "supply_generation" | "sale_mode">;
 
 function expectedSource(source: SourceRevision) {
   return { expected_link_id: source.id, expected_version: source.version };
@@ -739,6 +757,7 @@ export function listFarmStockBatches(
       )
         throw invalidApiResponse();
       if (
+        (source.sale_mode !== undefined && data.sale_mode !== source.sale_mode) ||
         data.supply_generation > source.supply_generation ||
         data.is_historical !==
           (source.supply_status === "removed" ||
@@ -757,6 +776,7 @@ function validateBatchMutation(
   values?: Partial<StockBatchInput>,
 ) {
   if (
+    (source.sale_mode !== undefined && data.sale_mode !== source.sale_mode) ||
     data.version !== version ||
     data.supply_generation !== source.supply_generation ||
     data.is_historical ||
@@ -766,7 +786,7 @@ function validateBatchMutation(
     throw invalidApiResponse();
 }
 
-const stockInputFields = ["start_date", "end_date", "quantity_units"] as const;
+const stockInputFields = ["start_date", "end_date", "quantity_units", "sale_mode"] as const;
 
 export function updateFarmStockBatch(
   farmId: string,
@@ -858,6 +878,7 @@ export type FarmBulkIntent = Readonly<{
       expected_link_id: string;
       expected_version: number;
       quantity_units: number;
+      sale_mode?: CommerceSaleMode;
     }>
   >;
 }>;
@@ -896,6 +917,7 @@ function requireBulkReceipt(
 export function postFarmBulkSupply(farmId: string, intent: FarmBulkIntent) {
   return apiEnvelope<unknown>(bulkSupplyPath(farmId), {
     method: "POST",
+    headers: { [COMMERCE_CONTRACT_HEADER]: commerceCommandVersion(intent.items) },
     body: JSON.stringify(intent),
   }).then((payload) => requireBulkReceipt(payload, farmId, intent, false));
 }

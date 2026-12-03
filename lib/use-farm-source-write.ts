@@ -72,7 +72,8 @@ function batchMatchesInput(batch: FarmStockBatch, input: StockBatchInput | undef
     input &&
     batch.start_date === input.start_date &&
     batch.end_date === input.end_date &&
-    batch.quantity_units === input.quantity_units,
+    batch.quantity_units === input.quantity_units &&
+    (input.sale_mode === undefined || batch.sale_mode === input.sale_mode),
   );
 }
 

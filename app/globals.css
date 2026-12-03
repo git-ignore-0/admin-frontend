@@ -256,21 +256,12 @@
 .payment-plan-type-row > .field-error {
   grid-column: 2;
 }
-.payment-plan-total-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 12px;
-}
 .payment-plan-total-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem);
   align-items: center;
   gap: 12px;
   min-width: 0;
-}
-.payment-plan-total-field .field-error {
-  grid-column: 2;
 }
 .payment-plan-type-choices {
   display: flex;
@@ -327,7 +318,6 @@
 .payment-plan-preview .detail-list {
   margin: 0;
 }
-.payment-plan-unit,
 .payment-plan-comparison {
   color: var(--text-muted);
 }
@@ -409,13 +399,8 @@
   }
 }
 @media (max-width: 600px) {
-  .payment-plan-total-row,
   .payment-plan-total-field {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .payment-plan-total-field .field-error {
-    grid-column: 1;
   }
 
   .payment-plan-schedule-row {

@@ -1,5 +1,7 @@
 "use client";
 
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
+
 import {
   Alert,
   Box,
@@ -32,7 +34,7 @@ import { listStoreProducts } from "@/lib/commerce-api";
 import { formatDecimalInput } from "@/lib/numeric-input";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { MAX_ORDER_LINES, storeOrderProductName } from "@/lib/store-order-draft";
-import { formatStoreMoney } from "@/lib/store-orders";
+import { formatCommercePrice } from "@/lib/commerce-quantity";
 import type { StoreProduct } from "@/lib/types";
 
 const pickerCopy = {
@@ -320,11 +322,12 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
                       </Stack>
                     </Table.Td>
                     <Table.Td style={{ overflowWrap: "anywhere" }}>
-                      {formatDecimalInput(product.unit_size)}{" "}
-                      {locale === "vi" ? product.unit_label_vi : product.unit_label_en}
+                      {product.sale_mode === "weight"
+                        ? commerceWeightCopy(locale).weight
+                        : `${formatDecimalInput(product.unit_size)} ${locale === "vi" ? product.unit_label_vi : product.unit_label_en}`}
                     </Table.Td>
                     <Table.Td ta="right">
-                      {formatStoreMoney(product.retail_price_vnd, locale)}
+                      {formatCommercePrice(product.retail_price_vnd, locale, product.sale_mode)}
                     </Table.Td>
                   </Table.Tr>
                 );

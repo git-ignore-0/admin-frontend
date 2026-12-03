@@ -181,7 +181,7 @@ function CustomerDetailView({ userId, intercepted }: { userId: string; intercept
           </Accordion.Item>
         </Accordion>
       </Paper>
-      <Section compactTitle title={t.users.details}>
+      <Section compactTitle title={t.memberships.customerDetails}>
         <RecordDetailFields>
           <RecordDetailField label={t.users.shippingAddress.title}>
             {address ? (

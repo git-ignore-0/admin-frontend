@@ -1,5 +1,8 @@
 "use client";
 
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
+
+import { formatCommercePrice, formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { Box, CheckIcon, Divider, Group, Skeleton, Stack, Text, Title } from "@mantine/core";
 import { useId } from "react";
 
@@ -32,6 +35,7 @@ function SourceSnapshot({
   allocations: StoreOrderAllocation[];
   quantityLabel: string;
 }) {
+  const { locale } = useAdminI18n();
   const byFarm = new Map<string, StoreOrderAllocation[]>();
   for (const row of allocations) {
     const farmId = row.farm_id.toLowerCase();
@@ -54,7 +58,10 @@ function SourceSnapshot({
               </Text>
               {allocations.length > 1 && (
                 <Text size="sm" c="dimmed" className={styles.numeric}>
-                  {quantityLabel.replace("{count}", String(row.quantity))}
+                  {quantityLabel.replace(
+                    "{count}",
+                    formatCommerceQuantity(row.quantity, row.sale_mode, locale),
+                  )}
                 </Text>
               )}
             </Group>
@@ -81,7 +88,10 @@ function SupplyingFarmSelect({
   const options = new Map(
     selection.line.farms.map((farm) => {
       const value = farm.farm_id.toLowerCase();
-      const stock = c.farmStock.replace("{count}", String(farm.available_quantity));
+      const stock = c.farmStock.replace(
+        "{count}",
+        formatCommerceQuantity(farm.available_quantity, selection.line.sale_mode, locale),
+      );
       return [
         value,
         {
@@ -197,8 +207,10 @@ export function StoreOrderProducts({ order, farms }: StoreOrderProductsProps) {
                             {line.name}
                           </Text>
                           <Text size="sm" c="dimmed">
-                            <span id={skuLabelId}>{line.sku}</span> · {line.unit_size}{" "}
-                            {line.unit_label}
+                            <span id={skuLabelId}>{line.sku}</span> ·{" "}
+                            {line.sale_mode === "weight"
+                              ? commerceWeightCopy(locale).weight
+                              : `${line.unit_size} ${line.unit_label}`}
                           </Text>
                         </Stack>
                         <Stack
@@ -213,7 +225,8 @@ export function StoreOrderProducts({ order, farms }: StoreOrderProductsProps) {
                             {formatStoreMoney(line.cash_subtotal_vnd, locale)}
                           </Text>
                           <Text size="sm" c="dimmed">
-                            {line.quantity} × {formatStoreMoney(line.unit_price_vnd, locale)}
+                            {formatCommerceQuantity(line.quantity, line.sale_mode, locale)} ×{" "}
+                            {formatCommercePrice(line.unit_price_vnd, locale, line.sale_mode)}
                           </Text>
                           {hasQuota && (
                             <Text size="sm" c="dimmed">

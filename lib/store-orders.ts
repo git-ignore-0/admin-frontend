@@ -3,6 +3,11 @@ import { requirePaginatedList } from "@/lib/api-response";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { api, apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
+import {
+  commerceLineSubtotalVnd,
+  commercePriceBasis,
+  isCommerceSaleMode,
+} from "@/lib/commerce-quantity";
 import { csaRoundStatuses } from "@/lib/csa-rounds";
 import type {
   PaginationMeta,
@@ -14,7 +19,6 @@ import type {
   StorePaymentStatus,
   StoreSourceLine,
 } from "@/lib/types";
-import type { AdminLocale } from "@/lib/admin-i18n";
 
 export type StoreOrderQuery = {
   userId?: string;
@@ -179,7 +183,8 @@ export async function listStoreOrders(query: StoreOrderQuery = {}, signal?: Abor
     undefined,
     query.page ?? 1,
   );
-  if (!payload.data.every(hasStoreOrderSummary)) throw invalidApiResponse();
+  if (!payload.data.every((order) => hasStoreOrderSummary(order) && hasOrderLines(order.lines)))
+    throw invalidApiResponse();
   return payload;
 }
 
@@ -224,8 +229,21 @@ function hasOrderLine(value: unknown): value is StoreOrder["lines"][number] {
     (value.quota_cost === null ||
       (typeof value.quota_cost === "number" && Number.isFinite(value.quota_cost))) &&
     typeof value.quota_units === "number" &&
-    Number.isFinite(value.quota_units)
+    Number.isFinite(value.quota_units) &&
+    isCommerceSaleMode(value.sale_mode) &&
+    value.price_basis_quantity === commercePriceBasis(value.sale_mode) &&
+    isVnd(value.unit_price_vnd) &&
+    isVnd(value.cash_subtotal_vnd) &&
+    value.cash_quantity + value.quota_quantity === value.quantity &&
+    BigInt(value.cash_subtotal_vnd) ===
+      commerceLineSubtotalVnd(value.sale_mode, value.cash_quantity, BigInt(value.unit_price_vnd)) &&
+    (value.sale_mode !== "weight" ||
+      (value.quota_quantity === 0 && value.quota_group_id === null && value.quota_units === 0))
   );
+}
+
+function hasOrderLines(value: unknown) {
+  return Array.isArray(value) && value.every(hasOrderLine);
 }
 
 function hasOrderCSA(value: unknown, orderId: string) {
@@ -279,7 +297,8 @@ function hasSourceLines(value: unknown, orderLines: StoreOrder["lines"]) {
     if (
       !line ||
       line.product_id.toLowerCase() !== row.product_id.toLowerCase() ||
-      line.quantity !== row.required_quantity
+      line.quantity !== row.required_quantity ||
+      line.sale_mode !== row.sale_mode
     )
       return false;
     lines.delete(id);
@@ -353,13 +372,12 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
         !optionalText(order.shipping_benefit.delivery_date) ||
         !optionalText(order.shipping_benefit.delivery_at))) ||
     (order.csa !== undefined && !hasOrderCSA(order.csa, orderId)) ||
-    !Array.isArray(order.lines) ||
-    !order.lines.every(hasOrderLine)
+    !hasOrderLines(order.lines)
   )
     throw invalidApiResponse();
 
-  const lines = new Map(order.lines.map((line) => [line.id, line.product_id]));
-  const products = new Set(lines.values());
+  const lines = new Map(order.lines.map((line) => [line.id, line]));
+  const products = new Set(order.lines.map((line) => line.product_id));
   function stockRow(value: unknown): value is Record<string, unknown> {
     return (
       isApiObject(value) &&
@@ -372,7 +390,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     return (
       stockRow(value) &&
       isUuid(value.product_id) &&
-      value.product_id === lines.get(String(value.line_id)) &&
+      value.product_id === lines.get(String(value.line_id))?.product_id &&
       isUuid(value.farm_id) &&
       stringFields(value, ["farm_name", "start_date", "end_date"])
     );
@@ -386,6 +404,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
       (row) =>
         batchRow(row) &&
         isUuid(row.id) &&
+        row.sale_mode === lines.get(row.line_id)?.sale_mode &&
         count(row.quantity) &&
         row.quantity > 0 &&
         count(row.restocked_quantity) &&
@@ -540,14 +559,7 @@ export function reflectsStoreOrderAction(
   }
 }
 
-export function formatStoreMoney(value: string, locale: AdminLocale) {
-  const amount = /^\d+$/u.test(value) ? BigInt(value) : 0n;
-  return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US", {
-    style: "currency",
-    currency: "VND",
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
+export { formatCommerceMoney as formatStoreMoney } from "@/lib/commerce-quantity";
 
 export function storeDeadlineRemainingMs(
   order: Pick<StoreOrder, "expires_at" | "server_time">,
@@ -691,38 +703,6 @@ export function parseStoreQuantity(raw: string, min: number, max = MAX_STORE_QUA
     quantity <= Math.min(max, MAX_STORE_QUANTITY)
     ? quantity
     : null;
-}
-
-export function storeQuantityDisplayValue(raw: string) {
-  return raw.replace(/[\r\n]/gu, "");
-}
-
-export function storeQuantityPasteReplacement(
-  input: HTMLInputElement,
-  pasted: string,
-  raw: string,
-) {
-  const { value, selectionStart, selectionEnd } = input;
-  const replacement =
-    value.slice(0, selectionStart ?? 0) + pasted + value.slice(selectionEnd ?? value.length);
-  // Preserve rejected clipboard data and let a valid replacement repair an unchanged display.
-  return nonAsciiDigit.test(pasted) ||
-    replacement.length > maxStoreQuantityDigits ||
-    (raw !== value && replacement === value)
-    ? replacement
-    : null;
-}
-
-export function storeQuantityInputValue(input: HTMLInputElement, nativeEvent: Event) {
-  if (nativeEvent instanceof InputEvent && nativeEvent.data && /[\r\n]/u.test(nativeEvent.data)) {
-    // The text input strips line breaks; retain them from the actual edit operation.
-    const end = input.selectionEnd ?? input.value.length;
-    const length = storeQuantityDisplayValue(nativeEvent.data).length;
-    return (
-      input.value.slice(0, Math.max(0, end - length)) + nativeEvent.data + input.value.slice(end)
-    );
-  }
-  return input.value;
 }
 
 function stableValue(value: unknown): unknown {

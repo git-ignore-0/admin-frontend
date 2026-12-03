@@ -1,3 +1,8 @@
+import {
+  COMMERCE_CONTRACT_HEADER,
+  usesCommerceContract,
+  validCommerceContract,
+} from "@/lib/commerce-contract";
 import { NextRequest, NextResponse } from "next/server";
 
 import {
@@ -336,6 +341,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   if (!isAllowedBackendRequest(request.method, path) || invalidBackendQuery(request, path)) {
     return jsonError("backend_route_not_allowed", 404);
   }
+  const commerceContract = request.headers.get(COMMERCE_CONTRACT_HEADER);
+  if (usesCommerceContract(path) && !validCommerceContract(commerceContract)) {
+    return jsonError("invalid_commerce_contract", 400);
+  }
   if (request.signal.aborted) return clientClosed();
   if (session.expiresAt < Date.now() + 30_000) {
     try {
@@ -368,6 +377,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const target = buildBackendTarget(authOrigin(), path, request.nextUrl.search);
   const headers = new Headers();
   headers.set("Authorization", `Bearer ${session.accessToken}`);
+  if (commerceContract && usesCommerceContract(path))
+    headers.set(COMMERCE_CONTRACT_HEADER, commerceContract);
   const acceptLanguage = request.headers.get("accept-language");
   if (acceptLanguage) headers.set("Accept-Language", acceptLanguage);
   const contentType = request.headers.get("content-type");

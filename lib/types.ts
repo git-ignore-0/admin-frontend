@@ -1,3 +1,4 @@
+import type { CommerceSaleMode } from "@/lib/commerce-quantity";
 export type Locale = "vi" | "en";
 
 export type Dashboard = {
@@ -57,6 +58,11 @@ export type ProductCapabilities = {
 };
 
 export type StoreProduct = {
+  price_basis_quantity?: number;
+  min_order_quantity?: number;
+  max_order_quantity?: number;
+  available_quantity?: number;
+  sale_mode?: CommerceSaleMode;
   id: string;
   category_id: string;
   category_slug: string;
@@ -671,6 +677,7 @@ export const farmSupplyFilters = [...farmSupplyStatuses, "all"] as const;
 export type FarmSupplyFilter = (typeof farmSupplyFilters)[number];
 
 export type FarmProduct = {
+  sale_mode?: CommerceSaleMode;
   id: string;
   farm_id: string;
   product_id: string;
@@ -697,7 +704,14 @@ export type FarmProduct = {
 
 export type AvailableFarmProduct = Pick<
   FarmProduct,
-  "id" | "sku" | "name_vi" | "name_en" | "unit_size" | "unit_label_vi" | "unit_label_en"
+  | "id"
+  | "sku"
+  | "name_vi"
+  | "name_en"
+  | "unit_size"
+  | "unit_label_vi"
+  | "unit_label_en"
+  | "sale_mode"
 >;
 
 export type LinkableFarmProduct = AvailableFarmProduct &
@@ -709,11 +723,18 @@ export type LinkableFarmProduct = AvailableFarmProduct &
       }
   );
 
+export type FarmSupplyShortfall = {
+  required_units: number;
+  remaining_units: number;
+  shortfall_units: number;
+  sale_mode?: CommerceSaleMode;
+};
+
 export type FarmSourceBlocker = {
   code: string;
   context?:
     | { orders: Array<{ id: string; reference_code: string }>; has_more: boolean }
-    | { required_units: number; remaining_units: number; shortfall_units: number }
+    | FarmSupplyShortfall
     | { source_id: string; version: number };
 };
 
@@ -735,6 +756,7 @@ export const farmProductHistoryActions = [
 ] as const;
 
 export type FarmProductHistoryEntry = {
+  sale_mode?: CommerceSaleMode;
   id: string;
   action: (typeof farmProductHistoryActions)[number];
   created_at: string;
@@ -756,6 +778,7 @@ export const stockBatchStatuses = ["upcoming", "active", "expired", "cancelled"]
 export type StockBatchStatus = (typeof stockBatchStatuses)[number];
 
 export type FarmStockBatch = {
+  sale_mode?: CommerceSaleMode;
   id: string;
   farm_product_id: string;
   start_date: string;
@@ -773,7 +796,10 @@ export type FarmStockBatch = {
   updated_at: string;
 };
 
-export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "quantity_units">;
+export type StockBatchInput = Pick<
+  FarmStockBatch,
+  "start_date" | "end_date" | "quantity_units" | "sale_mode"
+>;
 
 export type StoreOrderStatus =
   | "payment_pending"
@@ -789,6 +815,8 @@ export type StorePaymentStatus =
 export type StoreOrderSort = "created_desc" | "created_asc" | "deadline_asc" | "total_desc";
 
 export type StoreOrderLine = {
+  price_basis_quantity?: number;
+  sale_mode?: CommerceSaleMode;
   id: string;
   product_id: string;
   sku: string;
@@ -826,6 +854,7 @@ export type StoreSourceFarm = {
 };
 
 export type StoreSourceLine = {
+  sale_mode?: CommerceSaleMode;
   line_id: string;
   product_id: string;
   required_quantity: number;
@@ -841,6 +870,7 @@ export type StoreOrderAllocationDraft = {
 };
 
 export type StoreOrderAllocation = StoreOrderAllocationDraft & {
+  sale_mode?: CommerceSaleMode;
   id: string;
   product_id: string;
   farm_id: string;

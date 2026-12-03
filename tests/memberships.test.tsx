@@ -444,14 +444,20 @@ describe("CSA package price options", () => {
     await fillBilingualNames();
 
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    const duration = screen.getByLabelText("Months *");
+    fireEvent.change(duration, { target: { value: "1x2" } });
+    expect(duration).toHaveValue("6");
     const monthly = screen.getByLabelText("Monthly price *");
     expect(monthly).toHaveAttribute("maxLength", "19");
     expect(screen.queryByLabelText("Sort order")).not.toBeInTheDocument();
     fireEvent.focus(monthly);
     fireEvent.change(monthly, { target: { value: "750000" } });
     expect(monthly).toHaveValue("750000");
+    fireEvent.change(monthly, { target: { value: "-850000" } });
+    expect(monthly).toHaveValue("750000");
+    expect(monthly).not.toBeInvalid();
     fireEvent.blur(monthly);
-    expect(monthly).toHaveValue("₫750,000");
+    expect(monthly).toHaveValue("750.000");
     expect(screen.getByText("₫4,500,000")).toBeInTheDocument();
     selectOption(screen.getByRole("combobox", { name: "CSA quota group 1" }), product.id);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

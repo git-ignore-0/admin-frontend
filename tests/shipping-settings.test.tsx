@@ -198,7 +198,17 @@ describe("shipping area settings", () => {
     fireEvent.click(within(inherited).getByRole("checkbox"));
 
     const custom = screen.getByRole("row", { name: /Phường Tuy Hoà/ });
-    fireEvent.change(within(custom).getByRole("textbox"), { target: { value: "25000" } });
+    const defaultFee = screen.getByRole("textbox", { name: "Giá mặc định" });
+    const wardFee = within(custom).getByRole<HTMLInputElement>("textbox");
+    expect(defaultFee).toHaveValue("30.000");
+    fireEvent.focus(wardFee);
+    wardFee.select();
+    fireEvent.paste(wardFee, { clipboardData: { getData: () => "25.000" } });
+    expect(fireEvent.paste(wardFee, { clipboardData: { getData: () => "abc" } })).toBe(false);
+    expect(wardFee).toHaveValue("25000");
+    expect(wardFee).not.toBeInvalid();
+    fireEvent.blur(wardFee);
+    expect(wardFee).toHaveValue("25.000");
     fireEvent.click(screen.getByRole("button", { name: "Lưu cấu hình" }));
 
     await waitFor(() =>
@@ -269,14 +279,14 @@ describe("shipping area settings", () => {
     });
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Mở Đắk Lắk" }));
-    await screen.findByDisplayValue("30000");
+    await screen.findByDisplayValue("30.000");
     fireEvent.click(screen.getByRole("button", { name: "Lưu cấu hình" }));
     fireEvent.click(screen.getByRole("button", { name: "Mở Hồ Chí Minh" }));
-    expect(await screen.findByDisplayValue("45000")).toBeVisible();
+    expect(await screen.findByDisplayValue("45.000")).toBeVisible();
 
     await act(async () => resolveSave(settings));
 
-    expect(screen.getByDisplayValue("45000")).toBeVisible();
-    expect(screen.queryByDisplayValue("30000")).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("45.000")).toBeVisible();
+    expect(screen.queryByDisplayValue("30.000")).not.toBeInTheDocument();
   });
 });

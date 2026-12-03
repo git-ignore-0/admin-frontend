@@ -374,6 +374,7 @@ describe("Store order detail", () => {
           quantity: 3,
           restocked_quantity: 1,
           restock_remaining_quantity: 2,
+          sale_mode: "unit",
           restock_eligible: true,
           restock_unavailable_reason: null,
         },

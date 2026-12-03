@@ -1,4 +1,6 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
+import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
+import type { FarmSupplyShortfall } from "@/lib/types";
 
 const copy = {
   vi: {
@@ -52,6 +54,8 @@ const copy = {
     moreOrders: "Còn đơn hàng chưa hoàn tất khác.",
     supplyShortfall:
       "Đơn hàng và lựa chọn CSA đang giữ {required} đơn vị. Các trang trại còn lại đáp ứng {remaining} đơn vị. Cần thêm {shortfall} đơn vị trước khi gỡ.",
+    weightSupplyShortfall:
+      "Đơn hàng đang giữ {required}. Các trang trại còn lại đáp ứng {remaining}. Cần thêm {shortfall} trước khi gỡ.",
     supplyShortfallUnavailable: "Các trang trại còn lại chưa đủ nguồn cung để gỡ sản phẩm này.",
     actionUnavailable: "Chưa thể thực hiện thao tác này. Hãy kiểm tra lại nguồn cung.",
     readdNotSelling: "Chỉ có thể thêm lại khi sản phẩm đang bán.",
@@ -306,6 +310,8 @@ const copy = {
     moreOrders: "There are more unfinished orders.",
     supplyShortfall:
       "Orders and CSA selections are holding {required} units. Other farms can cover {remaining} units. Add {shortfall} units before removing this source.",
+    weightSupplyShortfall:
+      "Orders are holding {required}. Other farms can cover {remaining}. Add {shortfall} before removing this source.",
     supplyShortfallUnavailable:
       "The remaining farms cannot cover the supply needed to remove this product.",
     actionUnavailable: "This action is unavailable. Check the product source again.",
@@ -514,4 +520,18 @@ const copy = {
 
 export function farmsCopy(locale: AdminLocale) {
   return copy[locale];
+}
+
+export function formatFarmSupplyShortfall(
+  context: FarmSupplyShortfall,
+  locale: AdminLocale,
+  sourceSaleMode?: CommerceSaleMode,
+) {
+  const saleMode = context.sale_mode ?? sourceSaleMode;
+  const c = farmsCopy(locale);
+  const quantity = (value: number) => formatCommerceQuantity(value, saleMode, locale);
+  return (saleMode === "weight" ? c.weightSupplyShortfall : c.supplyShortfall)
+    .replace("{required}", quantity(context.required_units))
+    .replace("{remaining}", quantity(context.remaining_units))
+    .replace("{shortfall}", quantity(context.shortfall_units));
 }

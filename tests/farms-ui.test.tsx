@@ -788,9 +788,10 @@ it("selects a date from the Foundation calendar and closes an open calendar duri
   fireEvent.click(await screen.findByRole("button", { name: "Edit supply batch" }));
   const dialog = within(screen.getByRole("dialog", { name: "Edit supply batch" }));
   expect(dialog.getByText("Selling unit")).toBeVisible();
-  expect(
-    dialog.getByRole("spinbutton", { name: "Number of selling units" }),
-  ).toHaveAccessibleDescription(
+  const quantity = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Number of selling units",
+  });
+  expect(quantity).toHaveAccessibleDescription(
     "For example, enter 3 for a total of 1.5 kg when the selling unit is 500 g.",
   );
   const start = dialog.getByRole("textbox", { name: "Start date" });
@@ -805,6 +806,14 @@ it("selects a date from the Foundation calendar and closes an open calendar duri
   expect(screen.getByRole("dialog", { name: "Edit supply batch" })).toBeVisible();
   expect(calendar).toHaveAttribute("aria-expanded", "false");
   expect(calendar).toHaveFocus();
+
+  const savedQuantity = quantity.value;
+  fireEvent.change(quantity, { target: { value: "1e3" } });
+  expect(quantity).toHaveValue(savedQuantity);
+  expect(quantity).toBeInvalid();
+  quantity.select();
+  fireEvent.paste(quantity, { clipboardData: { getData: () => savedQuantity } });
+  expect(quantity).not.toBeInvalid();
 
   fireEvent.click(calendar);
   fireEvent.click(await screen.findByRole("button", { name: "4 November 2026" }));
@@ -892,7 +901,7 @@ it("enforces existing batch boundaries for stopped inventory and reports a reser
     },
     expect.objectContaining({ id: "link-1", version: 2 }),
   );
-  expect(quantity).toHaveValue(8);
+  expect(quantity).toHaveValue("8");
   fireEvent.click(edit.getByRole("button", { name: "Hủy" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Hủy đợt cung cấp" }));
@@ -3164,6 +3173,50 @@ it("uses server-provided supply shortfall quantities for the matched product", a
   expect(await dialog.findByText("No products were removed.")).toBeVisible();
   expect(dialog.getByText(/Water spinach.*RAU-01/)).toBeVisible();
   expect(dialog.getByText(/holding 17 units.*cover 6 units.*Add 11 units/)).toBeVisible();
+});
+
+it("shows Core's weight shortfall in localized kilograms when removing products", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  mocks.bulkRemove.mockRejectedValueOnce(
+    fail("farm_product_supply_shortfall", 409, {
+      item_index: 0,
+      product_id: "product-1",
+      required_units: 1750,
+      remaining_units: 1250,
+      shortfall_units: 500,
+      sale_mode: "weight",
+    }),
+  );
+  view(<FarmProducts farm={farm} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Chọn Rau muống (RAU-01)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Gỡ sản phẩm (1)" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Gỡ sản phẩm" }));
+  expect(
+    await dialog.findByText(/đang giữ 1,75 kg.*đáp ứng 1,25 kg.*Cần thêm 0,5 kg/),
+  ).toBeVisible();
+});
+
+it("uses the shortfall fallback when Core sends an invalid sale mode", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  mocks.bulkRemove.mockRejectedValueOnce(
+    fail("farm_product_supply_shortfall", 409, {
+      item_index: 0,
+      product_id: "product-1",
+      required_units: 1750,
+      remaining_units: 1250,
+      shortfall_units: 500,
+      sale_mode: "grams",
+    }),
+  );
+  view(<FarmProducts farm={farm} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Chọn Rau muống (RAU-01)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Gỡ sản phẩm (1)" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Gỡ sản phẩm" }));
+  expect(
+    await dialog.findByText("Các trang trại còn lại chưa đủ nguồn cung để gỡ sản phẩm này."),
+  ).toBeVisible();
 });
 
 it.each(["post", "receipt"])(

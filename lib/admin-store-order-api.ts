@@ -1,3 +1,10 @@
+import { commerceCommandVersion, COMMERCE_CONTRACT_HEADER } from "@/lib/commerce-contract";
+import {
+  commerceLineSubtotalVnd,
+  commerceOrderLimit,
+  commercePriceBasis,
+  type CommerceSaleMode,
+} from "@/lib/commerce-quantity";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import { MAX_ORDER_LINES, PROVINCE_CODE, UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { api, apiEnvelope } from "@/lib/client-api";
@@ -7,7 +14,7 @@ import { parseNonNegativeBigInteger } from "@/lib/numeric-input";
 import { normalizeVietnamPhone } from "@/lib/phone-number";
 
 export { MAX_ORDER_LINES };
-export const MAX_ORDER_QUANTITY = 999;
+export { MAX_ORDER_QUANTITY } from "@/lib/commerce-quantity";
 export const MAX_ORDER_AMOUNT = BigInt(Number.MAX_SAFE_INTEGER);
 
 export type StoreOrderKind = "new" | "historical";
@@ -20,7 +27,7 @@ export type StoreOrderGuest = {
   address: string;
 };
 
-type StoreOrderLineInput = { product_id: string; quantity: number };
+type StoreOrderLineInput = { product_id: string; quantity: number; sale_mode?: CommerceSaleMode };
 type StoreOrderMoneyInput = string | number;
 
 export type StoreOrderQuoteInput = {
@@ -47,6 +54,7 @@ export type StoreOrderCreateInput = StoreOrderQuoteInput & {
 };
 
 type StoreOrderQuoteLine = StoreOrderLineInput & {
+  price_basis_quantity?: number;
   name: string;
   sku: string;
   unit_size: string;
@@ -122,7 +130,16 @@ function matchesRequestedAmount(response: string, requested: StoreOrderMoneyInpu
 }
 
 function requireQuoteLine(value: unknown, requested: StoreOrderQuoteInput["lines"][number]) {
-  if (!isApiObject(value) || Object.keys(value).length !== 9) throw invalidApiResponse();
+  const mode = requested.sale_mode;
+  const basis = commercePriceBasis(mode);
+  if (
+    !isApiObject(value) ||
+    Object.keys(value).length !== (mode ? 11 : 9) ||
+    value.sale_mode !== mode ||
+    value.price_basis_quantity !== (mode ? basis : undefined)
+  ) {
+    throw invalidApiResponse();
+  }
   const { product_id, quantity, available_quantity, name, sku, unit_size, unit_label } = value;
   if (
     typeof name !== "string" ||
@@ -138,14 +155,14 @@ function requireQuoteLine(value: unknown, requested: StoreOrderQuoteInput["lines
     typeof quantity !== "number" ||
     !Number.isInteger(quantity) ||
     quantity < 1 ||
-    quantity > MAX_ORDER_QUANTITY ||
+    quantity > commerceOrderLimit(mode) ||
     quantity !== requested.quantity
   ) {
     throw invalidApiResponse();
   }
   const unit_price_vnd = requireQuoteAmount(value.unit_price_vnd);
   const subtotal_vnd = requireQuoteAmount(value.subtotal_vnd);
-  if (BigInt(unit_price_vnd) * BigInt(quantity) !== BigInt(subtotal_vnd))
+  if (commerceLineSubtotalVnd(mode, quantity, BigInt(unit_price_vnd)) !== BigInt(subtotal_vnd))
     throw invalidApiResponse();
   if (requested.unit_price_vnd !== undefined) {
     if (
@@ -163,6 +180,7 @@ function requireQuoteLine(value: unknown, requested: StoreOrderQuoteInput["lines
   }
   return {
     product_id,
+    ...(mode && { sale_mode: mode, price_basis_quantity: basis }),
     name,
     sku,
     unit_size,
@@ -234,9 +252,14 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
   };
 }
 
+function storeOrderCommandHeaders(payload: StoreOrderQuoteInput) {
+  return { [COMMERCE_CONTRACT_HEADER]: commerceCommandVersion(payload.lines) };
+}
+
 export async function quoteAdminStoreOrder(payload: StoreOrderQuoteInput, signal?: AbortSignal) {
   const quote = await api<unknown>(`${storeOrdersPath}/quote`, {
     method: "POST",
+    headers: storeOrderCommandHeaders(payload),
     body: JSON.stringify(payload),
     signal,
   });
@@ -258,7 +281,7 @@ export async function createAdminStoreOrder(
 ) {
   const { data, meta } = await apiEnvelope<unknown>(
     storeOrdersPath,
-    { method: "POST", body: JSON.stringify(payload) },
+    { method: "POST", headers: storeOrderCommandHeaders(payload), body: JSON.stringify(payload) },
     { allowMissingData: true, shouldRedirectToLogin },
   );
   return orderFromReceipt(data, meta, payload.idempotency_key);

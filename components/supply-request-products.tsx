@@ -1,3 +1,4 @@
+import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { Stack, Table, Text } from "@mantine/core";
 
 import type { AdminLocale } from "@/lib/admin-i18n";
@@ -50,11 +51,19 @@ export function SupplyRequestProducts({
                   </Stack>
                 </Table.Td>
                 <Table.Td>
-                  {formatDecimalInput(item.unit_size)} {unit}
+                  {item.sale_mode === "weight"
+                    ? "kg"
+                    : `${formatDecimalInput(item.unit_size)} ${unit}`}
                 </Table.Td>
-                <Table.Td ta="right">{number.format(item.quantity_units)}</Table.Td>
                 <Table.Td ta="right">
-                  {formatStockQuantityTotal(item.quantity_units, item.unit_size, unit)}
+                  {item.sale_mode === "weight"
+                    ? formatCommerceQuantity(item.quantity_units, item.sale_mode, locale)
+                    : number.format(item.quantity_units)}
+                </Table.Td>
+                <Table.Td ta="right">
+                  {item.sale_mode === "weight"
+                    ? "—"
+                    : formatStockQuantityTotal(item.quantity_units, item.unit_size, unit)}
                 </Table.Td>
               </Table.Tr>
             );

@@ -42,8 +42,73 @@ afterEach(() => {
 });
 
 describe("admin backend proxy", () => {
+  it.each(["vouchers", "csa-coupons"])("forwards v2 only on the %s preview", async (resource) => {
+    const path = ["admin", resource, "preview"];
+    const url = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+    vi.stubGlobal("fetch", upstream);
+    const headers = {
+      origin: "https://admin.example.test",
+      "x-nfv-admin-request": "1",
+      "content-type": "application/json",
+      "X-NFV-Commerce-Contract": "2",
+    };
+    const body = JSON.stringify({
+      target: "store",
+      lines: [{ quantity: 535, sale_mode: "weight" }],
+    });
+    const request = pageRequest(url, { method: "POST", headers, body });
+    const response = await POST(request, { params: Promise.resolve({ path }) });
+    expect(response.status).toBe(200);
+    expect(new Headers(upstream.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe("2");
+
+    const invalid = pageRequest(url, {
+      method: "POST",
+      headers: { ...headers, "X-NFV-Commerce-Contract": "3" },
+      body,
+    });
+    expect((await POST(invalid, { params: Promise.resolve({ path }) })).status).toBe(400);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
   const membershipId = "87703641-2dce-4cac-8fc4-91e55f03e95f";
   const versionId = "77777777-7777-4777-8777-777777777777";
+
+  it.each(["1", "2", "3"])("handles Commerce contract %s on a store route", async (version) => {
+    const path = ["admin", "store-products"];
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", upstream);
+    const result = await GET(
+      pageRequest(`https://admin.example.test/api/backend/${path.join("/")}`, {
+        headers: { "X-NFV-Commerce-Contract": version },
+      }),
+      { params: Promise.resolve({ path }) },
+    );
+    if (version === "3") {
+      expect(result.status).toBe(400);
+      expect(await result.json()).toEqual({ error: "invalid_commerce_contract" });
+      expect(upstream).not.toHaveBeenCalled();
+    } else {
+      expect(result.status).toBe(200);
+      expect(new Headers(upstream.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe(
+        version,
+      );
+    }
+  });
+
+  it("strips the Commerce contract header outside Commerce routes", async () => {
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", upstream);
+    const result = await GET(
+      pageRequest("https://admin.example.test/api/backend/public/shipping-areas?locale=en", {
+        headers: { "X-NFV-Commerce-Contract": "2" },
+      }),
+      { params: Promise.resolve({ path: ["public", "shipping-areas"] }) },
+    );
+    expect(result.status).toBe(200);
+    expect(new Headers(upstream.mock.calls[0][1].headers).has("X-NFV-Commerce-Contract")).toBe(
+      false,
+    );
+  });
 
   it.each([50, 51])("checks the BFF limit for order product selections of %i", async (count) => {
     const path = ["admin", "store-products"];

@@ -98,6 +98,7 @@ it.each([true, false, undefined, "true"])(
 );
 
 const farmProduct: FarmProduct = {
+  sale_mode: "unit" as const,
   id: linkId,
   farm_id: farmId,
   product_id: productId,
@@ -121,7 +122,17 @@ const farmProduct: FarmProduct = {
   has_supply_history: true,
   next_expiry_date: "2026-11-01",
 };
+it("rejects unversioned rows in the v2 Farm source list", async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...farmProduct, sale_mode: undefined }],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+  );
+  await expect(listFarmProducts(farmId)).rejects.toThrow("invalid_response");
+});
 const stockBatch: FarmStockBatch = {
+  sale_mode: "unit" as const,
   id: batchId,
   farm_product_id: linkId,
   start_date: "2026-10-26",
@@ -158,6 +169,7 @@ const sourceCapabilities = {
 };
 const sourceDetail = { ...farmProduct, capabilities: sourceCapabilities };
 const sourceHistoryEvent = {
+  sale_mode: "unit" as const,
   id: batchId,
   action: "farm.product.lifecycle_backfill",
   created_at: "2026-10-26T00:00:00Z",
@@ -876,6 +888,7 @@ it("accepts only a bulk receipt matching the submitted farm, key and count", asy
   );
   await expect(postFarmBulkSupply(farmId, intent)).resolves.toMatchObject(result);
   expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(intent);
+  expect(new Headers(fetchMock.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe("1");
   fetchMock.mockResolvedValueOnce(
     Response.json({ data: result, meta: { idempotent_replay: true, action_receipt } }),
   );

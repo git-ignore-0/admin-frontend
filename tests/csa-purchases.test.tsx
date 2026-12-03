@@ -368,9 +368,29 @@ describe("CSA purchase request admin", () => {
       target: { value: "399999" },
     });
     expect(submit).toBeDisabled();
-    fireEvent.change(within(dialog).getByLabelText("Số tiền thực nhận"), {
-      target: { value: "400000" },
-    });
+    const amount = within(dialog).getByLabelText<HTMLInputElement>("Số tiền thực nhận");
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: "400000" } });
+    fireEvent.change(amount, { target: { value: "400000a" } });
+    expect(amount).toHaveValue("400000");
+    expect(amount).toBeInvalid();
+    expect(submit).toBeDisabled();
+    amount.select();
+    fireEvent.paste(amount, { clipboardData: { getData: () => "390.000" } });
+    expect(amount).toHaveValue("390000");
+    expect(submit).toBeDisabled();
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue("390.000");
+    expect(
+      vi.mocked(api).mock.calls.filter(([path]) => String(path).endsWith("/payments/2/confirm")),
+    ).toHaveLength(0);
+    fireEvent.focus(amount);
+    amount.select();
+    fireEvent.paste(amount, { clipboardData: { getData: () => "400,000" } });
+    expect(amount).toHaveValue("400000");
+    expect(amount).not.toBeInvalid();
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue("400.000");
     expect(submit).toBeEnabled();
     fireEvent.change(within(dialog).getByLabelText("Ghi chú"), { target: { value: "Đối soát" } });
     fireEvent.click(submit);

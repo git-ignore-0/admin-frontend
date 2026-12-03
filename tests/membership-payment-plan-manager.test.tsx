@@ -115,7 +115,7 @@ describe("membership payment-plan manager", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Payment method information")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: /^Package total value/ })).toBeVisible();
-    expect(document.querySelectorAll(".payment-plan-total-row")).toHaveLength(1);
+    expect(document.querySelectorAll(".payment-plan-total-field")).toHaveLength(1);
 
     const scheduleHead = document.querySelector(".payment-plan-schedule-head");
     expect(scheduleHead).toHaveAttribute("aria-hidden", "true");
@@ -222,7 +222,7 @@ describe("membership payment-plan manager", () => {
       screen
         .getAllByRole("textbox", { name: /^Amount per payment/ })
         .map((input) => (input as HTMLInputElement).value),
-    ).toEqual(["3000000", "3000000", ""]);
+    ).toEqual(["3.000.000", "3.000.000", ""]);
     expect(screen.getByRole("button", { name: "Save method" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove payment 3" }));
@@ -266,7 +266,9 @@ describe("membership payment-plan manager", () => {
     expect(months[0]).toHaveAttribute("aria-invalid", "true");
     expect(save).toBeDisabled();
     fireEvent.change(months[0], { target: { value: "-1" } });
-    expect(months[0]).toHaveValue("");
+    expect(months[0]).toHaveValue("0");
+    fireEvent.change(months[0], { target: { value: "1x2" } });
+    expect(months[0]).toHaveValue("0");
     expect(save).toBeDisabled();
     fireEvent.change(months[0], { target: { value: "1" } });
     expect(
@@ -326,7 +328,7 @@ describe("membership payment-plan manager", () => {
     fireEvent.change(screen.getByRole("textbox", { name: /^Package total value/ }), {
       target: { value: "400000" },
     });
-    expect(screen.getByRole("textbox", { name: /^Amount per payment/ })).toHaveValue("400000");
+    expect(screen.getByRole("textbox", { name: /^Amount per payment/ })).toHaveValue("400.000");
     expect(screen.getByRole("textbox", { name: /^Amount per payment/ })).toHaveAttribute(
       "readonly",
     );
@@ -445,8 +447,14 @@ describe("membership payment-plan manager", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add method" }));
     const total = screen.getByRole("textbox", { name: /^Package total value/ });
     const amount = screen.getByRole("textbox", { name: /^Amount per payment/ });
-    expect(total).toHaveValue("5400000");
+    expect(total).toHaveValue("5.400.000");
+    expect(amount).toHaveValue("5.400.000");
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: "1x2" } });
     expect(amount).toHaveValue("5400000");
+    expect(amount).not.toBeInvalid();
+    fireEvent.blur(amount);
+    expect(amount).toHaveValue("5.400.000");
     expect(screen.getByText("No data available")).toBeVisible();
     expect(screen.queryByText(/Save 0\.00%/)).not.toBeInTheDocument();
 
@@ -563,8 +571,8 @@ describe("membership payment-plan manager", () => {
     expect(screen.getByRole("heading", { name: "Payment methods" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Add method" }));
     const save = screen.getByRole("button", { name: "Save method" });
-    expect(screen.getByRole("textbox", { name: /^Package total value/ })).toHaveValue("1200000");
-    expect(screen.getByRole("textbox", { name: /^Amount per payment/ })).toHaveValue("1200000");
+    expect(screen.getByRole("textbox", { name: /^Package total value/ })).toHaveValue("1.200.000");
+    expect(screen.getByRole("textbox", { name: /^Amount per payment/ })).toHaveValue("1.200.000");
     expect(save).toBeEnabled();
     fireEvent.change(screen.getByRole("textbox", { name: /^Package total value/ }), {
       target: { value: "1200000" },

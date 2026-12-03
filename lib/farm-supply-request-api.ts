@@ -1,3 +1,9 @@
+import {
+  commerceCommandVersion,
+  COMMERCE_CONTRACT_HEADER,
+  usesCommerceContract,
+} from "@/lib/commerce-contract";
+import { isCommerceSaleMode, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope, firstValidationField } from "@/lib/client-api";
 import {
@@ -60,6 +66,7 @@ export type SupplySubmitPayload = {
     expected_generation: number;
     expected_product_identity: string;
     quantity_units: number;
+    sale_mode?: CommerceSaleMode;
   }[];
 };
 
@@ -119,10 +126,11 @@ function isFarm(value: unknown): value is FarmerFarm {
   );
 }
 
-function isProduct(value: unknown): value is FarmSupplyProduct {
+function isProduct(value: unknown, version: "1" | "2" = "2"): value is FarmSupplyProduct {
   return (
     isApiObject(value) &&
     uuid(value.product_id) &&
+    (version === "1" ? value.sale_mode === undefined : isCommerceSaleMode(value.sale_mode)) &&
     text(value.sku) &&
     text(value.name_vi) &&
     text(value.name_en) &&
@@ -145,11 +153,15 @@ function isFarmerProduct(value: unknown): value is FarmerProduct {
   );
 }
 
-function isItem(value: unknown): value is SupplyRequestItem {
-  return isApiObject(value) && integer(value.quantity_units, 1, 2_147_483_647) && isProduct(value);
+function isItem(value: unknown, version: "1" | "2"): value is SupplyRequestItem {
+  return (
+    isApiObject(value) &&
+    integer(value.quantity_units, 1, 2_147_483_647) &&
+    isProduct(value, version)
+  );
 }
 
-function isRequest(value: unknown): value is SupplyRequest {
+function isRequest(value: unknown, version: "1" | "2" = "2"): value is SupplyRequest {
   if (
     !isApiObject(value) ||
     !uuid(value.id) ||
@@ -162,7 +174,7 @@ function isRequest(value: unknown): value is SupplyRequest {
     !Array.isArray(value.items) ||
     value.items.length < 1 ||
     value.items.length > 50 ||
-    !value.items.every(isItem) ||
+    !value.items.every((item): item is SupplyRequestItem => isItem(item, version)) ||
     new Set(value.items.map((item) => item.product_id.toLowerCase())).size !== value.items.length
   )
     return false;
@@ -264,6 +276,9 @@ async function farmerEnvelope(
       redirect: "error",
       headers: {
         "X-Farm-Token": token,
+        ...(usesCommerceContract(["farmer", path.split("?")[0].split("/")[0]]) && {
+          [COMMERCE_CONTRACT_HEADER]: payload ? commerceCommandVersion(payload.items) : "2",
+        }),
         ...(payload ? { "Content-Type": "application/json" } : {}),
       },
       body: payload ? JSON.stringify(payload) : undefined,
@@ -341,20 +356,22 @@ export async function submitFarmerRequest(
   payload: SupplySubmitPayload,
   signal?: AbortSignal,
 ) {
+  const version = commerceCommandVersion(payload.items);
   const result = mutation(
     await farmerEnvelope(token, farmerRequestsPath, signal, payload),
-    isRequest,
+    (value): value is SupplyRequest => isRequest(value, version),
   );
-  const expected = new Map(
-    payload.items.map((item) => [item.product_id.toLowerCase(), item.quantity_units]),
-  );
+  const expected = new Map(payload.items.map((item) => [item.product_id.toLowerCase(), item]));
   if (
     result.data.start_date !== payload.start_date ||
     result.data.end_date !== payload.end_date ||
     result.data.items.length !== expected.size ||
-    result.data.items.some(
-      (item) => expected.get(item.product_id.toLowerCase()) !== item.quantity_units,
-    ) ||
+    result.data.items.some((item) => {
+      const sent = expected.get(item.product_id.toLowerCase());
+      return (
+        !sent || sent.quantity_units !== item.quantity_units || sent.sale_mode !== item.sale_mode
+      );
+    }) ||
     (!result.meta.idempotent_replay && result.data.status !== "pending")
   )
     throw invalidApiResponse();

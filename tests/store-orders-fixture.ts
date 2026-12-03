@@ -13,6 +13,7 @@ export function sourceLineFixture(
     line_id: line.id,
     product_id: line.product_id,
     required_quantity: line.quantity,
+    ...(line.sale_mode && { sale_mode: line.sale_mode }),
     assigned_farm_id: assigned,
     suggested_farm_id: suggested,
     farms,
@@ -73,6 +74,8 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
       {
         id: "22222222-2222-4222-8222-222222222222",
         product_id: "33333333-3333-4333-8333-333333333333",
+        sale_mode: "unit",
+        price_basis_quantity: 1,
         sku: "RAU-01",
         name: "Rau muống",
         unit_size: "0.5",

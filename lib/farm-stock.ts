@@ -1,5 +1,7 @@
+import type { AdminLocale } from "@/lib/admin-i18n";
+import { parseCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import { adminDateInputToIso, adminTodayIso, isoDateToAdminInput } from "@/lib/admin-date";
-import { parsePositiveInteger } from "@/lib/numeric-input";
+
 import type { ClientApiError } from "@/lib/client-error";
 import type { StockBatchInput } from "@/lib/types";
 
@@ -10,16 +12,19 @@ export type StockBatchDraft = {
   start_date: string;
   end_date: string;
   quantity: string;
+  quantityLocale?: AdminLocale;
+  quantityRejected?: boolean;
 };
 export type StockBatchFieldErrors = Partial<
   Record<
-    keyof StockBatchDraft,
+    "start_date" | "end_date" | "quantity",
     | "required"
     | "invalid_date"
     | "date_order"
     | "expired"
     | "positive_integer"
     | "integer_range"
+    | "decimal_format"
     | "stock_sold"
   >
 >;
@@ -85,15 +90,35 @@ export function validateStockBatchDates(draft: StockBatchDates, today = adminTod
 export function validateStockBatchInput(
   draft: StockBatchDraft,
   today = adminTodayIso(),
+  options: { saleMode?: CommerceSaleMode; locale: AdminLocale } = { locale: "vi" },
 ): { value: StockBatchInput | null; errors: StockBatchFieldErrors } {
   const { value: dates, errors: dateErrors } = validateStockBatchDates(draft, today);
   const errors: StockBatchFieldErrors = { ...dateErrors };
-  const quantity = parsePositiveInteger(draft.quantity);
+  if (draft.quantityRejected) {
+    errors.quantity = options.saleMode === "weight" ? "decimal_format" : "positive_integer";
+    return { value: null, errors };
+  }
+  const quantity = parseCommerceQuantity(draft.quantity, {
+    ...options,
+    locale: draft.quantityLocale ?? options.locale,
+  });
   if (quantity.error) {
-    errors.quantity = quantity.error === "integer_range" ? "integer_range" : "positive_integer";
+    errors.quantity =
+      options.saleMode === "weight"
+        ? "decimal_format"
+        : quantity.error === "integer_range"
+          ? "integer_range"
+          : "positive_integer";
   }
   return {
-    value: dates && !quantity.error ? { ...dates, quantity_units: quantity.value } : null,
+    value:
+      dates && !quantity.error
+        ? {
+            ...dates,
+            quantity_units: quantity.value,
+            ...(options.saleMode && { sale_mode: options.saleMode }),
+          }
+        : null,
     errors,
   };
 }

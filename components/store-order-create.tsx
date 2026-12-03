@@ -1,5 +1,7 @@
 "use client";
 
+import { commerceAvailableOrderMaximum, formatWeightKg } from "@/lib/commerce-quantity";
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import { Alert, Box, Button, Group, Input, Paper, Radio, Stack, Text, Title } from "@mantine/core";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -30,6 +32,8 @@ import {
   type StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
 import {
+  apiErrorContext,
+  isApiObject,
   isProtectedDataError,
   isUncertainMutationError,
   requestErrorMessage,
@@ -112,6 +116,52 @@ function quoteChangedAddress(previous: StoreOrderGuest | null, next: StoreOrderG
   );
 }
 
+function withCurrentAvailability(
+  draft: OrderDraft,
+  availability: ReadonlyMap<string, number | null>,
+): OrderDraft {
+  if (draft.kind !== "new" || !availability.size) return draft;
+  return {
+    ...draft,
+    lines: draft.lines.map((line) => {
+      const { product } = line;
+      const available = availability.get(product.id);
+      if (available == null) return line;
+      const maximum = commerceAvailableOrderMaximum(
+        available,
+        product.min_order_quantity ?? 1,
+        product.sale_mode,
+      );
+      if (product.available_quantity === available && product.max_order_quantity === maximum) {
+        return line;
+      }
+      return {
+        ...line,
+        product: { ...product, available_quantity: available, max_order_quantity: maximum },
+      };
+    }),
+  };
+}
+
+function withStockErrorAvailability(draft: OrderDraft, error: unknown): OrderDraft {
+  if (!(error instanceof Error) || draft.kind !== "new") return draft;
+  const context = apiErrorContext<unknown>(error);
+  if (
+    !isApiObject(context) ||
+    (error.message !== "store_stock_changed" &&
+      !(error.message === "store_requote_required" && context.reason === "stock_changed")) ||
+    typeof context.product_id !== "string" ||
+    typeof context.available_quantity !== "number" ||
+    !Number.isSafeInteger(context.available_quantity) ||
+    context.available_quantity < 0
+  )
+    return draft;
+  return withCurrentAvailability(
+    draft,
+    new Map([[context.product_id, context.available_quantity]]),
+  );
+}
+
 export function StoreOrderCreate() {
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
@@ -165,7 +215,7 @@ export function StoreOrderCreate() {
       router.replace(`${listPath}/${id}`);
     },
     onRejected(draft, issue) {
-      setDraft(draft);
+      setDraft(withStockErrorAvailability(draft, issue));
       setShowErrors(true);
       if (isUnsupportedAreaRejection(issue)) refreshRejectedArea(draft);
     },
@@ -183,6 +233,7 @@ export function StoreOrderCreate() {
   const day = new Date(`${today}T12:00:00+07:00`);
   const range = storeOrderDateRange(draft.kind, day);
   const preview = validateStoreOrderDraft(draft, locale, day);
+  const submitLabel = preview.exceededAvailability.size ? copy.recheckStock : c.createOrder;
   const buyer = useStoreOrderBuyer(draft.buyerType === "user" ? draft.userId : null);
   const activeReview =
     review && preview.input && JSON.stringify(preview.input) === JSON.stringify(review.input)
@@ -256,14 +307,35 @@ export function StoreOrderCreate() {
     const read = eligibilityScope.beginRead();
     const products = draft.lines.map(({ product }) => product);
     if (!products.length) return;
+    const requested = new Map(products.map((product) => [product.id, product]));
     void listStoreProducts(
       { order_kind: kind, product_ids: products.map(({ id }) => id) },
       read.signal,
     )
       .then(({ data }) => {
         if (!read.current()) return;
-        const available = new Set(data.map(({ id }) => id));
-        setUnavailableProducts(new Set(products.filter(({ id }) => !available.has(id))));
+        const available = new Map(data.map((product) => [product.id, product]));
+        const unavailable = new Set(
+          products.filter((product) => {
+            const latest = available.get(product.id);
+            return !latest || (product.sale_mode ?? "unit") !== (latest.sale_mode ?? "unit");
+          }),
+        );
+        setUnavailableProducts(unavailable);
+        setDraft((current) => ({
+          ...current,
+          lines: current.lines.map((line) => {
+            const latest = available.get(line.product.id);
+            if (
+              !latest ||
+              requested.get(line.product.id) !== line.product ||
+              unavailable.has(line.product)
+            )
+              return line;
+            // A stock refresh must preserve the contract of a legacy UNIT draft.
+            return { ...line, product: { ...latest, sale_mode: line.product.sale_mode } };
+          }),
+        }));
       })
       .catch((error: unknown) => {
         if (read.current() && isProtectedDataError(error)) {
@@ -308,6 +380,10 @@ export function StoreOrderCreate() {
       const quote = await quoteAdminStoreOrder(input, read.signal);
       if (read.current() && matchesCurrentInput(input)) {
         setUnavailableProducts(new Set());
+        const availability = new Map(
+          quote.lines.map(({ product_id, available_quantity }) => [product_id, available_quantity]),
+        );
+        setDraft((current) => withCurrentAvailability(current, availability));
         setReview({
           input,
           quote,
@@ -317,6 +393,8 @@ export function StoreOrderCreate() {
     } catch (error) {
       if (read.current()) {
         setQuoteError(error);
+        setDraft((current) => withStockErrorAvailability(current, error));
+        setValidationAttempt((version) => version + 1);
         if (isUnsupportedAreaRejection(error)) refreshRejectedArea(draft);
         if (isProtectedDataError(error)) {
           setDraft(blankStoreOrderDraft<StoreProduct>());
@@ -376,9 +454,9 @@ export function StoreOrderCreate() {
   const backendErrors = keepUnchangedOrderErrors(
     storeOrderCreateErrors(
       validationError?.error,
-      validationError?.draft.lines.map(({ product }) => product.id) ?? [],
+      validationError?.draft.lines.map(({ product }) => product) ?? [],
       copy.guestInvalid,
-      copy.quantityError,
+      (mode) => (mode === "weight" ? commerceWeightCopy(locale).quantityError : copy.quantityError),
       copy.moneyError,
       copy.productUnavailable,
       copy.stockChanged,
@@ -410,6 +488,7 @@ export function StoreOrderCreate() {
     (firstInvalid ?? feedback.current)?.focus();
   }, [feedbackStage, intent, issue, protectedError, recovery, validationAttempt]);
   const businessErrors: Record<string, string> = {
+    commerce_weight_disabled: commerceWeightCopy(locale).featureDisabled,
     store_requote_required: copy.requote,
     store_creation_closed: copy.creationClosed,
     store_recovered_request_closed: copy.recoveredRequestClosed,
@@ -701,13 +780,13 @@ export function StoreOrderCreate() {
               <StoreOrderCreatePricing
                 kind={draft.kind}
                 rawShipping={draft.shippingFee}
+                shippingRejected={draft.shippingFeeRejected}
                 shippingError={backendErrors.shipping}
-                shippingFeeRejected={draft.shippingFeeRejected}
                 disabled={locked}
                 showErrors={showErrors}
                 preview={preview}
                 quote={activeReview?.quote}
-                onShippingChange={(shippingFee, shippingFeeRejected) =>
+                onShippingChange={(shippingFee, shippingFeeRejected = false) =>
                   update((previous) => ({ ...previous, shippingFee, shippingFeeRejected }))
                 }
               />
@@ -729,7 +808,7 @@ export function StoreOrderCreate() {
                       (draft.kind === "new" && buyer.address?.is_supported === false)))
                 }
               >
-                {quoting ? copy.quoting : c.createOrder}
+                {quoting ? copy.quoting : submitLabel}
               </Button>
             </Group>
           </Stack>
@@ -754,7 +833,11 @@ export function StoreOrderCreate() {
                 ...previous.lines,
                 ...added.map((product) => ({
                   product,
-                  quantity: "1",
+                  quantity:
+                    product.sale_mode === "weight" && previous.kind === "new"
+                      ? formatWeightKg(product.min_order_quantity ?? 100, locale, false)
+                      : "1",
+                  ...(product.sale_mode === "weight" && { quantityLocale: locale }),
                   unitPrice: product.retail_price_vnd,
                 })),
               ],

@@ -1,3 +1,9 @@
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
+import {
+  formatCommerceQuantity,
+  parseCommerceQuantity,
+  type CommerceSaleMode,
+} from "@/lib/commerce-quantity";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
   formatStockQuantityAmount,
@@ -6,12 +12,13 @@ import {
   stockQuantityAmount,
   validateStockBatchDates,
 } from "@/lib/farm-stock";
-import { parsePositiveInteger, type NumericInputError } from "@/lib/numeric-input";
+import { type NumericInputError } from "@/lib/numeric-input";
 
 export const FARM_SUPPLY_LIMIT = 50;
 
 export type FarmSupplyProduct = {
   product_id: string;
+  sale_mode?: CommerceSaleMode;
   sku: string;
   name_vi: string;
   name_en: string;
@@ -29,7 +36,15 @@ export type FarmSupplyInput<P extends FarmSupplyProduct> = {
 export type FarmSupplyDraft<P extends FarmSupplyProduct> = {
   start_date: string;
   end_date: string;
-  items: Record<string, { product: P; quantity: string; rejectedEdit?: true | "integer_range" }>;
+  items: Record<
+    string,
+    {
+      product: P;
+      quantity: string;
+      quantityLocale?: AdminLocale;
+      rejectedEdit?: true | "integer_range";
+    }
+  >;
 };
 
 type SummaryItem<P extends FarmSupplyProduct> = {
@@ -59,15 +74,26 @@ export function summarizeFarmSupplyDraft<P extends FarmSupplyProduct>(
 ) {
   const { value: dates, errors: dateErrors } = validateStockBatchDates(draft, today);
   const validatedItems: FarmSupplyInput<P>["items"] = [];
+  let weightGrams = 0;
   const amounts = new Map<string, ReturnType<typeof stockQuantityAmount>>();
   const items = Object.values(draft.items).flatMap<SummaryItem<P>>(
-    ({ product, quantity, rejectedEdit }) => {
+    ({ product, quantity, quantityLocale, rejectedEdit }) => {
       if (quantity === "") return rejectedEdit ? [{ product, quantity, total: "—" }] : [];
-      const parsed = parsePositiveInteger(quantity, { max: quantityMax });
+      const parsed = parseCommerceQuantity(quantity, {
+        saleMode: product.sale_mode,
+        locale: quantityLocale ?? locale,
+        max: product.sale_mode === "weight" ? undefined : quantityMax,
+      });
       if (parsed.error) return [{ product, quantity, quantityError: parsed.error, total: "—" }];
 
       if (!rejectedEdit) validatedItems.push({ product, quantity_units: parsed.value });
 
+      if (product.sale_mode === "weight") {
+        weightGrams += parsed.value;
+        return [
+          { product, quantity, total: formatCommerceQuantity(parsed.value, "weight", locale) },
+        ];
+      }
       const amount = stockQuantityAmount(parsed.value, product.unit_size);
       const unitLabel = farmSupplyProductUnit(product, locale).trim();
       const unit = unitLabel.toLowerCase();
@@ -103,11 +129,22 @@ export function summarizeFarmSupplyDraft<P extends FarmSupplyProduct>(
     validatedItems.length === items.length
       ? { ...dates, items: validatedItems }
       : null;
+  const unitTotals = Array.from(amounts, ([label, amount]) =>
+    formatStockQuantityAmount(amount, label),
+  );
+  const weightTotal = weightGrams ? formatCommerceQuantity(weightGrams, "weight", locale) : "";
+  const copy = commerceWeightCopy(locale);
+  const totals =
+    unitTotals.length && weightTotal
+      ? [`${copy.unit} · ${unitTotals.join(" · ")}`, `${copy.weight} · ${weightTotal}`]
+      : weightTotal
+        ? [weightTotal]
+        : unitTotals;
   return {
     dateErrors,
     dates,
     items,
-    totals: Array.from(amounts, ([label, amount]) => formatStockQuantityAmount(amount, label)),
+    totals,
     input,
   };
 }

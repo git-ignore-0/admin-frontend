@@ -1,5 +1,6 @@
 "use client";
 
+import { formatWeightKg, parseCommerceQuantity } from "@/lib/commerce-quantity";
 import { Box, Stack } from "@mantine/core";
 import { useId, useState, type ReactNode, type RefObject } from "react";
 
@@ -10,6 +11,7 @@ import { adminDateInputToIso } from "@/lib/admin-date";
 import {
   stockBatchDateDraft,
   validateStockBatchInput,
+  type StockBatchDraft,
   type StockBatchFieldErrors,
   type StockBatchPreset,
 } from "@/lib/farm-stock";
@@ -33,7 +35,10 @@ export function FarmBatchDialog({
 }: {
   title: string;
   confirmLabel: string;
-  product: Pick<AvailableFarmProduct, "unit_size" | "unit_label_vi" | "unit_label_en">;
+  product: Pick<
+    AvailableFarmProduct,
+    "unit_size" | "unit_label_vi" | "unit_label_en" | "sale_mode"
+  >;
   batch: FarmStockBatch;
   restrictIncrease?: boolean;
   busy: boolean;
@@ -48,9 +53,13 @@ export function FarmBatchDialog({
   const c = farmsCopy(locale);
   const form = useId();
   const [preset, setPreset] = useState<StockBatchPreset>("custom");
-  const [draft, setDraft] = useState(() => ({
+  const [draft, setDraft] = useState<StockBatchDraft>(() => ({
     ...stockBatchDateDraft(batch),
-    quantity: String(batch.quantity_units),
+    quantityLocale: locale,
+    quantity:
+      product.sale_mode === "weight"
+        ? formatWeightKg(batch.quantity_units, locale, false)
+        : String(batch.quantity_units),
   }));
   const [errors, setErrors] = useState<StockBatchFieldErrors>({});
   const limits = restrictIncrease
@@ -62,7 +71,10 @@ export function FarmBatchDialog({
     limits &&
     ((start && start < limits.start) ||
       (end && end > limits.end) ||
-      Number(draft.quantity) > limits.quantity),
+      (parseCommerceQuantity(draft.quantity, {
+        saleMode: product.sale_mode,
+        locale: draft.quantityLocale ?? locale,
+      }).value ?? 0) > limits.quantity),
   );
   const disabled = busy || blocked;
 
@@ -87,7 +99,10 @@ export function FarmBatchDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (disabled || exceedsLimits) return;
-          const result = validateStockBatchInput(draft);
+          const result = validateStockBatchInput(draft, undefined, {
+            saleMode: product.sale_mode,
+            locale,
+          });
           if (result.value && result.value.quantity_units < batch.net_sold_quantity) {
             setErrors({ quantity: "stock_sold" });
             return;
@@ -102,6 +117,7 @@ export function FarmBatchDialog({
             errors={errors}
             labels={c}
             preset={preset}
+            saleMode={product.sale_mode}
             unitSize={product.unit_size}
             unitLabel={locale === "vi" ? product.unit_label_vi : product.unit_label_en}
             startDisabled={batch.status === "active"}

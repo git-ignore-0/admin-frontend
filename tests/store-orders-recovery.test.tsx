@@ -97,6 +97,7 @@ it.each([false, true])(
           ...allocation,
           id: index === 0 ? firstBatch : secondBatch,
           product_id: line.product_id,
+          sale_mode: line.sale_mode,
           farm_id: index === 0 ? line.id : line.product_id,
           farm_name: index === 0 ? "Historic Farm A" : "Historic Farm B",
           start_date: "2026-10-29",
@@ -204,24 +205,43 @@ it("409 must disable the modal confirm button until reload", async () => {
   expect(confirm).toBeDisabled();
 });
 
-function restockOrder() {
+function restockOrder(sale_mode: "unit" | "weight" = "unit") {
+  const [line] = storeOrderFixture().lines;
+  const quantity = sale_mode === "weight" ? 535 : 3;
+  const lines =
+    sale_mode === "weight"
+      ? [
+          {
+            ...line,
+            sale_mode,
+            price_basis_quantity: 1000,
+            unit_size: "1.000",
+            quantity,
+            cash_quantity: quantity,
+            cash_subtotal_vnd: "16050",
+          },
+        ]
+      : [line];
   return storeOrderFixture({
     status: "cancelled",
     expires_at: null,
     approved_at: "2026-11-01T00:00:00Z",
+    lines,
+    ...(sale_mode === "weight" && { subtotal_vnd: "16050", total_vnd: "31050" }),
     allocations: [
       {
         id: "00000000-0000-4000-8000-0000000000c1",
-        line_id: storeOrderFixture().lines[0].id,
+        line_id: line.id,
         batch_id: "00000000-0000-4000-8000-0000000000a1",
-        quantity: 3,
-        product_id: storeOrderFixture().lines[0].product_id,
+        quantity,
+        sale_mode,
+        product_id: line.product_id,
         farm_id: "00000000-0000-4000-8000-0000000000b1",
         farm_name: "Farm",
         start_date: "2026-11-01",
         end_date: "2026-11-05",
         restocked_quantity: 0,
-        restock_remaining_quantity: 3,
+        restock_remaining_quantity: quantity,
         restock_eligible: true,
         restock_unavailable_reason: null,
       },
@@ -566,3 +586,53 @@ it("preserves only the exact submitted intent across a bad read and CSRF rejecti
   expect(attempts).toHaveLength(3);
   expect(new Set(attempts.map(([, init]) => init?.body)).size).toBe(1);
 });
+
+it.each([
+  ["unit", "3", "3"],
+  ["weight", "0,535", "Rau muống · 0,535 kg"],
+] as const)(
+  "shows the frozen %s allocation and quantity when replaying a fully restocked batch",
+  async (mode, entry, expectedSummary) => {
+    const initial = restockOrder(mode);
+    const allocation = initial.allocations![0];
+    const completed = {
+      ...initial,
+      allocations: [
+        {
+          ...allocation,
+          restocked_quantity: allocation.quantity,
+          restock_remaining_quantity: 0,
+          restock_eligible: false,
+          restock_unavailable_reason: "fully_restocked",
+        },
+      ],
+    };
+    vi.mocked(api)
+      .mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new Error("network_error"))
+      .mockResolvedValueOnce(completed)
+      .mockResolvedValueOnce(completed);
+    renderOrder();
+    fireEvent.click(await screen.findByRole("button", { name: "Hoàn tồn kho" }));
+    const dialog = screen.getByRole("dialog");
+    const amount = () => within(dialog).getByText("Số lượng").nextElementSibling?.textContent;
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u }), {
+      target: { value: entry },
+    });
+    expect(amount()).toBe(expectedSummary);
+    const confirm = within(dialog).getByRole("button", { name: "Hoàn tồn kho" });
+    fireEvent.click(confirm);
+    await within(dialog).findByRole("alert");
+    const first = vi.mocked(api).mock.calls[1][1]?.body;
+    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Làm mới" })).toBeEnabled());
+    expect(amount()).toBe(expectedSummary);
+    const frozenRow = within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u });
+    expect(frozenRow).toBeDisabled();
+    expect(frozenRow).toHaveValue(entry);
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(vi.mocked(api).mock.calls[3][1]?.body).toBe(first);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  },
+);

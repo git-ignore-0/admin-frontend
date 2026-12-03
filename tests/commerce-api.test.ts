@@ -22,6 +22,9 @@ const productId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
 const categoryId = "87703641-2dce-4cac-8fc4-91e55f03e95f";
 const productResponse = {
   version: 1,
+  sale_mode: "unit",
+  price_basis_quantity: 1,
+  min_order_quantity: 1,
   id: productId,
   category_id: categoryId,
   category_slug: "rau",
@@ -58,6 +61,38 @@ describe("Commerce API and compatibility adapter", () => {
   it("rejects a malformed category record in an unpaginated response", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ data: [null] }));
     await expect(listStoreCategories()).rejects.toThrow("invalid_response");
+  });
+
+  it("rejects v2 products missing the sale mode or the current order bounds", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: {
+          ...productResponse,
+          capabilities,
+          unit_size: "1.000",
+          sale_mode: undefined,
+          price_basis_quantity: 1000,
+          min_order_quantity: 500,
+        },
+      }),
+    );
+    await expect(getStoreProduct(productId)).rejects.toThrow("invalid_response");
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: [
+          {
+            ...productResponse,
+            status: "active",
+            sale_mode: "unit",
+            price_basis_quantity: 1,
+            min_order_quantity: 1,
+          },
+        ],
+        meta: { page: 1, page_size: 30, total: 1 },
+      }),
+    );
+    await expect(listStoreProducts({ order_kind: "new" })).rejects.toThrow("invalid_response");
   });
 
   it("rejects a product save without an identifier", async () => {
@@ -112,7 +147,15 @@ describe("Commerce API and compatibility adapter", () => {
   it("verifies only the requested products against a complete order catalog response", async () => {
     const query = { order_kind: "new", product_ids: [productId, categoryId] } as const;
     const valid = {
-      data: [{ ...productResponse, status: "active", retail_price_vnd: "10000" }],
+      data: [
+        {
+          ...productResponse,
+          status: "active",
+          retail_price_vnd: "10000",
+          available_quantity: 0,
+          max_order_quantity: 0,
+        },
+      ],
       meta: { page: 1, page_size: 50, total: 1 },
     };
     fetchMock.mockResolvedValueOnce(Response.json(valid));

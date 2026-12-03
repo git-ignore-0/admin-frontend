@@ -11,7 +11,6 @@ import {
   Paper,
   Stack,
   Text,
-  TextInput,
   Textarea,
   VisuallyHidden,
 } from "@mantine/core";
@@ -22,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { AdminDateInput } from "@/components/admin-date-input";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import {
   useAdminRecordScope,
@@ -158,6 +158,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
     kind: "confirm" | "reject";
   } | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentAmountRejected, setPaymentAmountRejected] = useState(false);
   const [paymentNote, setPaymentNote] = useState("");
   const [paymentReason, setPaymentReason] = useState("");
   const [paymentFieldError, setPaymentFieldError] = useState("");
@@ -172,11 +173,13 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
   const reason = paymentReason.trim();
   const paymentValidation =
     paymentAction?.kind === "confirm"
-      ? !/^[1-9]\d*$/u.test(amountReceived)
-        ? installmentCopy.amountRequired
-        : amountReceived !== selectedPayment?.amount_due
-          ? installmentCopy.amountMismatch
-          : ""
+      ? paymentAmountRejected
+        ? t.common.numericInput.editRejected
+        : !/^[1-9]\d*$/u.test(amountReceived)
+          ? installmentCopy.amountRequired
+          : amountReceived !== selectedPayment?.amount_due
+            ? installmentCopy.amountMismatch
+            : ""
       : paymentAction?.kind === "reject" && !reason
         ? installmentCopy.reasonRequired
         : "";
@@ -625,6 +628,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
       return;
     setPaymentAction({ sequence: payment.installment_sequence, kind });
     setPaymentAmount("");
+    setPaymentAmountRejected(false);
     setPaymentNote("");
     setPaymentReason("");
     setPaymentFieldError("");
@@ -1363,17 +1367,18 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
         >
           {paymentAction.kind === "confirm" ? (
             <>
-              <TextInput
-                aria-invalid={Boolean(paymentFieldError)}
+              <AdminMoneyInput
                 disabled={paymentSaving}
-                error={paymentFieldError || undefined}
+                error={(paymentAmountRejected ? paymentValidation : paymentFieldError) || undefined}
                 id="installment-amount-received"
-                inputMode="numeric"
                 label={installmentCopy.amountReceived}
                 maxLength={19}
+                rejected={paymentAmountRejected}
+                onRejectedEdit={() => setPaymentAmountRejected(true)}
                 onBlur={() => setPaymentFieldError(paymentValidation)}
-                onChange={(event) => {
-                  setPaymentAmount(event.currentTarget.value);
+                onValueChange={(value) => {
+                  setPaymentAmount(value);
+                  setPaymentAmountRejected(false);
                   setPaymentFieldError("");
                 }}
                 value={paymentAmount}

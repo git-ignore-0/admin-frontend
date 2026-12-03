@@ -13,6 +13,7 @@ const id = "87703641-2dce-4cac-8fc4-91e55f03e95f";
 const farmId = "17703641-2dce-4cac-8fc4-91e55f03e95f";
 const token = "A".repeat(43);
 const product = {
+  sale_mode: "unit",
   product_id: id,
   sku: "VEG",
   name_vi: "Rau",
@@ -67,7 +68,10 @@ describe("Farmer and Admin request contracts", () => {
     });
     expect(fetch).toHaveBeenCalledWith(
       "/api/farmer/products?page=2&search=Rau",
-      expect.objectContaining({ credentials: "omit", headers: { "X-Farm-Token": token } }),
+      expect.objectContaining({
+        credentials: "omit",
+        headers: { "X-Farm-Token": token, "X-NFV-Commerce-Contract": "2" },
+      }),
     );
     for (const invalid of [
       { ...row, product_identity: "BAD" },
@@ -78,6 +82,18 @@ describe("Farmer and Admin request contracts", () => {
       nextResponse({ data: [invalid], meta: { page: 1, page_size: 20, total: 1 } });
       await expect(farmerProducts(token, {})).rejects.toThrow("invalid_response");
     }
+  });
+
+  it("rejects missing sale modes on v2 catalog and history reads", async () => {
+    nextResponse({
+      data: [{ ...row, sale_mode: undefined }],
+      meta: { page: 1, page_size: 20, total: 1 },
+    });
+    await expect(farmerProducts(token, {})).rejects.toThrow("invalid_response");
+    nextResponse({
+      data: { ...adminEntry, items: [{ ...adminEntry.items[0], sale_mode: undefined }] },
+    });
+    await expect(adminSupplyRequest(id)).rejects.toThrow("invalid_response");
   });
 
   it("requires response metadata that confirms the submitted payload", async () => {
@@ -94,11 +110,17 @@ describe("Farmer and Admin request contracts", () => {
         },
       ],
     };
-    nextResponse({ data: entry, meta: { idempotent_replay: false } }, 201);
-    await expect(submitFarmerRequest(token, payload)).resolves.toMatchObject({ data: entry });
+    const legacy = { ...entry, items: [{ ...entry.items[0], sale_mode: undefined }] };
+    nextResponse({ data: legacy, meta: { idempotent_replay: false } }, 201);
+    const submitted = await submitFarmerRequest(token, payload);
+    expect(submitted.data.items[0]).not.toHaveProperty("sale_mode");
     expect(fetch).toHaveBeenCalledWith(
       "/api/farmer/supply-requests",
-      expect.objectContaining({ method: "POST", body: JSON.stringify(payload) }),
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "X-NFV-Commerce-Contract": "1" }),
+        body: JSON.stringify(payload),
+      }),
     );
     nextResponse({ data: entry }, 201);
     await expect(submitFarmerRequest(token, payload)).rejects.toThrow("invalid_response");
@@ -118,6 +140,44 @@ describe("Farmer and Admin request contracts", () => {
       status: 409,
       payload: { errors: [{ context: { product_id: id } }] },
     });
+  });
+
+  it("submits and replays 12.5 kg as grams, checking the snapshot mode", async () => {
+    const payload = {
+      ...period,
+      idempotency_key: id,
+      items: [
+        {
+          product_id: id,
+          expected_link_id: farmId,
+          expected_generation: 1,
+          expected_product_identity: row.product_identity,
+          quantity_units: 12500,
+          sale_mode: "weight" as const,
+        },
+      ],
+    };
+    const item = {
+      ...entry.items[0],
+      unit_size: "1.000",
+      quantity_units: 12500,
+      sale_mode: "weight",
+    };
+    const data = { ...entry, items: [item] };
+    nextResponse({ data, meta: { idempotent_replay: true } });
+    await expect(submitFarmerRequest(token, payload)).resolves.toMatchObject({ data });
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/farmer/supply-requests",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "X-NFV-Commerce-Contract": "2" }),
+        body: JSON.stringify(payload),
+      }),
+    );
+    nextResponse({
+      data: { ...data, items: [{ ...item, sale_mode: "unit" }] },
+      meta: { idempotent_replay: true },
+    });
+    await expect(submitFarmerRequest(token, payload)).rejects.toThrow("invalid_response");
   });
 
   it("checks Admin action, detail identity, timestamp and batch trace", async () => {

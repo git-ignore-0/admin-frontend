@@ -76,6 +76,54 @@ describe("Admin Store order quote contract", () => {
     expect(new Headers(request.headers).get("x-nfv-admin-request")).toBe("1");
   });
 
+  it("requests v2 and verifies a mixed quote with half-up rounding", async () => {
+    const request = {
+      ...input,
+      lines: [
+        { product_id: product, quantity: 2, sale_mode: "unit" },
+        { product_id: key, quantity: 535, sale_mode: "weight" },
+      ],
+    } satisfies StoreOrderQuoteInput;
+    const unitLine = {
+      ...line,
+      unit_price_vnd: "25000",
+      subtotal_vnd: "50000",
+      sale_mode: "unit",
+      price_basis_quantity: 1,
+    };
+    const weightLine = {
+      ...line,
+      product_id: key,
+      quantity: 535,
+      name: "Pork",
+      unit_price_vnd: "180500",
+      subtotal_vnd: "96568",
+      available_quantity: 2000,
+      sale_mode: "weight",
+      price_basis_quantity: 1000,
+    };
+    const data = {
+      ...quote,
+      subtotal_vnd: "146568",
+      total_vnd: "176568",
+      lines: [unitLine, weightLine],
+    };
+    const fetch = respond({ data });
+    await expect(quoteAdminStoreOrder(request)).resolves.toEqual(data);
+    expect(new Headers(fetch.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe("2");
+    expect(JSON.parse(fetch.mock.calls[0][1].body).lines).toEqual(request.lines);
+
+    for (const invalid of [
+      { ...weightLine, price_basis_quantity: 1 },
+      { ...weightLine, sale_mode: "unit" },
+      { ...weightLine, subtotal_vnd: "96567" },
+      { ...weightLine, available_quantity: 534 },
+    ]) {
+      respond({ data: { ...data, lines: [unitLine, invalid] } });
+      await expect(quoteAdminStoreOrder(request)).rejects.toThrow("invalid_response");
+    }
+  });
+
   it("retains the exact maximum historical amount and null availability", async () => {
     const historical = {
       kind: "historical",
