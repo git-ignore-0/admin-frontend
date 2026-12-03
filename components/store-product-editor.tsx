@@ -1087,14 +1087,16 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                       value="unit"
                       label={weightCopy.unit}
                       disabled={
-                        saleModeControlsDisabled || (conversionBlocked && originalSaleMode !== "unit")
+                        saleModeControlsDisabled ||
+                        (conversionBlocked && originalSaleMode !== "unit")
                       }
                     />
                     <Radio
                       value="weight"
                       label={weightCopy.weight}
                       disabled={
-                        saleModeControlsDisabled || (conversionBlocked && originalSaleMode !== "weight")
+                        saleModeControlsDisabled ||
+                        (conversionBlocked && originalSaleMode !== "weight")
                       }
                     />
                   </Group>

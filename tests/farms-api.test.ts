@@ -790,7 +790,9 @@ it("refreshes an observed batch page when only the source revision changes", asy
     expect((await observer.refetch()).data?.data[0].source_version).toBe(2);
     observer.setOptions(farmBatchQuery({ ...source, version: 3 }, filter));
     expect(observer.getCurrentResult().data).toBeUndefined();
-    await vi.waitFor(() => expect(observer.getCurrentResult().data?.data[0].source_version).toBe(3));
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().data?.data[0].source_version).toBe(3),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   } finally {
     unsubscribe();
