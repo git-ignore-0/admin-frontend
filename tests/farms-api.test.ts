@@ -132,7 +132,10 @@ it("rejects unversioned rows in the v2 Farm source list", async () => {
   await expect(listFarmProducts(farmId)).rejects.toThrow("invalid_response");
 });
 const stockBatch: FarmStockBatch = {
-  sale_mode: "unit" as const,
+  sale_mode: "unit",
+  unit_size: farmProduct.unit_size,
+  unit_label_vi: farmProduct.unit_label_vi,
+  unit_label_en: farmProduct.unit_label_en,
   id: batchId,
   farm_product_id: linkId,
   start_date: "2026-10-26",
@@ -752,6 +755,65 @@ it("accepts historical batches with active date status but keeps them out of cur
   fetchMock.mockResolvedValueOnce(Response.json(envelope));
   await expect(
     listFarmStockBatches(farmId, productId, { scope: "current" }, { source: readded }),
+  ).rejects.toThrow("invalid_response");
+});
+
+it("parses mixed historical snapshots independently of current packaging", async () => {
+  const source = { ...farmProduct, supply_generation: 3, version: 5 };
+  const old = { ...stockBatch, is_historical: true, available_quantity: 0, source_version: 5 };
+  const envelope = {
+    data: [
+      { ...old, unit_size: "500.000", unit_label_vi: "g", unit_label_en: "g" },
+      { ...old, id: productId, sale_mode: "weight", supply_generation: 2, quantity_units: 1500 },
+      { ...stockBatch, id: linkId, supply_generation: 3, source_version: 5 },
+    ],
+    meta: { page: 1, page_size: 20, total: 3 },
+  };
+  fetchMock.mockResolvedValueOnce(Response.json(envelope));
+  await expect(listFarmStockBatches(farmId, productId, {}, { source })).resolves.toEqual(envelope);
+});
+
+it.each([
+  { sale_mode: undefined },
+  { unit_size: undefined },
+  { unit_size: "0.000" },
+  { unit_size: "1.0001" },
+  { unit_label_vi: " " },
+  { unit_label_en: undefined },
+  { sale_mode: "weight", unit_size: "0.500" },
+  { sale_mode: "weight", unit_label_en: "g" },
+])("rejects an invalid historical snapshot %o", async (fields) => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...stockBatch, is_historical: true, available_quantity: 0, ...fields }],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+  );
+  const source = { ...farmProduct, supply_generation: 2 };
+  await expect(listFarmStockBatches(farmId, productId, {}, { source })).rejects.toThrow(
+    "invalid_response",
+  );
+});
+
+it.each([
+  { unit_size: "0.500" },
+  { unit_label_vi: "gói" },
+  { unit_label_en: "pack" },
+  { sale_mode: "weight" },
+])("rejects current batch responses that differ from the source snapshot %o", async (fields) => {
+  const data = { ...stockBatch, ...fields };
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [data],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+  );
+  await expect(
+    listFarmStockBatches(farmId, productId, {}, { source: farmProduct }),
+  ).rejects.toThrow("invalid_response");
+  fetchMock.mockResolvedValueOnce(Response.json({ data }));
+  await expect(
+    updateFarmStockBatch(farmId, productId, batchId, { version: 2 }, farmProduct),
   ).rejects.toThrow("invalid_response");
 });
 

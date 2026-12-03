@@ -16,13 +16,12 @@ import {
   type StockBatchPreset,
 } from "@/lib/farm-stock";
 import { farmsCopy } from "@/lib/farms-copy";
-import type { AvailableFarmProduct, FarmStockBatch, StockBatchInput } from "@/lib/types";
+import type { FarmStockBatch, StockBatchInput } from "@/lib/types";
 
 /** Editable fields for an existing Farm stock batch. */
 export function FarmBatchDialog({
   title,
   confirmLabel,
-  product,
   batch,
   restrictIncrease,
   busy,
@@ -35,10 +34,6 @@ export function FarmBatchDialog({
 }: {
   title: string;
   confirmLabel: string;
-  product: Pick<
-    AvailableFarmProduct,
-    "unit_size" | "unit_label_vi" | "unit_label_en" | "sale_mode"
-  >;
   batch: FarmStockBatch;
   restrictIncrease?: boolean;
   busy: boolean;
@@ -57,7 +52,7 @@ export function FarmBatchDialog({
     ...stockBatchDateDraft(batch),
     quantityLocale: locale,
     quantity:
-      product.sale_mode === "weight"
+      batch.sale_mode === "weight"
         ? formatWeightKg(batch.quantity_units, locale, false)
         : String(batch.quantity_units),
   }));
@@ -72,7 +67,7 @@ export function FarmBatchDialog({
     ((start && start < limits.start) ||
       (end && end > limits.end) ||
       (parseCommerceQuantity(draft.quantity, {
-        saleMode: product.sale_mode,
+        saleMode: batch.sale_mode,
         locale: draft.quantityLocale ?? locale,
       }).value ?? 0) > limits.quantity),
   );
@@ -100,7 +95,7 @@ export function FarmBatchDialog({
           event.preventDefault();
           if (disabled || exceedsLimits) return;
           const result = validateStockBatchInput(draft, undefined, {
-            saleMode: product.sale_mode,
+            saleMode: batch.sale_mode,
             locale,
           });
           if (result.value && result.value.quantity_units < batch.net_sold_quantity) {
@@ -117,9 +112,9 @@ export function FarmBatchDialog({
             errors={errors}
             labels={c}
             preset={preset}
-            saleMode={product.sale_mode}
-            unitSize={product.unit_size}
-            unitLabel={locale === "vi" ? product.unit_label_vi : product.unit_label_en}
+            saleMode={batch.sale_mode}
+            unitSize={batch.unit_size}
+            unitLabel={locale === "vi" ? batch.unit_label_vi : batch.unit_label_en}
             startDisabled={batch.status === "active"}
             disabled={disabled}
             limits={limits}

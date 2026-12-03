@@ -151,21 +151,19 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const fetchedGroupPage = useRef(0);
   const [version, setVersion] = useState<number>();
   const [sku, setSku] = useState("");
-  const [savedIdentity, setSavedIdentity] = useState<Pick<StoreProduct, "sku" | "translations">>();
+  const [savedProduct, setSavedProduct] = useState<StoreProductDetail>();
   const [categoryId, setCategoryId] = useState("");
-  const [originalCategoryId, setOriginalCategoryId] = useState("");
   const [saleMode, setSaleMode] = useState<CommerceSaleMode>("unit");
-  const [originalSaleMode, setOriginalSaleMode] = useState<CommerceSaleMode>("unit");
+  const originalSaleMode = savedProduct?.sale_mode ?? "unit";
   const [minimumDraft, setMinimumDraft] = useState<{ raw: string; locale: typeof locale }>();
   const [minimumRejected, setMinimumRejected] = useState(false);
-  const [savedMinimum, setSavedMinimum] = useState<number | undefined>(100);
   const byWeight = saleMode === "weight";
   const conversion = Boolean(productId) && saleMode !== originalSaleMode;
   const minimumEditable = !productId || (conversion && byWeight);
   const minimum =
     minimumEditable && minimumDraft
       ? parseCommerceQuantity(minimumDraft.raw, { saleMode, locale: minimumDraft.locale })
-      : { value: savedMinimum };
+      : { value: productId ? savedProduct?.min_order_quantity : 100 };
   const minimumValue =
     minimum.value === undefined
       ? (minimumDraft?.raw ?? "")
@@ -187,6 +185,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const saleModeLocked = Boolean(productId) && capabilities?.edit_sale_mode?.allowed !== true;
   const conversionBlocked = conversion && saleModeLocked;
   const identityLocked = capabilities?.edit_identity.allowed === false;
+  const unitLocked = identityLocked && (!conversion || conversionBlocked);
   const csaLocked = capabilities?.edit_csa.allowed === false;
   const selling = status === "active";
   const [content, setContent] = useState(emptyBilingualContent());
@@ -268,16 +267,21 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     return () => controller.abort();
   }, [needsQuotaGroups, groupPage, groupRetry, isCurrent]);
 
-  const hydrateSaleConfiguration = useCallback((item: StoreProduct) => {
-    setSaleMode(item.sale_mode ?? "unit");
-    setOriginalSaleMode(item.sale_mode ?? "unit");
-    setSavedMinimum(item.min_order_quantity);
-    setMinimumDraft(undefined);
-    setMinimumRejected(false);
-    setUnitSize(formatDecimalInput(item.unit_size));
-    setUnitVi(item.unit_label_vi);
-    setUnitEn(item.unit_label_en);
+  const setUnitConfiguration = useCallback((item?: StoreProduct) => {
+    setUnitSize(item ? formatDecimalInput(item.unit_size) : "");
+    setUnitVi(item?.unit_label_vi ?? "");
+    setUnitEn(item?.unit_label_en ?? "");
   }, []);
+
+  const hydrateSaleConfiguration = useCallback(
+    (item: StoreProduct) => {
+      setSaleMode(item.sale_mode ?? "unit");
+      setMinimumDraft(undefined);
+      setMinimumRejected(false);
+      setUnitConfiguration(item);
+    },
+    [setUnitConfiguration],
+  );
 
   const hydrateCsa = useCallback((item: StoreProduct) => {
     setCsa(Boolean(item.csa_quota_group_id));
@@ -288,13 +292,12 @@ function ProductEditorForm({ productId }: { productId?: string }) {
 
   const hydrate = useCallback(
     (item: StoreProductDetail) => {
-      setSavedIdentity({ sku: item.sku, translations: item.translations });
+      setSavedProduct(item);
       setVersion(item.version);
       setSku(item.sku);
       hydrateSaleConfiguration(item);
       hydrateCsa(item);
       setCategoryId(item.category_id);
-      setOriginalCategoryId(item.category_id);
       setPrice(String(item.retail_price_vnd));
       setPriceRejected(false);
       setImage(item.primary_image);
@@ -419,21 +422,17 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       }
       setStatus(latest.status);
       setCapabilities(latest.capabilities);
-      setSavedIdentity({ sku: latest.sku, translations: latest.translations });
-      setOriginalCategoryId(latest.category_id);
-      const latestSaleMode = latest.sale_mode ?? "unit";
-      const serverModeChanged = latestSaleMode !== originalSaleMode;
-      setOriginalSaleMode(latestSaleMode);
-      setSavedMinimum(latest.min_order_quantity);
-      if (!conversion) {
-        if (!latest.capabilities.edit_identity.allowed) setSku(latest.sku);
-        if (!latest.capabilities.edit_identity.allowed || serverModeChanged)
-          hydrateSaleConfiguration(latest);
+      setSavedProduct(latest);
+      const serverModeChanged = (latest.sale_mode ?? "unit") !== originalSaleMode;
+      if (serverModeChanged || !conversion) {
+        const latestIdentityLocked = !latest.capabilities.edit_identity.allowed;
+        if (latestIdentityLocked) setSku(latest.sku);
+        if (latestIdentityLocked || serverModeChanged) hydrateSaleConfiguration(latest);
+        if (serverModeChanged || !latest.capabilities.edit_csa.allowed) hydrateCsa(latest);
         if (serverModeChanged) {
           setPrice("");
           setPriceRejected(false);
         }
-        if (!latest.capabilities.edit_csa.allowed) hydrateCsa(latest);
       }
       const upload = pendingImage.current;
       if (upload && upload.id.toLowerCase() === latest.primary_image_id?.toLowerCase()) {
@@ -447,8 +446,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         setRecovery(null);
       }
       if (reason.kind === "uncertain") fail(copy.productSaveUncertain);
-      else if (!conversion && serverModeChanged)
-        fail(copy.productSaleModeChanged, "retail_price_vnd");
+      else if (serverModeChanged) fail(copy.productSaleModeChanged, "retail_price_vnd");
       else if (reason.problem.message === "product_sale_mode_locked")
         fail(copy.productSaleModeLocked);
       else if (reason.problem.message === "validation_error") showSaveError(reason.problem);
@@ -566,7 +564,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   function isSelectableCategory(item: StoreCategory) {
     return (
       !item.has_children &&
-      (item.is_active || (Boolean(productId) && !selling && item.id === originalCategoryId))
+      (item.is_active || (Boolean(productId) && !selling && item.id === savedProduct?.category_id))
     );
   }
 
@@ -576,14 +574,16 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     if (!productId) return;
     setPrice("");
     setPriceRejected(false);
-    setUnitSize("");
-    setUnitVi("");
-    setUnitEn("");
+    const returningTo = value === originalSaleMode ? savedProduct : undefined;
+    setUnitConfiguration(identityLocked ? returningTo : undefined);
     setMinimumDraft({ raw: "", locale });
     setMinimumRejected(false);
-    setCsa(false);
-    setGroupId("");
-    setQuotaCost("");
+    if (returningTo && csaLocked) hydrateCsa(returningTo);
+    else {
+      setCsa(false);
+      setGroupId("");
+      setQuotaCost("");
+    }
     setError("");
   }
 
@@ -678,14 +678,13 @@ function ProductEditorForm({ productId }: { productId?: string }) {
           sale_mode: saleMode,
           ...(byWeight && { min_order_quantity: minimum.value }),
         }),
-        ...(!identityLocked && {
-          sku: submittedSku,
-          ...(!byWeight && {
+        ...(!identityLocked && { sku: submittedSku }),
+        ...(!byWeight &&
+          !unitLocked && {
             unit_size: String(parsedSize.value),
             unit_label_vi: unitVi.trim(),
             unit_label_en: unitEn.trim(),
           }),
-        }),
         category_id: categoryId,
         retail_price_vnd: parsedPrice.value!.toString(),
         ...(!csaLocked && {
@@ -789,12 +788,12 @@ function ProductEditorForm({ productId }: { productId?: string }) {
 
   const sessionError = isCurrent() ? accessError : t.common.sessionChanged;
   const recordName =
-    loaded && !sessionError && !loadError && savedIdentity
-      ? savedIdentity.translations
+    loaded && !sessionError && !loadError && savedProduct
+      ? savedProduct.translations
           .find((entry) => entry.locale === locale && entry.name.trim())
           ?.name.trim() ||
-        savedIdentity.translations.find((entry) => entry.name.trim())?.name.trim() ||
-        savedIdentity.sku
+        savedProduct.translations.find((entry) => entry.name.trim())?.name.trim() ||
+        savedProduct.sku
       : "";
   const pageTitle = productId ? copy.edit : copy.addProduct;
   const recordLabel = recordName || t.breadcrumb.productDetails;
@@ -1145,7 +1144,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                       label={copy.unitSize}
                       required
                       disabled={busy}
-                      readOnly={identityLocked}
+                      readOnly={unitLocked}
                       decimalSeparator="."
                       name="unit_size"
                       placeholder={copy.unitSizePlaceholder}
@@ -1156,7 +1155,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                       label={copy.unitVi}
                       required
                       disabled={busy}
-                      readOnly={identityLocked}
+                      readOnly={unitLocked}
                       maxLength={40}
                       name="unit_label_vi"
                       placeholder={copy.unitViPlaceholder}
@@ -1167,7 +1166,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                       label={copy.unitEn}
                       required
                       disabled={busy}
-                      readOnly={identityLocked}
+                      readOnly={unitLocked}
                       maxLength={40}
                       name="unit_label_en"
                       placeholder={copy.unitEnPlaceholder}

@@ -16,6 +16,7 @@ import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { farmListCanShowData } from "@/lib/farm-query";
 import { farmsCopy } from "@/lib/farms-copy";
 import { farmBatchQuery, type FarmBatchFilter } from "@/lib/farm-supply-query";
+import { formatDecimalInput } from "@/lib/numeric-input";
 import type { FarmBatchScope, FarmProduct, FarmStockBatch, StockBatchStatus } from "@/lib/types";
 
 type Props = {
@@ -107,6 +108,12 @@ export function FarmStockBatches({
                   </Table.Td>
                   <Table.Td>
                     {formatCommerceQuantity(batch.quantity_units, batch.sale_mode, locale)}
+                    {batch.sale_mode === "unit" && (
+                      <Text size="xs" c="dimmed">
+                        {formatDecimalInput(batch.unit_size)}{" "}
+                        {locale === "vi" ? batch.unit_label_vi : batch.unit_label_en}
+                      </Text>
+                    )}
                   </Table.Td>
                   <Table.Td>
                     {formatCommerceQuantity(batch.remaining_quantity, batch.sale_mode, locale)}

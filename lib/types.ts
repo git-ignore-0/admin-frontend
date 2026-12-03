@@ -781,7 +781,10 @@ export const stockBatchStatuses = ["upcoming", "active", "expired", "cancelled"]
 export type StockBatchStatus = (typeof stockBatchStatuses)[number];
 
 export type FarmStockBatch = {
-  sale_mode?: CommerceSaleMode;
+  sale_mode: CommerceSaleMode;
+  unit_size: string;
+  unit_label_vi: string;
+  unit_label_en: string;
   id: string;
   farm_product_id: string;
   start_date: string;
@@ -799,10 +802,9 @@ export type FarmStockBatch = {
   updated_at: string;
 };
 
-export type StockBatchInput = Pick<
-  FarmStockBatch,
-  "start_date" | "end_date" | "quantity_units" | "sale_mode"
->;
+export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "quantity_units"> & {
+  sale_mode?: CommerceSaleMode;
+};
 
 export type StoreOrderStatus =
   | "payment_pending"

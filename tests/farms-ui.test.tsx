@@ -174,6 +174,7 @@ const removedPickerProduct = {
   removed_source: { id: "source-2", version: 4, supply_generation: 2 },
 };
 const linkedProduct: FarmProduct = {
+  sale_mode: "unit",
   id: "link-1",
   farm_id: "farm-1",
   product_id: "product-1",
@@ -753,6 +754,10 @@ it("shows zero Growth Tracker signups without treating an existing profile as mi
 });
 
 const liveBatch: FarmStockBatch = {
+  sale_mode: "unit",
+  unit_size: linkedProduct.unit_size,
+  unit_label_vi: linkedProduct.unit_label_vi,
+  unit_label_en: linkedProduct.unit_label_en,
   id: "batch-1",
   farm_product_id: linkedProduct.id,
   start_date: "2026-10-26",
@@ -897,6 +902,7 @@ it("enforces existing batch boundaries for stopped inventory and reports a reser
       start_date: "2026-10-26",
       end_date: "2026-11-01",
       quantity_units: 8,
+      sale_mode: "unit",
       version: 1,
     },
     expect.objectContaining({ id: "link-1", version: 2 }),
@@ -1120,6 +1126,47 @@ it("withdraws Farm product data and actions after access is denied", async () =>
   expect(screen.queryByRole("link", { name: linkedProduct.name_en })).not.toBeInTheDocument();
   expect(screen.queryByText("21 results")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add products" })).not.toBeInTheDocument();
+});
+
+it("shows mixed historical batch quantities with their own packaging and no actions", async () => {
+  const former = { ...liveBatch, is_historical: true, available_quantity: 0, supply_generation: 1 };
+  mocks.batches.mockResolvedValue(
+    linkedResult([
+      { ...former, id: "old-unit", unit_size: "0.250", unit_label_vi: "kg", unit_label_en: "kg" },
+      {
+        ...former,
+        id: "old-weight",
+        sale_mode: "weight",
+        unit_size: "1.000",
+        unit_label_vi: "kg",
+        unit_label_en: "kg",
+        quantity_units: 1500,
+        remaining_quantity: 1200,
+        net_sold_quantity: 300,
+      },
+      { ...liveBatch, supply_generation: 2 },
+    ]),
+  );
+  view(
+    <FarmStockBatches
+      source={{ ...linkedProduct, supply_generation: 2 }}
+      filter={{ scope: "all", page: 1 }}
+      locked={false}
+      onEdit={vi.fn()}
+      onCancel={vi.fn()}
+      onFilterChange={vi.fn()}
+    />,
+    "en",
+  );
+  const first = (await screen.findByText("0.25 kg")).closest("tr")!;
+  expect(within(first).getAllByText("10")).toHaveLength(2);
+  expect(within(first).queryByRole("button")).not.toBeInTheDocument();
+  const second = screen.getByText("1.5 kg").closest("tr")!;
+  expect(within(second).getByText("1.2 kg")).toBeVisible();
+  expect(within(second).getByText(/0.3 kg/)).toBeVisible();
+  expect(within(second).queryByRole("button")).not.toBeInTheDocument();
+  const current = screen.getByText("500 pack").closest("tr")!;
+  expect(within(current).getByRole("button", { name: "Edit supply batch" })).toBeEnabled();
 });
 
 it("keeps stock batches read-only after a transient refresh error until revalidation succeeds", async () => {

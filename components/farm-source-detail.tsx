@@ -501,7 +501,6 @@ function SourceDetail({ farm, productId, onAccessLost }: Props) {
         <FarmBatchDialog
           title={c.editBatch}
           confirmLabel={c.save}
-          product={action.source}
           batch={action.batch}
           restrictIncrease={source.product_status !== "active"}
           blocked={blocked}

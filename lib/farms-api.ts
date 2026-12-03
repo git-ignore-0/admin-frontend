@@ -376,8 +376,16 @@ function requireSourceHistory(data: FarmProductHistoryEntry, farmId: string, pro
 
 function requireStockBatch(data: FarmStockBatch, linkId?: string, batchId?: string) {
   requireResponseEntity(data);
+  const size =
+    typeof data.unit_size === "string" ? parsePositiveDecimal(data.unit_size).value : undefined;
   if (
     !isCommerceSaleMode(data.sale_mode) ||
+    size === undefined ||
+    ![data.unit_label_vi, data.unit_label_en].every(
+      (label) => nonempty(label) && Array.from(label).length <= 40,
+    ) ||
+    (data.sale_mode === "weight" &&
+      (size !== 1 || data.unit_label_vi !== "kg" || data.unit_label_en !== "kg")) ||
     !uuid(data.id, batchId) ||
     !uuid(data.farm_product_id, linkId) ||
     !day(data.start_date) ||
@@ -730,7 +738,18 @@ export function recoverFarmProductReadd(
   ).then((payload) => requireReaddReceipt(payload, farmId, productId, intent, true));
 }
 
-type BatchListSource = SourceRevision & Pick<FarmProduct, "supply_status">;
+type BatchSource = SourceRevision &
+  Pick<FarmProduct, "unit_size" | "unit_label_vi" | "unit_label_en">;
+type BatchListSource = BatchSource & Pick<FarmProduct, "supply_status">;
+
+function matchesBatchSource(batch: FarmStockBatch, source: BatchSource) {
+  return (
+    batch.sale_mode === source.sale_mode &&
+    Number(batch.unit_size) === Number(source.unit_size) &&
+    batch.unit_label_vi === source.unit_label_vi &&
+    batch.unit_label_en === source.unit_label_en
+  );
+}
 
 export function listFarmStockBatches(
   farmId: string,
@@ -757,7 +776,7 @@ export function listFarmStockBatches(
       )
         throw invalidApiResponse();
       if (
-        (source.sale_mode !== undefined && data.sale_mode !== source.sale_mode) ||
+        (!data.is_historical && !matchesBatchSource(data, source)) ||
         data.supply_generation > source.supply_generation ||
         data.is_historical !==
           (source.supply_status === "removed" ||
@@ -771,12 +790,12 @@ export function listFarmStockBatches(
 
 function validateBatchMutation(
   data: FarmStockBatch,
-  source: SourceRevision,
+  source: BatchSource,
   version: number,
   values?: Partial<StockBatchInput>,
 ) {
   if (
-    (source.sale_mode !== undefined && data.sale_mode !== source.sale_mode) ||
+    !matchesBatchSource(data, source) ||
     data.version !== version ||
     data.supply_generation !== source.supply_generation ||
     data.is_historical ||
@@ -793,7 +812,7 @@ export function updateFarmStockBatch(
   productId: string,
   batchId: string,
   payload: Partial<StockBatchInput> & { version: number },
-  source: SourceRevision,
+  source: BatchSource,
 ) {
   return api<FarmStockBatch>(`${sourcePath(farmId, productId)}/batches/${batchId}`, {
     method: "PATCH",
@@ -811,7 +830,7 @@ export function cancelFarmStockBatch(
   productId: string,
   batchId: string,
   version: number,
-  source: SourceRevision,
+  source: BatchSource,
 ) {
   return api<FarmStockBatch>(`${sourcePath(farmId, productId)}/batches/${batchId}/cancel`, {
     method: "POST",
