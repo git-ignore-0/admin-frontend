@@ -234,7 +234,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     return () => URL.revokeObjectURL(nextPreviewUrl);
   }, [selectedImage]);
 
-  const needsQuotaGroups = loaded && !byWeight && !conversion && csa && !csaLocked && !accessError;
+  const needsQuotaGroups = loaded && !byWeight && csa && !csaLocked && !accessError;
   useEffect(() => {
     if (!needsQuotaGroups || fetchedGroupPage.current === groupPage) return;
     const controller = new AbortController();
@@ -1082,10 +1082,10 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                 ) : (
                   <FormSelect
                     label={copy.saleType}
-                    disabled={busy || byWeight || conversion}
+                    disabled={busy || byWeight}
                     value={!byWeight && csa ? "yes" : "no"}
                     onChange={(selection) => {
-                      if (conversion) return;
+                      if (byWeight) return;
                       const enabled = selection === "yes";
                       setCsa(enabled);
                       if (!enabled) {
