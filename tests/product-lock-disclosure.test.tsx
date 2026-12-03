@@ -97,3 +97,36 @@ it("keeps the summary visible when there are no reference details to disclose", 
   expect(screen.getByText("Không thể xóa sản phẩm")).toBeVisible();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+
+it.each(["vi", "en"] as const)(
+  "shows new sale mode reasons with their domain links in %s",
+  (locale) => {
+    const groupId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+    const requestId = "87703641-2dce-4cac-8fc4-91e55f03e95f";
+    const copy = adminDictionaries[locale].storeCatalog;
+    render(
+      <AdminI18nProvider initialLocale={locale}>
+        <ProductLockDisclosure
+          summary={copy.productSaleModeLocked}
+          reasons={[
+            { code: "csa_quota", id: groupId, label: "Quota" },
+            { code: "pending_supply_request", id: requestId, label: "FSR-1" },
+          ]}
+        />
+      </AdminI18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: copy.showProductLockReasons }));
+    expect(screen.getByText(new RegExp(copy.productLockReasons.csa_quota))).toBeVisible();
+    expect(
+      screen.getByText(new RegExp(copy.productLockReasons.pending_supply_request)),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Quota" })).toHaveAttribute(
+      "href",
+      `/membership-catalog/products/${groupId}`,
+    );
+    expect(screen.getByRole("link", { name: "FSR-1" })).toHaveAttribute(
+      "href",
+      `/farm-supply-requests/${requestId}`,
+    );
+  },
+);

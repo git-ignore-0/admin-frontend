@@ -126,6 +126,8 @@ const lockReasonCodes: ReadonlySet<ProductLockReason["code"]> = new Set([
   "csa_hold",
   "farm_link",
   "csa_history",
+  "csa_quota",
+  "pending_supply_request",
   "store_reservation",
 ]);
 
@@ -264,8 +266,9 @@ function requireStoreProductDetail(
   )
     throw invalidApiResponse();
 
-  for (const key of ["edit_identity", "edit_csa", "delete"] as const) {
+  for (const key of ["edit_identity", "edit_csa", "delete", "edit_sale_mode"] as const) {
     const capability = product.capabilities[key];
+    if (key === "edit_sale_mode" && capability === undefined) continue;
     if (!isApiObject(capability) || typeof capability.allowed !== "boolean")
       throw invalidApiResponse();
     requireResponseList(capability.reasons, (reason) => {

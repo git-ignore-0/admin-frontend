@@ -155,13 +155,17 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const [categoryId, setCategoryId] = useState("");
   const [originalCategoryId, setOriginalCategoryId] = useState("");
   const [saleMode, setSaleMode] = useState<CommerceSaleMode>("unit");
+  const [originalSaleMode, setOriginalSaleMode] = useState<CommerceSaleMode>("unit");
   const [minimumDraft, setMinimumDraft] = useState<{ raw: string; locale: typeof locale }>();
   const [minimumRejected, setMinimumRejected] = useState(false);
-  const [savedMinimum, setSavedMinimum] = useState(100);
+  const [savedMinimum, setSavedMinimum] = useState<number | undefined>(100);
   const byWeight = saleMode === "weight";
-  const minimum = minimumDraft
-    ? parseCommerceQuantity(minimumDraft.raw, { saleMode, locale: minimumDraft.locale })
-    : { value: savedMinimum };
+  const conversion = Boolean(productId) && saleMode !== originalSaleMode;
+  const minimumEditable = !productId || (conversion && byWeight);
+  const minimum =
+    minimumEditable && minimumDraft
+      ? parseCommerceQuantity(minimumDraft.raw, { saleMode, locale: minimumDraft.locale })
+      : { value: savedMinimum };
   const minimumValue =
     minimum.value === undefined
       ? (minimumDraft?.raw ?? "")
@@ -180,6 +184,8 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const [previewUrl, setPreviewUrl] = useState("");
   const [status, setStatus] = useState<ProductStatus>("draft");
   const [capabilities, setCapabilities] = useState<ProductCapabilities>();
+  const saleModeLocked = Boolean(productId) && capabilities?.edit_sale_mode?.allowed !== true;
+  const conversionBlocked = conversion && saleModeLocked;
   const identityLocked = capabilities?.edit_identity.allowed === false;
   const csaLocked = capabilities?.edit_csa.allowed === false;
   const selling = status === "active";
@@ -229,7 +235,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     return () => URL.revokeObjectURL(nextPreviewUrl);
   }, [selectedImage]);
 
-  const needsQuotaGroups = loaded && !byWeight && csa && !csaLocked && !accessError;
+  const needsQuotaGroups = loaded && !byWeight && !conversion && csa && !csaLocked && !accessError;
   useEffect(() => {
     if (!needsQuotaGroups || fetchedGroupPage.current === groupPage) return;
     const controller = new AbortController();
@@ -262,10 +268,12 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     return () => controller.abort();
   }, [needsQuotaGroups, groupPage, groupRetry, isCurrent]);
 
-  const hydrateIdentity = useCallback((item: StoreProduct) => {
-    setSku(item.sku);
+  const hydrateSaleConfiguration = useCallback((item: StoreProduct) => {
     setSaleMode(item.sale_mode ?? "unit");
-    setSavedMinimum(item.min_order_quantity ?? 100);
+    setOriginalSaleMode(item.sale_mode ?? "unit");
+    setSavedMinimum(item.min_order_quantity);
+    setMinimumDraft(undefined);
+    setMinimumRejected(false);
     setUnitSize(formatDecimalInput(item.unit_size));
     setUnitVi(item.unit_label_vi);
     setUnitEn(item.unit_label_en);
@@ -282,7 +290,8 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     (item: StoreProductDetail) => {
       setSavedIdentity({ sku: item.sku, translations: item.translations });
       setVersion(item.version);
-      hydrateIdentity(item);
+      setSku(item.sku);
+      hydrateSaleConfiguration(item);
       hydrateCsa(item);
       setCategoryId(item.category_id);
       setOriginalCategoryId(item.category_id);
@@ -311,7 +320,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       setContent(next);
       setLongDescriptions(full);
     },
-    [hydrateIdentity, hydrateCsa],
+    [hydrateSaleConfiguration, hydrateCsa],
   );
 
   useEffect(() => {
@@ -372,6 +381,10 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   }
 
   function showSaveError(caught: unknown) {
+    if ((caught as ClientApiError | null)?.message === "product_sale_mode_locked") {
+      fail(copy.productSaleModeLocked);
+      return;
+    }
     if ((caught as ClientApiError | null)?.message === "commerce_weight_disabled") {
       fail(weightCopy.featureDisabled);
       return;
@@ -408,8 +421,20 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       setCapabilities(latest.capabilities);
       setSavedIdentity({ sku: latest.sku, translations: latest.translations });
       setOriginalCategoryId(latest.category_id);
-      if (!latest.capabilities.edit_identity.allowed) hydrateIdentity(latest);
-      if (!latest.capabilities.edit_csa.allowed) hydrateCsa(latest);
+      const latestSaleMode = latest.sale_mode ?? "unit";
+      const serverModeChanged = latestSaleMode !== originalSaleMode;
+      setOriginalSaleMode(latestSaleMode);
+      setSavedMinimum(latest.min_order_quantity);
+      if (!conversion) {
+        if (!latest.capabilities.edit_identity.allowed) setSku(latest.sku);
+        if (!latest.capabilities.edit_identity.allowed || serverModeChanged)
+          hydrateSaleConfiguration(latest);
+        if (serverModeChanged) {
+          setPrice("");
+          setPriceRejected(false);
+        }
+        if (!latest.capabilities.edit_csa.allowed) hydrateCsa(latest);
+      }
       const upload = pendingImage.current;
       if (upload && upload.id.toLowerCase() === latest.primary_image_id?.toLowerCase()) {
         pendingImage.current = null;
@@ -417,8 +442,15 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       }
       if (reason.kind === "rejected" && reason.problem.message === "version_conflict") {
         setRecovery({ reason, latestVersion: latest.version });
-      } else setRecovery(null);
+      } else {
+        if (reason.kind === "rejected") setVersion(latest.version);
+        setRecovery(null);
+      }
       if (reason.kind === "uncertain") fail(copy.productSaveUncertain);
+      else if (!conversion && serverModeChanged)
+        fail(copy.productSaleModeChanged, "retail_price_vnd");
+      else if (reason.problem.message === "product_sale_mode_locked")
+        fail(copy.productSaleModeLocked);
       else if (reason.problem.message === "validation_error") showSaveError(reason.problem);
       else fail(copy.statusConflict);
     } catch (caught) {
@@ -538,12 +570,30 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     );
   }
 
+  function changeSaleMode(value: string) {
+    if (!isCommerceSaleMode(value) || value === saleMode || saleModeLocked) return;
+    setSaleMode(value);
+    if (!productId) return;
+    setPrice("");
+    setPriceRejected(false);
+    setUnitSize("");
+    setUnitVi("");
+    setUnitEn("");
+    setMinimumDraft({ raw: "", locale });
+    setMinimumRejected(false);
+    setCsa(false);
+    setGroupId("");
+    setQuotaCost("");
+    setError("");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingRef.current || recovery || (!productId && creationControls.read()) || !canAct())
       return;
+    if (conversionBlocked) return fail(copy.productSaleModeLocked);
     if (priceRejected) return focusField("retail_price_vnd");
-    if (!productId && byWeight && minimumRejected) return focusField("min_order_quantity");
+    if (minimumEditable && byWeight && minimumRejected) return focusField("min_order_quantity");
     const leaf = categories.find((item) => item.id === categoryId && isSelectableCategory(item));
     const parsedSize = parsePositiveDecimal(unitSize);
     const parsedPrice = parsePositiveBigInteger(price);
@@ -577,7 +627,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     ] as const;
     const firstInvalid = fields.find(([invalid]) => invalid)?.[1];
     if (firstInvalid) return fail(copy.invalidForm, firstInvalid);
-    if (!productId && byWeight && minimum.value === undefined)
+    if (minimumEditable && byWeight && minimum.value === undefined)
       return fail(weightCopy.quantityError, "min_order_quantity");
     if (
       (["vi", "en"] as const).some(
@@ -624,6 +674,10 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         pendingImage.current = { id: savedImage.id, mayBeReferenced: false };
       }
       const payload = {
+        ...(conversion && {
+          sale_mode: saleMode,
+          ...(byWeight && { min_order_quantity: minimum.value }),
+        }),
         ...(!identityLocked && {
           sku: submittedSku,
           ...(!byWeight && {
@@ -679,7 +733,9 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       const protectedData = isProtectedDataError(caught) || problem?.status === 404;
       const locked =
         problem?.status === 409 &&
-        ["product_unit_in_use", "product_csa_hold_in_use"].includes(problem.message);
+        ["product_unit_in_use", "product_csa_hold_in_use", "product_sale_mode_locked"].includes(
+          problem.message,
+        );
       const validation = problem?.status === 400 && problem.message === "validation_error";
       const uncertain =
         saveInFlightRef.current && !protectedData && isUncertainMutationError(caught);
@@ -810,7 +866,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                   {recovery.reason.kind === "uncertain" && <span>{copy.productSaveUncertain}</span>}
                   <span>
                     {recovery.latestVersion
-                      ? copy.statusConflict
+                      ? error || copy.statusConflict
                       : copy.productCapabilitiesUnverified}
                   </span>
                   {recovery.error !== undefined && (
@@ -1003,16 +1059,20 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                   name="sale_mode"
                   label={weightCopy.saleMode}
                   value={saleMode}
-                  disabled={busy || Boolean(productId)}
-                  onChange={(value) => {
-                    if (isCommerceSaleMode(value)) setSaleMode(value);
-                  }}
+                  disabled={busy || saleModeLocked}
+                  onChange={changeSaleMode}
                 >
                   <Group gap="md" mt="xs">
                     <Radio value="unit" label={weightCopy.unit} />
                     <Radio value="weight" label={weightCopy.weight} />
                   </Group>
                 </Radio.Group>
+                {saleModeLocked && (
+                  <ProductLockDisclosure
+                    summary={copy.productSaleModeLocked}
+                    reasons={capabilities?.edit_sale_mode?.reasons ?? []}
+                  />
+                )}
                 {!byWeight && csaLocked ? (
                   <TextInput
                     label={copy.saleType}
@@ -1023,9 +1083,10 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                 ) : (
                   <FormSelect
                     label={copy.saleType}
-                    disabled={busy || byWeight}
+                    disabled={busy || byWeight || conversion}
                     value={!byWeight && csa ? "yes" : "no"}
                     onChange={(selection) => {
+                      if (conversion) return;
                       const enabled = selection === "yes";
                       setCsa(enabled);
                       if (!enabled) {
@@ -1060,15 +1121,20 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                     label={weightCopy.minimum}
                     name="min_order_quantity"
                     decimalSeparator={locale === "vi" ? "," : "."}
-                    value={minimumDraft?.locale === locale ? minimumDraft.raw : minimumValue}
+                    value={
+                      minimumEditable && minimumDraft?.locale === locale
+                        ? minimumDraft.raw
+                        : minimumValue
+                    }
                     required
                     disabled={busy}
-                    readOnly={Boolean(productId)}
+                    readOnly={!minimumEditable}
                     reportRejectedKeys
                     error={minimumRejected ? editRejected : undefined}
                     rejected={minimumRejected}
-                    onRejectedEdit={productId ? undefined : () => setMinimumRejected(true)}
+                    onRejectedEdit={minimumEditable ? () => setMinimumRejected(true) : undefined}
                     onValueChange={(raw) => {
+                      if (!minimumEditable) return;
                       setMinimumDraft({ raw, locale });
                       setMinimumRejected(false);
                     }}
@@ -1185,7 +1251,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
             </Button>
             <Button
               loading={busy}
-              disabled={busy || recovery !== null || Boolean(createIntent)}
+              disabled={busy || recovery !== null || Boolean(createIntent) || conversionBlocked}
               type="submit"
             >
               {busy ? copy.saving : copy.save}

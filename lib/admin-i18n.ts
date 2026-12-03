@@ -742,6 +742,9 @@ const vi = {
     startSellingHint: "Sản phẩm đủ điều kiện sẽ xuất hiện trên Store.",
     statusConflict: "Trạng thái hoặc quyền thao tác đã thay đổi. Đã tải lại thông tin sản phẩm.",
     productLocked: "Không thể thay đổi mã SKU và đơn vị bán",
+    productSaleModeLocked: "Không thể thay đổi phương thức bán của sản phẩm.",
+    productSaleModeChanged:
+      "Phương thức bán đã thay đổi trên máy chủ. Hãy nhập lại giá theo phương thức bán mới.",
     productCsaLocked: "Cấu hình CSA đã được khóa trong thời gian còn lượt giữ hàng.",
     productDeleteBlocked: "Không thể xóa sản phẩm vì còn dữ liệu liên quan.",
     batchIncreaseBlocked: "Chỉ sản phẩm Đang bán mới được nhập thêm hoặc tăng nguồn tồn.",
@@ -774,6 +777,8 @@ const vi = {
       csa_hold: "Đợt CSA còn giữ hàng",
       farm_link: "Liên kết trang trại",
       csa_history: "Lịch sử CSA",
+      csa_quota: "Cấu hình quota CSA",
+      pending_supply_request: "Yêu cầu cung ứng đang chờ duyệt",
       store_reservation: "Giữ hàng Store",
     },
     title: "Danh mục cửa hàng",
@@ -2222,6 +2227,9 @@ const en: AdminDictionary = {
     statusConflict:
       "The status or available actions changed. Product information has been refreshed.",
     productLocked: "The SKU and selling unit can’t be changed",
+    productSaleModeLocked: "The product's sale mode cannot be changed.",
+    productSaleModeChanged:
+      "Sale mode changed on the server. Enter a new price for the current sale mode.",
     productCsaLocked: "CSA configuration is locked while there is an effective stock hold.",
     productDeleteBlocked: "This product has related records and cannot be deleted.",
     batchIncreaseBlocked: "Stock can only be added or increased for products that are selling.",
@@ -2253,6 +2261,8 @@ const en: AdminDictionary = {
       csa_hold: "CSA round with a stock hold",
       farm_link: "Farm link",
       csa_history: "CSA history",
+      csa_quota: "CSA quota configuration",
+      pending_supply_request: "Pending supply request",
       store_reservation: "Store reservation",
     },
     title: "Store catalog",

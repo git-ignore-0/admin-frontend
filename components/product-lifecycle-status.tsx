@@ -53,7 +53,15 @@ export function ProductLockReasons({ reasons }: { reasons: ProductLockReason[] }
         const farm = ["stock_batch", "legacy_supply", "farm_link"].includes(reason.code);
         const order = ["store_order", "store_reservation"].includes(reason.code);
         const id = farm ? reason.farm_id : reason.id;
-        const path = farm ? "/farms" : order ? "/store-orders" : "/csa-rounds";
+        const path = farm
+          ? "/farms"
+          : order
+            ? "/store-orders"
+            : reason.code === "csa_quota"
+              ? "/membership-catalog/products"
+              : reason.code === "pending_supply_request"
+                ? "/farm-supply-requests"
+                : "/csa-rounds";
         const farmName =
           locale === "vi"
             ? reason.farm_name_vi || reason.farm_name_en

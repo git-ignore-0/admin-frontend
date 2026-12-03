@@ -41,6 +41,8 @@ export type ProductLockReason = {
     | "csa_hold"
     | "farm_link"
     | "csa_history"
+    | "csa_quota"
+    | "pending_supply_request"
     | "store_reservation";
   id?: string;
   farm_id?: string;
@@ -52,6 +54,7 @@ export type ProductLockReason = {
 type ProductCapability = { allowed: boolean; reasons: ProductLockReason[] };
 
 export type ProductCapabilities = {
+  edit_sale_mode?: ProductCapability;
   edit_identity: ProductCapability;
   edit_csa: ProductCapability;
   delete: ProductCapability;
