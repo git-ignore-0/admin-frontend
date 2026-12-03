@@ -155,6 +155,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const [categoryId, setCategoryId] = useState("");
   const [saleMode, setSaleMode] = useState<CommerceSaleMode>("unit");
   const originalSaleMode = savedProduct?.sale_mode ?? "unit";
+  const conversionRefreshed = useRef(false);
   const [minimumDraft, setMinimumDraft] = useState<{ raw: string; locale: typeof locale }>();
   const [minimumRejected, setMinimumRejected] = useState(false);
   const byWeight = saleMode === "weight";
@@ -203,6 +204,9 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     error?: unknown;
     latestVersion?: number;
   } | null>(null);
+  const conversionRecoveryPending = conversion && recovery !== null && !recovery.latestVersion;
+  const saleModeControlsDisabled =
+    busy || conversionRecoveryPending || (saleModeLocked && !conversion);
 
   function canAct() {
     return mountedRef.current && !accessRevoked.current && isCurrent();
@@ -292,6 +296,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
 
   const hydrate = useCallback(
     (item: StoreProductDetail) => {
+      conversionRefreshed.current = false;
       setSavedProduct(item);
       setVersion(item.version);
       setSku(item.sku);
@@ -424,6 +429,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       setCapabilities(latest.capabilities);
       setSavedProduct(latest);
       const serverModeChanged = (latest.sale_mode ?? "unit") !== originalSaleMode;
+      conversionRefreshed.current = conversion && !serverModeChanged;
       if (serverModeChanged || !conversion) {
         const latestIdentityLocked = !latest.capabilities.edit_identity.allowed;
         if (latestIdentityLocked) setSku(latest.sku);
@@ -569,12 +575,28 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   }
 
   function changeSaleMode(value: string) {
-    if (!isCommerceSaleMode(value) || value === saleMode || saleModeLocked) return;
+    if (!isCommerceSaleMode(value) || value === saleMode || conversionRecoveryPending) return;
+    const returningTo = conversion && value === originalSaleMode ? savedProduct : undefined;
+    if (saleModeLocked && !returningTo) return;
+    const restoreLatest = conversionRefreshed.current;
+    conversionRefreshed.current = false;
+
+    if (returningTo && restoreLatest) {
+      setVersion(returningTo.version);
+      setSku(returningTo.sku);
+      hydrateSaleConfiguration(returningTo);
+      hydrateCsa(returningTo);
+      setPrice(returningTo.retail_price_vnd);
+      setPriceRejected(false);
+      setRecovery(null);
+      setError("");
+      return;
+    }
+
     setSaleMode(value);
     if (!productId) return;
     setPrice("");
     setPriceRejected(false);
-    const returningTo = value === originalSaleMode ? savedProduct : undefined;
     setUnitConfiguration(identityLocked ? returningTo : undefined);
     setMinimumDraft({ raw: "", locale });
     setMinimumRejected(false);
@@ -1058,12 +1080,23 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                   name="sale_mode"
                   label={weightCopy.saleMode}
                   value={saleMode}
-                  disabled={busy || saleModeLocked}
                   onChange={changeSaleMode}
                 >
                   <Group gap="md" mt="xs">
-                    <Radio value="unit" label={weightCopy.unit} />
-                    <Radio value="weight" label={weightCopy.weight} />
+                    <Radio
+                      value="unit"
+                      label={weightCopy.unit}
+                      disabled={
+                        saleModeControlsDisabled || (conversionBlocked && originalSaleMode !== "unit")
+                      }
+                    />
+                    <Radio
+                      value="weight"
+                      label={weightCopy.weight}
+                      disabled={
+                        saleModeControlsDisabled || (conversionBlocked && originalSaleMode !== "weight")
+                      }
+                    />
                   </Group>
                 </Radio.Group>
                 {saleModeLocked && (

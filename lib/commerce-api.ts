@@ -346,7 +346,27 @@ export async function saveStoreProduct(
     init,
     { shouldRedirectToLogin: active },
   );
-  return { ...requireStoreProductDetail(product, id, id ? undefined : "draft"), removed: false };
+  const saved = requireStoreProductDetail(product, id, id ? undefined : "draft");
+  if (id && payload.sale_mode !== undefined) {
+    if (
+      saved.sale_mode !== payload.sale_mode ||
+      payload.version === undefined ||
+      saved.version !== payload.version + 1 ||
+      parsePositiveBigInteger(saved.retail_price_vnd).value !==
+        parsePositiveBigInteger(payload.retail_price_vnd ?? "").value ||
+      (saved.csa_quota_group_id?.toLowerCase() ?? null) !==
+        (payload.csa_quota_group_id?.toLowerCase() ?? null) ||
+      saved.csa_quota_cost !== (payload.csa_quota_cost ?? 0) ||
+      (saved.sale_mode === "weight"
+        ? saved.min_order_quantity !== payload.min_order_quantity
+        : parsePositiveDecimal(saved.unit_size).value !==
+            parsePositiveDecimal(payload.unit_size ?? "").value ||
+          saved.unit_label_vi !== payload.unit_label_vi?.trim() ||
+          saved.unit_label_en !== payload.unit_label_en?.trim())
+    )
+      throw invalidApiResponse();
+  }
+  return { ...saved, removed: false };
 }
 
 export async function getStoreProductCreation(key: string, signal?: AbortSignal) {

@@ -131,6 +131,81 @@ describe("Product sale mode contract", () => {
       if (mode === "unit") expect(JSON.parse(init.body)).not.toHaveProperty("min_order_quantity");
     },
   );
+
+  const quota = { id: categoryId, name: "Rau", translations: [] };
+  const unitConversion = {
+    version: 3,
+    sale_mode: "unit" as const,
+    retail_price_vnd: "9007199254740993",
+    unit_size: "0.5",
+    unit_label_vi: "kg",
+    unit_label_en: "kg",
+    csa_quota_group_id: quota.id,
+    csa_quota_cost: 0.25,
+  };
+  const convertedUnit = {
+    ...productResponse,
+    version: 4,
+    csa_quota_group_id: quota.id,
+    csa_quota_group: quota,
+    csa_quota_cost: 0.25,
+    capabilities,
+  };
+
+  it("confirms a unit conversion with CSA and normalized unit size", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ data: convertedUnit }));
+    await expect(saveStoreProduct(unitConversion, productId)).resolves.toMatchObject(convertedUnit);
+  });
+
+  it.each([
+    ["version", { version: 5 }],
+    ["price", { retail_price_vnd: "9007199254740992" }],
+    ["size", { unit_size: "0.750" }],
+    ["Vietnamese unit label", { unit_label_vi: "gói" }],
+    ["English unit label", { unit_label_en: "pack" }],
+    [
+      "CSA quota group",
+      {
+        csa_quota_group_id: productId,
+        csa_quota_group: { ...quota, id: productId },
+      },
+    ],
+    ["CSA cost", { csa_quota_cost: 2 }],
+  ] as const)("rejects a conversion response with a different %s", async (_field, overrides) => {
+    fetchMock.mockResolvedValueOnce(Response.json({ data: { ...convertedUnit, ...overrides } }));
+    await expect(saveStoreProduct(unitConversion, productId)).rejects.toThrow("invalid_response");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["sale mode", productResponse],
+    [
+      "minimum",
+      {
+        ...productResponse,
+        sale_mode: "weight",
+        unit_size: "1.000",
+        price_basis_quantity: 1000,
+        min_order_quantity: 350,
+      },
+    ],
+  ] as const)("rejects a weight conversion response with a different %s", async (_field, response) => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ data: { ...response, version: 4, capabilities } }),
+    );
+    await expect(
+      saveStoreProduct(
+        {
+          version: 3,
+          sale_mode: "weight",
+          retail_price_vnd: productResponse.retail_price_vnd,
+          min_order_quantity: 200,
+        },
+        productId,
+      ),
+    ).rejects.toThrow("invalid_response");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Commerce API and compatibility adapter", () => {
