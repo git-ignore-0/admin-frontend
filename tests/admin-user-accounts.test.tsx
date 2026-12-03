@@ -1595,7 +1595,8 @@ describe("CMS account administration", () => {
     );
     show(<UserDetail userId={userId} />, "vi");
 
-    const orders = (await screen.findByRole("heading", { name: "Đơn hàng" })).closest("section")!;
+    const orders = await screen.findByRole("link", { name: "Đơn hàng" });
+    expect(within(orders).getByRole("heading", { name: "Đơn hàng" })).toBeVisible();
     expect(within(orders).getByText("12")).toBeVisible();
     expect(within(orders).getByText("đơn hàng")).toBeVisible();
     const csa = screen.getByRole("heading", { name: "CSA" }).closest("a")!;

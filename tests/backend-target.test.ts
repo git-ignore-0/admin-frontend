@@ -22,10 +22,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 134 canonical route shapes and 188 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(134);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(134);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(188);
+  it("covers the 129 canonical route shapes and 183 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(129);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(129);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(183);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);

@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { apiErrorContext, isApiObject } from "@/lib/client-error";
+import { farmBatchQuery } from "@/lib/farm-supply-query";
 import {
   linkFarmProducts,
   recoverFarmProductLinking,
@@ -771,6 +773,29 @@ it("parses mixed historical snapshots independently of current packaging", async
   };
   fetchMock.mockResolvedValueOnce(Response.json(envelope));
   await expect(listFarmStockBatches(farmId, productId, {}, { source })).resolves.toEqual(envelope);
+});
+
+it("refreshes an observed batch page when only the source revision changes", async () => {
+  const source = { ...sourceRemoved, version: 2 };
+  const filter = { scope: "history", page: 1 } as const;
+  const batch = { ...stockBatch, is_historical: true, available_quantity: 0 };
+  const meta = { page: 1, page_size: 20, total: 1 };
+  fetchMock
+    .mockResolvedValueOnce(Response.json({ data: [batch], meta }))
+    .mockResolvedValueOnce(Response.json({ data: [{ ...batch, source_version: 3 }], meta }));
+  const client = new QueryClient();
+  const observer = new QueryObserver(client, farmBatchQuery(source, filter));
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    expect((await observer.refetch()).data?.data[0].source_version).toBe(2);
+    observer.setOptions(farmBatchQuery({ ...source, version: 3 }, filter));
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.data[0].source_version).toBe(3));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });
 
 it.each([

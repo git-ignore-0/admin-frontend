@@ -21,6 +21,7 @@ export function farmBatchQuery(source: FarmProduct, filter: FarmBatchFilter) {
       source.product_id,
       source.id,
       source.supply_generation,
+      source.version,
       source.supply_status,
       filter,
     ],
