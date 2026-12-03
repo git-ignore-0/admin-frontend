@@ -13,6 +13,14 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
+import { refreshAdminMembershipOwner } from "@/lib/admin-users-query";
+import {
+  csaCustomerHref,
+  readCsaCustomerListContext,
+  requireMembershipOwner,
+} from "@/lib/csa-customers-query";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
@@ -94,6 +102,8 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
 
 function MembershipDetailContent({ membershipId }: { membershipId: string }) {
   const { locale, t } = useAdminI18n();
+  const client = useQueryClient();
+  const csaListContext = readCsaCustomerListContext(useSearchParams() ?? new URLSearchParams());
   const toast = useToast();
   const isCurrent = useIsAdminQueryScopeCurrent();
   const { intent, controls } = useAdminMutationIntent<UsageIntent, true>(
@@ -214,6 +224,7 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
       );
       if (!read.current()) return null;
       if (latest?.id !== membershipId) throw invalidApiResponse();
+      requireMembershipOwner(latest);
       if (revoked.current) {
         revoked.current = false;
         setAccessLost(false);
@@ -266,6 +277,7 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
   }, [historyPage, locale, membershipId, ownsAccess, retire, startRead, t]);
 
   const contractId = item?.contract?.id ?? "";
+  const membershipUserId = item?.user_id;
   const currentContractId = useRef("");
   currentContractId.current = contractId;
   const contractVersions: CSAContractVersion[] = [...(contract?.versions ?? [])].sort(
@@ -289,7 +301,12 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
         { shouldRedirectToLogin: read.current },
       );
       if (!read.current()) return;
-      if (latest?.id !== contractId || !Array.isArray(latest.available_locales))
+      if (
+        latest?.id !== contractId ||
+        latest.membership_id !== membershipId ||
+        latest.user_id !== membershipUserId ||
+        !Array.isArray(latest.available_locales)
+      )
         throw invalidApiResponse();
       setContract(latest);
     } catch (caught) {
@@ -303,7 +320,15 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
       if (read.current()) setContractLoading(false);
       read.finish();
     }
-  }, [contractId, membershipId, ownsAccess, retire, startRead, t.memberships.contractUnavailable]);
+  }, [
+    contractId,
+    membershipId,
+    membershipUserId,
+    ownsAccess,
+    retire,
+    startRead,
+    t.memberships.contractUnavailable,
+  ]);
 
   useEffect(() => void loadMembership(), [loadMembership]);
   useEffect(() => {
@@ -559,6 +584,8 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
       );
       if (!ownsAccess(revision)) return;
       if (revoked?.id !== membershipId) throw invalidApiResponse();
+      requireMembershipOwner(revoked, item.user_id);
+      void refreshAdminMembershipOwner(client, item.user_id, false);
       setItem((current) =>
         current
           ? {
@@ -634,7 +661,10 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
   return (
     <>
       <div className="detail-page-heading membership-detail-heading">
-        <DetailBackLink href={`/csa-customers/${item.customer_id}`} label={t.csaCustomers.back} />
+        <DetailBackLink
+          href={csaCustomerHref(csaListContext, item.user_id)}
+          label={t.csaCustomers.back}
+        />
       </div>
       {loadError && (
         <div className="load-error-state">

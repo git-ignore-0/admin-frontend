@@ -45,12 +45,14 @@ const product: StoreProduct = {
 function EditableOrder({
   kind,
   locale = "en",
+  lineProduct = product,
   productsError,
   lineErrors,
   shippingError,
 }: {
   kind: StoreOrderKind;
   locale?: "vi" | "en";
+  lineProduct?: StoreProduct;
   productsError?: string;
   lineErrors?: Parameters<typeof StoreOrderCreateProducts>[0]["lineErrors"];
   shippingError?: string;
@@ -59,7 +61,7 @@ function EditableOrder({
     ...blankStoreOrderDraft<StoreProduct>(),
     kind,
     shippingFee: "10",
-    lines: [{ product, quantity: "12", unitPrice: "50" }],
+    lines: [{ product: lineProduct, quantity: "12", unitPrice: "50" }],
   });
   const preview = validateStoreOrderDraft(draft, locale);
   return (
@@ -91,18 +93,54 @@ function EditableOrder({
       <StoreOrderCreatePricing
         kind={kind}
         rawShipping={draft.shippingFee}
-        shippingFeeRejected={draft.shippingFeeRejected}
+        shippingRejected={draft.shippingFeeRejected}
         preview={preview}
         disabled={false}
         showErrors={false}
         shippingError={shippingError}
-        onShippingChange={(shippingFee, shippingFeeRejected) =>
+        onShippingChange={(shippingFee, shippingFeeRejected = false) =>
           setDraft((current) => ({ ...current, shippingFee, shippingFeeRejected }))
         }
       />
     </AdminI18nProvider>
   );
 }
+
+it("uses the shared VND format and accepts only decimal weight input for weighted products", () => {
+  render(<EditableOrder kind="historical" lineProduct={{ ...product, sale_mode: "weight" }} />);
+  const row = within(screen.getByRole("listitem", { name: "Tomato" }));
+  const quantity = row.getByRole("textbox", { name: "Weight (kg) · Tomato" });
+  const price = row.getByRole("textbox", { name: "Price per kg · Tomato" });
+
+  fireEvent.change(price, { target: { value: "90500" } });
+  expect(price).toHaveValue("90.500");
+  expect(row.getByText("₫/kg", { exact: true })).toBeVisible();
+  fireEvent.focus(price);
+  expect(price).toHaveValue("90500");
+  fireEvent.blur(price);
+  expect(price).toHaveValue("90.500");
+  const fee = screen.getByRole("textbox", { name: "Delivery fee (VND)" });
+  fireEvent.change(fee, { target: { value: "7000" } });
+  expect(fee).toHaveValue("7.000");
+  fireEvent.focus(fee);
+  expect(fee).toHaveValue("7000");
+  fireEvent.blur(fee);
+  expect(fee).toHaveValue("7.000");
+
+  const weight = quantity as HTMLInputElement;
+  weight.select();
+  paste(weight, "0,535");
+  expect(quantity).toHaveValue("0.535");
+  weight.select();
+  paste(weight, "1,234");
+  expect(quantity).toHaveValue("0.535");
+  fireEvent.change(quantity, { target: { value: "0.535a" } });
+  expect(quantity).toHaveValue("0.535");
+  expect(quantity).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(quantity, { target: { value: "0.500" } });
+  expect(quantity).toHaveValue("0.500");
+  expect(quantity).not.toHaveAttribute("aria-invalid", "true");
+});
 
 function paste(input: HTMLInputElement, value: string) {
   const start = input.selectionStart ?? 0;
@@ -152,6 +190,7 @@ it("rejects invalid keyboard, clipboard, and input operations while replacing se
   const unitPrice = screen.getByRole("textbox", { name: "Unit price (VND) · Tomato" });
   const fee = screen.getByRole("textbox", { name: "Delivery fee (VND)" });
   for (const input of [unitPrice, fee]) {
+    fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "9007199254740991" } });
     expect(input).toHaveValue("9007199254740991");
     fireEvent.change(input, { target: { value: "9007199254740992" } });
@@ -170,7 +209,7 @@ it("commits a composition only when the full replacement is valid", () => {
   fireEvent.input(quantity, { target: { value: "3e2" }, isComposing: true, data: "3e" });
   fireEvent.compositionEnd(quantity, { data: "3e" });
   expect(quantity).toHaveValue("12");
-  expect(quantity).toHaveAccessibleDescription("Enter a whole number from 1 to 999.");
+  expect(quantity).toHaveAccessibleDescription(/the last edit was rejected/i);
   expect(quantity.selectionStart).toBe(0);
   expect(quantity.selectionEnd).toBe(1);
 
@@ -188,6 +227,7 @@ it.each([
   render(<EditableOrder kind="historical" locale={locale} />);
   names.forEach((name, index) => {
     const input = screen.getByRole<HTMLInputElement>("textbox", { name });
+    fireEvent.focus(input);
     const initial = input.value;
     const max = index === 0 ? "999" : "9007199254740991";
     const overflow = index === 0 ? "1000" : "9007199254740992";
@@ -228,7 +268,7 @@ it.each([
         isComposing: true,
       });
       expect(input).toHaveValue(initial);
-      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(input).not.toHaveAttribute("aria-invalid", "true");
     }
     fireEvent.compositionEnd(input, { data: "12đ" });
     expect(input).toHaveValue(initial);
@@ -264,7 +304,7 @@ it.each([
   });
 });
 
-it("announces rejected replacements at the control and preserves keyboard shortcuts", () => {
+it("marks rejected replacements and clears the error when the same value is entered again", () => {
   render(<EditableOrder kind="historical" />);
   const quantity = screen.getByRole<HTMLInputElement>("textbox", { name: "Quantity · Tomato" });
   for (const operation of [
@@ -281,15 +321,16 @@ it("announces rejected replacements at the control and preserves keyboard shortc
   paste(quantity, "1.5");
   expect(quantity).toHaveValue("12");
   expect(quantity).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByRole("alert")).toHaveTextContent("Enter a whole number from 1 to 999.");
+  expect(quantity).toHaveAccessibleDescription(/the last edit was rejected/i);
   paste(quantity, "12");
   expect(quantity).not.toHaveAttribute("aria-invalid", "true");
 
   const fee = screen.getByRole<HTMLInputElement>("textbox", { name: /Delivery fee/ });
+  fireEvent.focus(fee);
   fee.select();
   paste(fee, "-100");
   expect(fee).toHaveValue("10");
-  expect(fee).toHaveAccessibleDescription(/enter a whole VND amount/i);
+  expect(fee).toHaveAccessibleDescription(/the last edit was rejected/i);
   paste(fee, "000100");
   expect(fee).toHaveValue("000100");
   expect(fee).not.toHaveAttribute("aria-invalid", "true");

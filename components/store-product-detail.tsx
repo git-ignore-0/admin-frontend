@@ -1,5 +1,7 @@
 "use client";
 
+import { formatCommerceMoney, formatCommerceQuantity } from "@/lib/commerce-quantity";
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   ActionIcon,
   Alert,
@@ -258,6 +260,8 @@ function ProductDetailContent({ productId }: { productId: string }) {
         setItem(null);
         setDialog(null);
         setLoadError({ cause: caught });
+      } else if (message === "commerce_weight_disabled") {
+        setDialogError(commerceWeightCopy(locale).featureDisabled);
       } else if (
         message === "csrf_rejected" ||
         (status === 400 && !isUncertainMutationError(caught))
@@ -363,18 +367,27 @@ function ProductDetailContent({ productId }: { productId: string }) {
                 </Group>
                 <Group gap="xs" align="baseline">
                   <Text size="lg" fw={600}>
-                    {new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(
-                      BigInt(item.retail_price_vnd),
-                    )}{" "}
-                    ₫
+                    {formatCommerceMoney(item.retail_price_vnd, locale)}
                   </Text>
                   <Text size="sm" c="dimmed">
-                    / {formatDecimalInput(item.unit_size)} {unitLabel}
+                    {item.sale_mode === "weight"
+                      ? "/ kg"
+                      : `/ ${formatDecimalInput(item.unit_size)} ${unitLabel}`}
                   </Text>
                 </Group>
               </Stack>
             </Flex>
             <RecordDetailFields>
+              {item.sale_mode === "weight" && (
+                <>
+                  <RecordDetailField label={commerceWeightCopy(locale).saleMode}>
+                    {commerceWeightCopy(locale).weight}
+                  </RecordDetailField>
+                  <RecordDetailField label={commerceWeightCopy(locale).minimum}>
+                    {formatCommerceQuantity(item.min_order_quantity ?? 100, "weight", locale)}
+                  </RecordDetailField>
+                </>
+              )}
               <RecordDetailField label={copy.category}>{item.category_slug}</RecordDetailField>
               <RecordDetailField label={copy.slug}>/{item.slug}</RecordDetailField>
               <RecordDetailField label={copy.saleType}>

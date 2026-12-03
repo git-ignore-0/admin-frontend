@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Button, Divider, Select, Skeleton, Stack, Table, Text } from "@mantine/core";
+import { Box, Button, Divider, Group, Select, Skeleton, Stack, Table, Text } from "@mantine/core";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -23,6 +23,7 @@ import {
   csaPurchaseStatuses,
   readCsaPurchaseListContext,
 } from "@/lib/csa-purchase-navigation";
+import { formatMembershipDuration } from "@/lib/membership-format";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import type { CSAPurchaseRequest, CSAPurchaseRequestStatus, PaginationMeta } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
@@ -42,7 +43,7 @@ function validatePurchaseRequestRecord(item: CSAPurchaseRequest) {
 }
 
 export function CSAPurchaseRequestList() {
-  const { t } = useAdminI18n();
+  const { locale, t } = useAdminI18n();
   const copy = t.csaPurchases;
   const dictionaryRef = useRef(t);
   dictionaryRef.current = t;
@@ -127,10 +128,17 @@ export function CSAPurchaseRequestList() {
       tabIndex={initialLoading ? undefined : 0}
     >
       <Table aria-label={copy.title} aria-busy={loading || undefined} withRowBorders>
+        <colgroup>
+          <col style={{ width: "1%" }} />
+          <col />
+          <col />
+          <col />
+          <col style={{ width: "1%" }} />
+        </colgroup>
         <Table.Thead>
           <Table.Tr>
             {labels.map((label) => (
-              <Table.Th key={label} scope="col">
+              <Table.Th key={label} scope="col" style={{ whiteSpace: "nowrap" }}>
                 {label}
               </Table.Th>
             ))}
@@ -149,13 +157,12 @@ export function CSAPurchaseRequestList() {
               ))
             : items?.map((item) => (
                 <Table.Tr key={item.id} onClick={openRecordFromRow} style={{ cursor: "pointer" }}>
-                  <Table.Td>
+                  <Table.Td style={{ whiteSpace: "nowrap" }}>
                     <DataListRecordLink
                       component={AdminNavigationLink}
                       href={csaPurchaseHref(context, item.id)}
                       data-record-link
                       aria-label={`${item.request_code}: ${item.name}`}
-                      style={{ overflowWrap: "anywhere" }}
                     >
                       {item.request_code}
                     </DataListRecordLink>
@@ -165,7 +172,7 @@ export function CSAPurchaseRequestList() {
                       <Text fw={600} size="sm">
                         {item.name}
                       </Text>
-                      <Text c="dimmed" size="sm">
+                      <Text c="dimmed" size="sm" style={{ whiteSpace: "nowrap" }}>
                         {formatVietnamPhone(item.phone) || "—"}
                       </Text>
                     </Stack>
@@ -173,23 +180,34 @@ export function CSAPurchaseRequestList() {
                   <Table.Td>
                     <Stack gap={4} style={{ overflowWrap: "anywhere" }}>
                       <Text size="sm">{item.package_snapshot.name}</Text>
-                      <Text c="dimmed" size="sm">
-                        {item.price_option_snapshot.name}
-                      </Text>
-                      <Text c="dimmed" size="sm">
-                        {item.payment_plan?.payment_type === "installment"
-                          ? copy.installments.installment.replace(
-                              "{count}",
-                              String(item.payment_plan.installment_count),
-                            )
-                          : copy.installments.full}
-                      </Text>
+                      <Group
+                        gap={4}
+                        align="baseline"
+                        style={{ columnGap: "var(--mantine-spacing-xs)" }}
+                      >
+                        <Text c="dimmed" size="sm" miw={0}>
+                          {formatMembershipDuration(
+                            item.price_option_snapshot.duration_months,
+                            locale,
+                          )}
+                        </Text>
+                        <Text c="dimmed" size="sm" style={{ whiteSpace: "nowrap" }}>
+                          {item.payment_plan?.payment_type === "installment"
+                            ? copy.installments.installment.replace(
+                                "{count}",
+                                String(item.payment_plan.installment_count),
+                              )
+                            : copy.installments.full}
+                        </Text>
+                      </Group>
                     </Stack>
                   </Table.Td>
                   <Table.Td>
-                    <CSAPurchaseStatusBadge status={item.status} />
+                    <Box w="max-content">
+                      <CSAPurchaseStatusBadge status={item.status} />
+                    </Box>
                   </Table.Td>
-                  <Table.Td>
+                  <Table.Td style={{ whiteSpace: "nowrap" }}>
                     <Text component="time" size="sm" dateTime={item.created_at}>
                       {formatAdminDateTime(item.created_at)}
                     </Text>

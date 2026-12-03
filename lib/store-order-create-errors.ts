@@ -6,6 +6,7 @@ import {
   type ClientApiError,
 } from "@/lib/client-error";
 import type { StoreOrderDraft } from "@/lib/store-order-draft";
+import type { StoreProduct } from "@/lib/types";
 
 type LineFieldIssues = { quantity?: string; unitPrice?: string; product?: string };
 const guestFields = [
@@ -26,9 +27,9 @@ function hasIssue(issue: unknown): boolean {
 
 export function storeOrderCreateErrors(
   problem: ClientApiError | undefined,
-  productIds: string[],
+  products: Pick<StoreProduct, "id" | "sale_mode">[],
   invalid: string,
-  quantity: string,
+  quantity: (mode: StoreProduct["sale_mode"]) => string,
   price: string,
   unavailable: string,
   stockChanged: string,
@@ -46,29 +47,36 @@ export function storeOrderCreateErrors(
   const lines: Record<string, LineFieldIssues> = {};
   if (Array.isArray(fields.lines)) {
     fields.lines.forEach((row, index) => {
-      const id = productIds[index];
-      if (!id || !isApiObject(row)) return;
+      const product = products[index];
+      if (!product || !isApiObject(row)) return;
       const issue: LineFieldIssues = {};
-      if (hasIssue(row.quantity)) issue.quantity = quantity;
+      if (hasIssue(row.quantity)) issue.quantity = quantity(product.sale_mode);
       if (hasIssue(row.unit_price_vnd)) issue.unitPrice = price;
-      if (hasIssue(row.product_id) || hasIssue(row.non_field_errors)) issue.product = unavailable;
-      if (Object.keys(issue).length) lines[id] = issue;
+      if (hasIssue(row.product_id) || hasIssue(row.sale_mode) || hasIssue(row.non_field_errors))
+        issue.product = unavailable;
+      if (Object.keys(issue).length) lines[product.id] = issue;
     });
   }
   const context = apiErrorContext<unknown>(problem);
   const details = isApiObject(context) ? context : {};
   const unavailableIds = details.product_ids;
   if (problem?.message === "store_product_changed" && Array.isArray(unavailableIds)) {
-    for (const id of productIds) {
+    for (const { id } of products) {
       if (unavailableIds.includes(id)) lines[id] = { ...lines[id], product: unavailable };
     }
   }
+  const affectedProduct = products.find(({ id }) => id === details.product_id);
   if (
-    problem?.message === "store_stock_changed" &&
-    typeof details.product_id === "string" &&
-    productIds.includes(details.product_id)
+    affectedProduct &&
+    (problem?.message === "store_stock_changed" ||
+      problem?.message === "store_quantity_invalid" ||
+      (problem?.message === "store_requote_required" && details.reason === "stock_changed"))
   ) {
-    lines[details.product_id] = { ...lines[details.product_id], quantity: stockChanged };
+    const { id, sale_mode } = affectedProduct;
+    lines[id] = {
+      ...lines[id],
+      quantity: problem?.message === "store_quantity_invalid" ? quantity(sale_mode) : stockChanged,
+    };
   }
   return {
     buyer,

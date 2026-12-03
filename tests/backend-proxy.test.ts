@@ -42,8 +42,73 @@ afterEach(() => {
 });
 
 describe("admin backend proxy", () => {
+  it.each(["vouchers", "csa-coupons"])("forwards v2 only on the %s preview", async (resource) => {
+    const path = ["admin", resource, "preview"];
+    const url = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+    vi.stubGlobal("fetch", upstream);
+    const headers = {
+      origin: "https://admin.example.test",
+      "x-nfv-admin-request": "1",
+      "content-type": "application/json",
+      "X-NFV-Commerce-Contract": "2",
+    };
+    const body = JSON.stringify({
+      target: "store",
+      lines: [{ quantity: 535, sale_mode: "weight" }],
+    });
+    const request = pageRequest(url, { method: "POST", headers, body });
+    const response = await POST(request, { params: Promise.resolve({ path }) });
+    expect(response.status).toBe(200);
+    expect(new Headers(upstream.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe("2");
+
+    const invalid = pageRequest(url, {
+      method: "POST",
+      headers: { ...headers, "X-NFV-Commerce-Contract": "3" },
+      body,
+    });
+    expect((await POST(invalid, { params: Promise.resolve({ path }) })).status).toBe(400);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
   const membershipId = "87703641-2dce-4cac-8fc4-91e55f03e95f";
   const versionId = "77777777-7777-4777-8777-777777777777";
+
+  it.each(["1", "2", "3"])("handles Commerce contract %s on a store route", async (version) => {
+    const path = ["admin", "store-products"];
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", upstream);
+    const result = await GET(
+      pageRequest(`https://admin.example.test/api/backend/${path.join("/")}`, {
+        headers: { "X-NFV-Commerce-Contract": version },
+      }),
+      { params: Promise.resolve({ path }) },
+    );
+    if (version === "3") {
+      expect(result.status).toBe(400);
+      expect(await result.json()).toEqual({ error: "invalid_commerce_contract" });
+      expect(upstream).not.toHaveBeenCalled();
+    } else {
+      expect(result.status).toBe(200);
+      expect(new Headers(upstream.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe(
+        version,
+      );
+    }
+  });
+
+  it("strips the Commerce contract header outside Commerce routes", async () => {
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", upstream);
+    const result = await GET(
+      pageRequest("https://admin.example.test/api/backend/public/shipping-areas?locale=en", {
+        headers: { "X-NFV-Commerce-Contract": "2" },
+      }),
+      { params: Promise.resolve({ path: ["public", "shipping-areas"] }) },
+    );
+    expect(result.status).toBe(200);
+    expect(new Headers(upstream.mock.calls[0][1].headers).has("X-NFV-Commerce-Contract")).toBe(
+      false,
+    );
+  });
 
   it.each([50, 51])("checks the BFF limit for order product selections of %i", async (count) => {
     const path = ["admin", "store-products"];
@@ -174,7 +239,6 @@ describe("admin backend proxy", () => {
         body: '{"name":"Nguyễn An", "login_phone_number":"0912345678", "password1":" p@ss Phrase! ", "password2":" p@ss Phrase! "}',
         status: 201,
       },
-      { name: "activate", suffix: [userId, "activate"], body: undefined, status: 200 },
       { name: "suspend", suffix: [userId, "suspend"], body: "{}", status: 200 },
       { name: "reactivate", suffix: [userId, "reactivate"], body: "{}", status: 200 },
       {
@@ -189,12 +253,12 @@ describe("admin backend proxy", () => {
       const upstream = vi.fn(async () => Response.json({ data: {} }));
       vi.stubGlobal("fetch", upstream);
       const response = await POST(
-        pageRequest(`${base}/${userId}/activate`, {
+        pageRequest(`${base}/${userId}/suspend`, {
           method: "POST",
           headers: { ...trustedHeaders, "x-nfv-admin-session": "outdated-render" },
           body: "{}",
         }),
-        { params: Promise.resolve({ path: ["admin", "users", userId, "activate"] }) },
+        { params: Promise.resolve({ path: ["admin", "users", userId, "suspend"] }) },
       );
 
       expect(response.status).toBe(409);
@@ -229,7 +293,7 @@ describe("admin backend proxy", () => {
         expect(init.method).toBe("POST");
         expect(init.headers.get("authorization")).toBe("Bearer access-token");
         expect(init.headers.get("content-type")).toBe("application/json");
-        expect(new TextDecoder().decode(init.body)).toBe(body ?? "");
+        expect(new TextDecoder().decode(init.body)).toBe(body);
         expect(response.headers.get("cache-control")).toBe("private, no-store");
       },
     );
@@ -285,18 +349,21 @@ describe("admin backend proxy", () => {
       ["PUT", []],
       ["DELETE", []],
       ["POST", [userId]],
+      ["POST", [userId, "activate"]],
       ["GET", [userId, "activate"]],
       ["GET", [userId, "suspend"]],
       ["GET", [userId, "reactivate"]],
       ["GET", [userId, "reset-password"]],
       ["PATCH", [userId, "activate"]],
+      ["PUT", [userId, "activate"]],
+      ["DELETE", [userId, "activate"]],
       ["PUT", [userId, "suspend"]],
       ["DELETE", [userId, "reset-password"]],
       ["GET", ["malformed-id"]],
       ["GET", ["malformed-id", "points"]],
-      ["POST", ["malformed-id", "activate"]],
+      ["POST", ["malformed-id", "suspend"]],
       ["POST", [userId, "delete"]],
-      ["POST", [userId, "activate", "extra"]],
+      ["POST", [userId, "suspend", "extra"]],
     ])("returns 404 without forwarding %s %j", async (method, suffix) => {
       const path = ["admin", "users", ...suffix];
       const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
@@ -317,7 +384,10 @@ describe("admin backend proxy", () => {
 
     it.each([
       { suffix: [], tail: "?page=2&search=0912345678" },
-      { suffix: [userId], tail: `/${userId}?invited_page=2` },
+      { suffix: [], tail: "?status=&has_csa_membership=false" },
+      { suffix: [], tail: "?has_csa_membership=true&include_csa=true&csa_status=frozen&locale=en" },
+      { suffix: [userId], tail: `/${userId}?locale=en` },
+      { suffix: [userId, "invited-users"], tail: `/${userId}/invited-users?page=2` },
       { suffix: [userId, "points"], tail: `/${userId}/points?page=3` },
     ])("preserves GET /users$tail", async ({ suffix, tail }) => {
       const path = ["admin", "users", ...suffix];
@@ -354,6 +424,39 @@ describe("admin backend proxy", () => {
       expect(String(target)).toBe(`${upstreamBase}/${userId}/points`);
       expect(new TextDecoder().decode(init.body)).toBe(body);
     });
+  });
+
+  it.each([
+    { path: ["admin", "vouchers", membershipId] },
+    { path: ["admin", "csa-coupons", membershipId] },
+    {
+      path: ["admin", "membership-price-options", membershipId, "payment-plans", versionId],
+    },
+  ])("preserves non-User activation and deactivation for $path", async ({ path }) => {
+    const upstream = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ data: {} })));
+    vi.stubGlobal("fetch", upstream);
+    for (const action of ["activate", "deactivate"]) {
+      const actionPath = [...path, action];
+      const response = await POST(
+        pageRequest(`https://admin.example.test/api/backend/${actionPath.join("/")}`, {
+          method: "POST",
+          headers: {
+            origin: "https://admin.example.test",
+            "x-nfv-admin-request": "1",
+            "content-type": "application/json",
+          },
+          body: "{}",
+        }),
+        { params: Promise.resolve({ path: actionPath }) },
+      );
+
+      expect(response.status).toBe(200);
+      const [target, init] = upstream.mock.calls.at(-1)!;
+      expect(String(target)).toBe(`https://auth.example.test/api/v1/${actionPath.join("/")}`);
+      expect(init.method).toBe("POST");
+      expect(init.headers.get("authorization")).toBe("Bearer access-token");
+    }
+    expect(upstream).toHaveBeenCalledTimes(2);
   });
 
   it.each(["vouchers", "csa-coupons"])(
@@ -483,16 +586,18 @@ describe("admin backend proxy", () => {
   ])("forwards only the Store order list query contract (%s)", async (status) => {
     const path = ["admin", "store-orders"];
     const base = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
     vi.stubGlobal("fetch", upstream);
 
     const allowed = await GET(
       pageRequest(
-        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&sort=deadline_asc`,
+        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&sort=deadline_asc&user_id=${userId}`,
       ),
       { params: Promise.resolve({ path }) },
     );
     expect(allowed.status).toBe(200);
+    expect(new URL(String(upstream.mock.calls[0][0])).searchParams.get("user_id")).toBe(userId);
     upstream.mockClear();
 
     for (const query of [
@@ -506,6 +611,9 @@ describe("admin backend proxy", () => {
       "?page_size=51",
       `?search=${"x".repeat(201)}`,
       "?page_size=20&page_size=50",
+      "?user_id=",
+      "?user_id=unknown",
+      `?user_id=${userId}&user_id=${userId}`,
     ]) {
       const blocked = await GET(pageRequest(`${base}${query}`), {
         params: Promise.resolve({ path }),
@@ -581,6 +689,7 @@ describe("admin backend proxy", () => {
       `${query}&creation_key=${versionId}`,
       `${query}&page=1`,
       `${query}&sort=created_desc`,
+      `${query}&user_id=${versionId}`,
       `${query}&unexpected=1`,
     ]) {
       expect((await send(invalid)).status).toBe(404);
@@ -1035,6 +1144,27 @@ describe("admin backend proxy", () => {
     expect(new Headers(upstream.mock.calls[0][1].headers).get("accept-language")).toBe("en");
   });
 
+  it.each(["group=history&page=2", "search=FB-100&page=1"])(
+    "forwards an exact membership owner read with %s",
+    async (query) => {
+      const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+      vi.stubGlobal("fetch", upstream);
+      const endpoint = `admin/memberships?user_id=${membershipId}&locale=en&${query}`;
+      const response = await GET(
+        pageRequest(`https://admin.example.test/api/backend/${endpoint}`),
+        {
+          params: Promise.resolve({ path: ["admin", "memberships"] }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(String(upstream.mock.calls[0][0])).toBe(
+        `https://auth.example.test/api/v1/${endpoint}`,
+      );
+    },
+  );
+
   it("forwards the status filter and pagination for the CSA round list", async () => {
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
     vi.stubGlobal("fetch", upstream);
@@ -1124,7 +1254,28 @@ describe("admin backend proxy", () => {
     { path: ["administrative-units", "wards"], search: "?province=ab" },
     { path: ["administrative-units", "wards"], search: "?province=01&province=01" },
     { path: ["administrative-units", "wards"], search: "?province=01&province=79" },
-    { path: ["admin", "users", membershipId], search: "?invited_page=1&invited_page=2" },
+    { path: ["admin", "users", membershipId], search: "?invited_page=1" },
+    { path: ["admin", "users", membershipId], search: "?locale=en&locale=vi" },
+    { path: ["admin", "users", membershipId], search: "?locale=fr" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?page=0" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?page=10001" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?page=1&page=2" },
+    { path: ["admin", "users", membershipId, "invited-users"], search: "?locale=en" },
+    { path: ["admin", "users", "invalid", "invited-users"], search: "?page=1" },
+    { path: ["admin", "users"], search: "?page=10001" },
+    { path: ["admin", "users"], search: "?locale=en" },
+    { path: ["admin", "users"], search: "?include_csa=true&include_csa=false" },
+    { path: ["admin", "users"], search: "?include_csa=true&csa_status=" },
+    {
+      path: ["admin", "users"],
+      search: "?has_csa_membership=false&include_csa=true&csa_status=frozen",
+    },
+    { path: ["admin", "memberships"], search: "?group=history" },
+    { path: ["admin", "memberships"], search: "?user_id=invalid" },
+    { path: ["admin", "memberships"], search: `?user_id=${membershipId}&user_id=${membershipId}` },
+    { path: ["admin", "memberships"], search: `?user_id=${membershipId}&group=invalid` },
+    { path: ["admin", "users"], search: "?status=pending_activation" },
+    { path: ["admin", "users"], search: "?has_csa_membership=false&has_csa_membership=true" },
     { path: ["admin", "csa-rounds"], search: "?page_size=20&page_size=20" },
     { path: ["admin", "csa-rounds"], search: "?status=draft&status=open" },
     { path: ["admin", "csa-rounds", membershipId, "selections"], search: "?locale=fr" },
@@ -1190,7 +1341,7 @@ describe("admin backend proxy", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it("preserves recognized pagination and legacy passthrough keys on User details", async () => {
+  it("rejects retired detail pagination and unknown query parameters before proxying", async () => {
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
     vi.stubGlobal("fetch", upstream);
     const suffix = `admin/users/${membershipId}?invited_page=2&legacy=one&legacy=two`;
@@ -1198,8 +1349,9 @@ describe("admin backend proxy", () => {
       params: Promise.resolve({ path: ["admin", "users", membershipId] }),
     });
 
-    expect(response.status).toBe(200);
-    expect(String(upstream.mock.calls[0][0])).toBe(`https://auth.example.test/api/v1/${suffix}`);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "backend_route_not_allowed" });
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it("preserves the locale on a Membership revoke and rejects ambiguous locale values", async () => {

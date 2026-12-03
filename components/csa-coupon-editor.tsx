@@ -1,11 +1,13 @@
 "use client";
-import { Alert, Stack } from "@mantine/core";
+import { Alert, Stack, TextInput } from "@mantine/core";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { Button, DataState, FormInput, FormSelect, Status } from "@/components/nfv-controls";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { api } from "@/lib/client-api";
@@ -21,6 +23,7 @@ import {
 import { PageHeading } from "@/components/page-heading";
 import { parsePositiveInteger } from "@/lib/numeric-input";
 import { isProtectedDataError, type ClientApiError } from "@/lib/client-error";
+import { useNumericInputHandlers } from "@/lib/use-numeric-input-handlers";
 
 type Draft = {
   application_scope: CouponApplicationScope;
@@ -60,38 +63,12 @@ function draftFromCoupon(coupon: AdminCoupon): Draft {
   };
 }
 
-function preventInvalidNumericCharacter(
-  event: KeyboardEvent<HTMLInputElement>,
-  allowDecimal: boolean,
-) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
-  if (!/^[0-9]$/u.test(event.key) && !(allowDecimal && event.key === ".")) event.preventDefault();
-}
-
-function normalizeMoneyInput(raw: string): string | null {
-  if (/^\d*$/u.test(raw)) return raw;
-  if (/^\d{1,3}(?:[.,]\d{3})+$/u.test(raw)) return raw.replace(/[.,]/gu, "");
-  return null;
-}
-
 function parsePercentHundredths(value: string): bigint | null {
   const match = /^(\d*)(?:\.(\d{0,2}))?$/u.exec(value);
   if (!match) return null;
   const whole = match[1] ? BigInt(match[1]) : 0n;
   const fraction = BigInt((match[2] ?? "").padEnd(2, "0") || "0");
   return whole * 100n + fraction;
-}
-
-function restoreRejectedInput(input: HTMLInputElement, value: string) {
-  const start = Math.min(input.selectionStart ?? value.length, value.length);
-  const end = Math.min(input.selectionEnd ?? start, value.length);
-  input.value = value;
-  input.setSelectionRange(start, end);
-}
-
-function formatMoneyInput(value: string, locale: "vi" | "en"): string {
-  if (!/^\d+$/u.test(value)) return value;
-  return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(BigInt(value));
 }
 
 function timestampForPayload(value: string, previous?: string, end = false) {
@@ -107,9 +84,6 @@ function CouponRecord({ couponId }: { couponId?: string }) {
   const router = useRouter();
   const scope = useAdminRecordScope(couponId ?? "new-voucher");
   const { locale, t } = useAdminI18n();
-  const [focusedMoney, setFocusedMoney] = useState<
-    "discount_value" | "minimum_amount" | "maximum_discount_amount" | null
-  >(null);
   const copy = t.csaCoupons;
   const busyRef = useRef(false);
   const savedId = useRef<string | null>(couponId ?? null);
@@ -170,6 +144,18 @@ function CouponRecord({ couponId }: { couponId?: string }) {
     setDraft((current) => ({ ...current, [key]: value }));
     setFieldErrors((current) => ({ ...current, [key]: "" }));
   }
+
+  const percentInputHandlers = useNumericInputHandlers({
+    display: draft.discount_value,
+    invalidCharacter: /[^0-9.]/u,
+    isValidValue: (value) => parsePercentHundredths(value) !== null,
+    onValueChange: (value) => {
+      update("discount_value", value);
+      if ((parsePercentHundredths(value) ?? 0n) > 10000n) {
+        setFieldErrors((current) => ({ ...current, discount_value: copy.valueInvalid }));
+      }
+    },
+  });
 
   const used = Boolean(coupon?.used_count);
   // The current API exposes no historical-use/editability flag. A zero count
@@ -494,7 +480,6 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                     update("discount_type", value as CouponDiscountType);
                     update("discount_value", "");
                     update("maximum_discount_amount", "");
-                    setFocusedMoney(null);
                   }}
                   value={draft.discount_type}
                   data={[
@@ -511,50 +496,38 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                 </label>
                 <div className="csa-coupon-offer-control">
                   <div className="csa-coupon-number-wrap">
-                    <FormInput
-                      aria-describedby={
-                        fieldErrors.discount_value ? "coupon-value-error" : undefined
-                      }
-                      aria-invalid={Boolean(fieldErrors.discount_value)}
-                      disabled={locked || busy}
-                      id="coupon-value"
-                      inputMode={draft.discount_type === "percent" ? "decimal" : "numeric"}
-                      onBlur={() => setFocusedMoney(null)}
-                      onChange={(event) => {
-                        const input = event.currentTarget;
-                        const raw = input.value;
-                        const percent = draft.discount_type === "percent";
-                        const value = percent
-                          ? parsePercentHundredths(raw) !== null
-                            ? raw
-                            : null
-                          : normalizeMoneyInput(raw);
-                        if (value === null) {
-                          restoreRejectedInput(input, draft.discount_value);
-                          return;
-                        }
-                        update("discount_value", value);
-                        const scaled = percent ? parsePercentHundredths(value) : null;
-                        if (scaled !== null && scaled > 10000n)
-                          setFieldErrors((current) => ({
-                            ...current,
-                            discount_value: copy.valueInvalid,
-                          }));
-                      }}
-                      onFocus={() => setFocusedMoney("discount_value")}
-                      onKeyDown={(event) =>
-                        preventInvalidNumericCharacter(event, draft.discount_type === "percent")
-                      }
-                      type="text"
-                      value={
-                        draft.discount_type === "fixed" && focusedMoney !== "discount_value"
-                          ? formatMoneyInput(draft.discount_value, locale)
-                          : draft.discount_value
-                      }
-                    />
-                    <span aria-hidden="true">{draft.discount_type === "percent" ? "%" : "₫"}</span>
+                    {draft.discount_type === "fixed" ? (
+                      <AdminMoneyInput
+                        disabled={locked || busy}
+                        id="coupon-value"
+                        value={draft.discount_value}
+                        error={fieldErrors.discount_value || undefined}
+                        errorProps={{ role: "alert" }}
+                        onValueChange={(value) => update("discount_value", value)}
+                      />
+                    ) : (
+                      <>
+                        <TextInput
+                          {...percentInputHandlers}
+                          error={Boolean(fieldErrors.discount_value)}
+                          attributes={{
+                            input: {
+                              "aria-describedby": fieldErrors.discount_value
+                                ? "coupon-value-error"
+                                : undefined,
+                            },
+                          }}
+                          disabled={locked || busy}
+                          id="coupon-value"
+                          inputMode="decimal"
+                          type="text"
+                          value={draft.discount_value}
+                        />
+                        <span aria-hidden="true">%</span>
+                      </>
+                    )}
                   </div>
-                  {fieldErrors.discount_value && (
+                  {draft.discount_type === "percent" && fieldErrors.discount_value && (
                     <small className="field-error" id="coupon-value-error" role="alert">
                       {fieldErrors.discount_value}
                     </small>
@@ -568,41 +541,15 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                   </label>
                   <div className="csa-coupon-offer-control">
                     <div className="csa-coupon-number-wrap">
-                      <FormInput
-                        aria-describedby={
-                          fieldErrors.maximum_discount_amount
-                            ? "coupon-maximum-discount-error"
-                            : undefined
-                        }
-                        aria-invalid={Boolean(fieldErrors.maximum_discount_amount)}
+                      <AdminMoneyInput
                         disabled={locked || busy}
                         id="coupon-maximum-discount"
-                        inputMode="numeric"
-                        onBlur={() => setFocusedMoney(null)}
-                        onChange={(event) => {
-                          const value = normalizeMoneyInput(event.currentTarget.value);
-                          if (value !== null) update("maximum_discount_amount", value);
-                        }}
-                        onFocus={() => setFocusedMoney("maximum_discount_amount")}
-                        onKeyDown={(event) => preventInvalidNumericCharacter(event, false)}
-                        type="text"
-                        value={
-                          focusedMoney === "maximum_discount_amount"
-                            ? draft.maximum_discount_amount
-                            : formatMoneyInput(draft.maximum_discount_amount, locale)
-                        }
+                        value={draft.maximum_discount_amount}
+                        error={fieldErrors.maximum_discount_amount || undefined}
+                        errorProps={{ role: "alert" }}
+                        onValueChange={(value) => update("maximum_discount_amount", value)}
                       />
-                      <span aria-hidden="true">₫</span>
                     </div>
-                    {fieldErrors.maximum_discount_amount && (
-                      <small
-                        className="field-error"
-                        id="coupon-maximum-discount-error"
-                        role="alert"
-                      >
-                        {fieldErrors.maximum_discount_amount}
-                      </small>
-                    )}
                   </div>
                 </div>
               )}
@@ -611,25 +558,14 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                   {copy.usageLimit} *
                 </label>
                 <div className="csa-coupon-offer-control">
-                  <FormInput
-                    aria-describedby={visibleUsageLimitError ? "coupon-limit-error" : undefined}
-                    aria-invalid={Boolean(visibleUsageLimitError)}
+                  <AdminQuantityInput
+                    error={visibleUsageLimitError || undefined}
+                    errorProps={{ id: "coupon-limit-error", role: "alert" }}
                     disabled={busy}
                     id="coupon-limit"
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      const raw = event.currentTarget.value;
-                      if (/^\d*$/u.test(raw)) update("usage_limit", raw);
-                    }}
-                    onKeyDown={(event) => preventInvalidNumericCharacter(event, false)}
-                    type="text"
+                    onValueChange={(value) => update("usage_limit", value)}
                     value={draft.usage_limit}
                   />
-                  {visibleUsageLimitError && (
-                    <small className="field-error" id="coupon-limit-error" role="alert">
-                      {visibleUsageLimitError}
-                    </small>
-                  )}
                 </div>
               </div>
               <div className="field csa-coupon-form-row">
@@ -638,35 +574,15 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                 </label>
                 <div className="csa-coupon-offer-control">
                   <div className="csa-coupon-number-wrap">
-                    <FormInput
-                      aria-describedby={
-                        fieldErrors.minimum_amount ? "coupon-minimum-error" : undefined
-                      }
-                      aria-invalid={Boolean(fieldErrors.minimum_amount)}
+                    <AdminMoneyInput
                       disabled={locked || busy}
                       id="coupon-minimum"
-                      inputMode="numeric"
-                      onBlur={() => setFocusedMoney(null)}
-                      onChange={(event) => {
-                        const value = normalizeMoneyInput(event.currentTarget.value);
-                        if (value !== null) update("minimum_amount", value);
-                      }}
-                      onFocus={() => setFocusedMoney("minimum_amount")}
-                      onKeyDown={(event) => preventInvalidNumericCharacter(event, false)}
-                      type="text"
-                      value={
-                        focusedMoney === "minimum_amount"
-                          ? draft.minimum_amount
-                          : formatMoneyInput(draft.minimum_amount, locale)
-                      }
+                      value={draft.minimum_amount}
+                      error={fieldErrors.minimum_amount || undefined}
+                      errorProps={{ role: "alert" }}
+                      onValueChange={(value) => update("minimum_amount", value)}
                     />
-                    <span aria-hidden="true">₫</span>
                   </div>
-                  {fieldErrors.minimum_amount && (
-                    <small className="field-error" id="coupon-minimum-error" role="alert">
-                      {fieldErrors.minimum_amount}
-                    </small>
-                  )}
                 </div>
               </div>
             </div>

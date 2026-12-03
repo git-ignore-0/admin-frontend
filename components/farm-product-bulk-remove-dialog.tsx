@@ -8,7 +8,7 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { parseFarmSourceBlocker } from "@/lib/farms-api";
-import { farmsCopy } from "@/lib/farms-copy";
+import { farmsCopy, formatFarmSupplyShortfall } from "@/lib/farms-copy";
 import type { FarmProduct } from "@/lib/types";
 import type { useFarmProductBulkRemove } from "@/lib/use-farm-product-bulk-remove";
 
@@ -137,10 +137,7 @@ export function FarmProductBulkRemoveDialog({
               blocker.context &&
               "required_units" in blocker.context ? (
               <Text size="sm">
-                {c.supplyShortfall
-                  .replace("{required}", quantity.format(blocker.context.required_units))
-                  .replace("{remaining}", quantity.format(blocker.context.remaining_units))
-                  .replace("{shortfall}", quantity.format(blocker.context.shortfall_units))}
+                {formatFarmSupplyShortfall(blocker.context, locale, rejectedProduct?.sale_mode)}
               </Text>
             ) : (
               <Text size="sm">

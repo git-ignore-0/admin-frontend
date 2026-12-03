@@ -1,5 +1,7 @@
 "use client";
 
+import { formatCommerceQuantity, weightDraftText } from "@/lib/commerce-quantity";
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   ActionIcon,
   Box,
@@ -14,7 +16,6 @@ import {
   Stack,
   Table,
   Text,
-  TextInput,
   Title,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
@@ -22,6 +23,7 @@ import { IconChevronDown, IconChevronUp, IconX } from "@tabler/icons-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { AdminDateInput } from "@/components/admin-date-input";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
@@ -48,8 +50,6 @@ import {
 } from "@/lib/numeric-input";
 
 import styles from "./farm-bulk-supply-form.module.css";
-
-const NON_ASCII_DIGIT = /[^0-9]/u;
 
 const labels = {
   en: {
@@ -205,8 +205,9 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
   }
 
   function changeQuantity(product: P, quantity: string) {
-    if (fieldsLocked || NON_ASCII_DIGIT.test(quantity)) return;
+    if (fieldsLocked) return;
     if (
+      product.sale_mode !== "weight" &&
       quantityMax !== undefined &&
       parsePositiveInteger(quantity, { max: quantityMax }).error === "integer_range"
     ) {
@@ -217,7 +218,12 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
     const items = { ...draft.items };
     const entry = items[key];
     if (quantity === "") delete items[key];
-    else items[key] = { product: entry?.quantity ? entry.product : product, quantity };
+    else
+      items[key] = {
+        product: entry?.quantity ? entry.product : product,
+        quantity,
+        ...(product.sale_mode === "weight" && { quantityLocale: locale }),
+      };
     onDraftChange({ ...draft, items });
   }
 
@@ -233,6 +239,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
         [key]: {
           product: entry?.product ?? product,
           quantity: entry?.quantity ?? "",
+          quantityLocale: entry?.quantityLocale,
           rejectedEdit: reason,
         },
       },
@@ -240,26 +247,33 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
   }
 
   function saleUnit(product: FarmSupplyProduct) {
+    if (product.sale_mode === "weight") return "kg";
     return `${formatDecimalInput(product.unit_size)} ${farmSupplyProductUnit(product, locale)}`;
   }
 
   function quantityError(productId: string) {
     const rejectedEdit = draft.items[productId]?.rejectedEdit;
-    if (rejectedEdit === true) return c.digitsOnly;
-    const code = rejectedEdit ?? entries.get(productId)?.quantityError;
+    const entry = entries.get(productId);
+    const byWeight = entry?.product.sale_mode === "weight";
+    if (rejectedEdit === true || (byWeight && entry?.quantityError))
+      return byWeight ? commerceWeightCopy(locale).quantityError : c.digitsOnly;
+    const code = rejectedEdit ?? entry?.quantityError;
     return code
       ? numericInputErrorMessage(code, t.common.numericInput, quantityMax)
       : errors?.items?.[productId];
   }
 
   const initialLoading = loading && !products;
+  const compact = showSaleUnitColumn && products?.some((row) => row.sale_mode === "weight");
   const productRows = products?.length
     ? products.map((row) => {
         const key = row.product_id;
         const entry = entries.get(key);
         const product = entry?.product ?? row;
         const name = farmSupplyProductName(product, locale);
-        const available = remaining ? number.format(remaining(row)) : undefined;
+        const available = remaining
+          ? formatCommerceQuantity(remaining(row), row.sale_mode, locale)
+          : undefined;
         const total = entry?.total ?? "—";
         const unit = saleUnit(product);
         const productInfo = (
@@ -269,73 +283,41 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
             </Text>
             <Text size="sm" c="dimmed">
               {!showSaleUnitColumn ? `${product.sku} · ${unit}` : product.sku}
+              {compact && <span className={styles.compactUnit}> · {unit}</span>}
             </Text>
           </Stack>
         );
+        const byWeight = product.sale_mode === "weight";
+        const quantityText = byWeight
+          ? weightDraftText(entry?.quantity ?? "", draft.items[key]?.quantityLocale, locale)
+          : (entry?.quantity ?? "");
         const quantityInput = (
-          <TextInput
+          <AdminQuantityInput
             id={`${id}-quantity-${key}`}
-            aria-label={`${quantityTitle} — ${name}`}
+            aria-label={`${byWeight ? commerceWeightCopy(locale).supply : quantityTitle} — ${name}`}
             form={formId}
-            type="text"
-            inputMode="numeric"
-            size={showSaleUnitColumn ? "xs" : undefined}
-            maw={showSaleUnitColumn ? "6rem" : undefined}
+            decimalSeparator={byWeight ? (locale === "vi" ? "," : ".") : undefined}
+            rightSection={byWeight ? <Text size="xs">kg</Text> : undefined}
+            size={!byWeight && showSaleUnitColumn ? "xs" : undefined}
+            maw={!byWeight && showSaleUnitColumn ? "6rem" : undefined}
             disabled={fieldsLocked}
-            value={entry?.quantity ?? ""}
+            value={quantityText}
             error={quantityError(key)}
-            onChange={(event) => {
-              const value = event.currentTarget.value;
-              const data = event.nativeEvent instanceof InputEvent ? event.nativeEvent.data : null;
-              if ((data && NON_ASCII_DIGIT.test(data)) || NON_ASCII_DIGIT.test(value)) {
-                rejectQuantityEdit(row);
-              } else {
-                changeQuantity(row, value);
-              }
-            }}
-            onKeyDown={(event) => {
-              if (
-                entry?.quantity === "" &&
-                draft.items[key]?.rejectedEdit &&
-                (event.key === "Backspace" || event.key === "Delete")
-              ) {
-                changeQuantity(row, "");
-              }
-              if (
-                event.key.length === 1 &&
-                NON_ASCII_DIGIT.test(event.key) &&
-                !event.altKey &&
-                !event.ctrlKey &&
-                !event.metaKey &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault();
-              }
-            }}
-            onPaste={(event) => {
-              // TextInput can strip line breaks before onChange. Check the whole
-              // clipboard contents before any native normalization or insertion.
-              const pasted = event.clipboardData.getData("text/plain");
-              if (NON_ASCII_DIGIT.test(pasted)) {
-                event.preventDefault();
-                rejectQuantityEdit(row);
-              } else if (pasted && draft.items[key]?.rejectedEdit) {
-                const { value, selectionStart, selectionEnd } = event.currentTarget;
-                if (pasted === value.slice(selectionStart ?? 0, selectionEnd ?? 0)) {
-                  changeQuantity(row, value);
-                }
-              }
-            }}
+            rejected={Boolean(draft.items[key]?.rejectedEdit)}
+            onRejectedEdit={() => rejectQuantityEdit(row)}
+            onValueChange={(quantity) => changeQuantity(row, quantity)}
           />
         );
 
         return (
           <Table.Tr key={key}>
             <Table.Td>{productInfo}</Table.Td>
-            {showSaleUnitColumn && <Table.Td>{unit}</Table.Td>}
+            {showSaleUnitColumn && <Table.Td className={styles.compactHidden}>{unit}</Table.Td>}
             {showRemaining && <Table.Td ta="right">{available}</Table.Td>}
             <Table.Td>{quantityInput}</Table.Td>
-            <Table.Td ta="right">{total}</Table.Td>
+            <Table.Td ta="right" className={showSaleUnitColumn ? styles.compactHidden : undefined}>
+              {total}
+            </Table.Td>
           </Table.Tr>
         );
       })
@@ -370,6 +352,8 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
   const table = (
     <Table.ScrollContainer
       type="native"
+      className={compact ? styles.compactTable : undefined}
+      classNames={{ scrollContainerInner: styles.scrollInner }}
       minWidth={showSaleUnitColumn ? 560 : showRemaining ? 540 : 460}
       role="region"
       aria-label={f.productColumn}
@@ -387,7 +371,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
           <Table.Tr>
             <Table.Th scope="col">{f.productColumn}</Table.Th>
             {showSaleUnitColumn && (
-              <Table.Th scope="col" w="clamp(5rem, 16%, 8rem)">
+              <Table.Th scope="col" w="clamp(5rem, 16%, 8rem)" className={styles.compactHidden}>
                 {c.saleUnit}
               </Table.Th>
             )}
@@ -398,7 +382,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
             )}
             <Table.Th
               scope="col"
-              w={showSaleUnitColumn ? "10rem" : "9rem"}
+              w={showSaleUnitColumn ? undefined : "9rem"}
               className={showSaleUnitColumn ? styles.quantityHeading : undefined}
             >
               {quantityTitle}
@@ -407,6 +391,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
               scope="col"
               ta="right"
               w={showSaleUnitColumn ? "clamp(6.5rem, 18%, 9rem)" : "7rem"}
+              className={showSaleUnitColumn ? styles.compactHidden : undefined}
             >
               {c.converted}
             </Table.Th>
@@ -664,8 +649,9 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
                                   wrap="nowrap"
                                 >
                                   <Text size="sm" c="dimmed" miw={0} className={styles.wrap}>
-                                    {code ? quantity : number.format(Number(quantity))} ×{" "}
-                                    {saleUnit(product)}
+                                    {product.sale_mode === "weight"
+                                      ? commerceWeightCopy(locale).weight
+                                      : `${code ? quantity : number.format(Number(quantity))} × ${saleUnit(product)}`}
                                   </Text>
                                   <Text
                                     size="sm"

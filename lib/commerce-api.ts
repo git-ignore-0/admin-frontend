@@ -1,3 +1,9 @@
+import {
+  commerceAvailableOrderMaximum,
+  commercePriceBasis,
+  isCommerceSaleMode,
+  type CommerceSaleMode,
+} from "@/lib/commerce-quantity";
 import type { StoreOrderKind } from "@/lib/admin-store-order-api";
 import {
   requirePaginatedList,
@@ -8,7 +14,11 @@ import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { api, apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import { requireCreationReceipt } from "@/lib/creation-receipt";
-import { parsePositiveBigInteger, parsePositiveDecimal } from "@/lib/numeric-input";
+import {
+  MAX_POSITIVE_INTEGER,
+  parsePositiveBigInteger,
+  parsePositiveDecimal,
+} from "@/lib/numeric-input";
 import type {
   MediaAsset,
   PaginationMeta,
@@ -28,6 +38,8 @@ export type CategoryInput = {
 };
 
 export type ProductInput = {
+  sale_mode?: CommerceSaleMode;
+  min_order_quantity?: number;
   sku: string;
   slug?: string;
   category_id: string;
@@ -114,6 +126,8 @@ const lockReasonCodes: ReadonlySet<ProductLockReason["code"]> = new Set([
   "csa_hold",
   "farm_link",
   "csa_history",
+  "csa_quota",
+  "pending_supply_request",
   "store_reservation",
 ]);
 
@@ -139,7 +153,7 @@ function isImageVariant(value: unknown) {
   );
 }
 
-function validateStoreProduct(product: StoreProduct) {
+function validateStoreProduct(product: StoreProduct, requireStock = false) {
   requireResponseEntity(product);
   if (
     !isUuid(product.id) ||
@@ -178,6 +192,35 @@ function validateStoreProduct(product: StoreProduct) {
     )
       throw invalidApiResponse();
   });
+
+  const { sale_mode: mode, min_order_quantity: minimum } = product;
+  if (
+    !isCommerceSaleMode(mode) ||
+    product.price_basis_quantity !== commercePriceBasis(mode) ||
+    typeof minimum !== "number" ||
+    !Number.isSafeInteger(minimum) ||
+    minimum < 1 ||
+    minimum > MAX_POSITIVE_INTEGER ||
+    (mode === "unit" && minimum !== 1) ||
+    (mode === "weight" &&
+      (product.unit_size !== "1.000" ||
+        product.unit_label_vi !== "kg" ||
+        product.unit_label_en !== "kg" ||
+        product.csa_quota_group !== null ||
+        product.csa_quota_cost !== 0))
+  )
+    throw invalidApiResponse();
+
+  const { available_quantity: available, max_order_quantity: maximum } = product;
+  if (requireStock || available !== undefined || maximum !== undefined) {
+    if (
+      typeof available !== "number" ||
+      !Number.isSafeInteger(available) ||
+      available < 0 ||
+      maximum !== commerceAvailableOrderMaximum(available, minimum, mode)
+    )
+      throw invalidApiResponse();
+  }
 
   const group = product.csa_quota_group;
   if (
@@ -223,8 +266,9 @@ function requireStoreProductDetail(
   )
     throw invalidApiResponse();
 
-  for (const key of ["edit_identity", "edit_csa", "delete"] as const) {
+  for (const key of ["edit_identity", "edit_csa", "delete", "edit_sale_mode"] as const) {
     const capability = product.capabilities[key];
+    if (key === "edit_sale_mode" && capability === undefined) continue;
     if (!isApiObject(capability) || typeof capability.allowed !== "boolean")
       throw invalidApiResponse();
     requireResponseList(capability.reasons, (reason) => {
@@ -254,7 +298,11 @@ export function listStoreProducts(query: ProductFilters, signal?: AbortSignal) {
   return apiEnvelope<StoreProduct[], PaginationMeta>(`admin/store-products?${params}`, {
     signal,
   }).then((response) => {
-    const result = requirePaginatedList(response, validateStoreProduct, page);
+    const result = requirePaginatedList(
+      response,
+      (product) => validateStoreProduct(product, query.order_kind === "new"),
+      page,
+    );
     if (productIds) {
       const requested = new Set(productIds.map((id) => id.toLowerCase()));
       if (

@@ -1,3 +1,8 @@
+import {
+  COMMERCE_CONTRACT_HEADER,
+  usesCommerceContract,
+  validCommerceContract,
+} from "@/lib/commerce-contract";
 import { NextRequest, NextResponse } from "next/server";
 
 import {
@@ -13,7 +18,13 @@ import { adminOrigin, authOrigin } from "@/lib/config";
 import { ADMIN_PAGE_SESSION_HEADER, isTrustedAdminRequest } from "@/lib/csrf";
 import { AuthServiceUnavailableError, refreshAccessToken } from "@/lib/oauth";
 import { adminSessionBinding, clearSession, readSession, writeSession } from "@/lib/session";
-import { farmBatchScopes, farmSupplyFilters, stockBatchStatuses } from "@/lib/types";
+import {
+  adminUserStatuses,
+  farmBatchScopes,
+  farmSupplyFilters,
+  membershipStatuses,
+  stockBatchStatuses,
+} from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -134,14 +145,47 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
     );
   }
   if (resource === "users") {
-    if (request.method === "POST") return action !== "points" && params.size > 0;
-    if (action === "points") return hasDuplicateQuery(params, "page");
-    if (id !== undefined) return hasDuplicateQuery(params, "invited_page");
-    return hasDuplicateQuery(params, "page", "search", "status");
+    if (action === "points") return request.method === "GET" && hasDuplicateQuery(params, "page");
+    if (request.method !== "GET") return params.size > 0;
+
+    const allowed =
+      id === undefined
+        ? ["page", "search", "status", "has_csa_membership", "include_csa", "csa_status", "locale"]
+        : action === "invited-users"
+          ? ["page"]
+          : ["locale"];
+    if ([...params.keys()].some((key) => !allowed.includes(key) || params.getAll(key).length !== 1))
+      return true;
+
+    const page = params.get("page");
+    if (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) return true;
+    if (id !== undefined) return invalidLocale(params);
+    const status = params.get("status");
+    const history = params.get("has_csa_membership");
+    const include = params.get("include_csa");
+    const csaStatus = params.get("csa_status");
+    return (
+      Array.from((params.get("search") ?? "").trim()).length > 254 ||
+      (Boolean(status) && !adminUserStatuses.some((value) => value === status)) ||
+      (history !== null && history !== "true" && history !== "false") ||
+      (include !== null && include !== "true" && include !== "false") ||
+      ((csaStatus !== null || params.has("locale")) && include !== "true") ||
+      (csaStatus !== null &&
+        (history === "false" || !membershipStatuses.some((value) => value === csaStatus))) ||
+      invalidLocale(params)
+    );
   }
   if (resource === "store-orders") {
     if (request.method !== "GET" || id !== undefined) return params.size > 0;
-    const allowed = new Set(["page", "page_size", "search", "status", "payment_status", "sort"]);
+    const allowed = new Set([
+      "page",
+      "page_size",
+      "search",
+      "status",
+      "payment_status",
+      "sort",
+      "user_id",
+    ]);
     const statuses = new Set([
       "payment_pending",
       "pending_review",
@@ -169,7 +213,8 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       (params.has("search") && (params.get("search")?.length ?? 0) > 200) ||
       (params.has("status") && !statuses.has(params.get("status") ?? "")) ||
       (params.has("payment_status") && !paymentStatuses.has(params.get("payment_status") ?? "")) ||
-      (params.has("sort") && !sorts.has(params.get("sort") ?? ""))
+      (params.has("sort") && !sorts.has(params.get("sort") ?? "")) ||
+      (params.has("user_id") && !UUID_PATH_SEGMENT.test(params.get("user_id") ?? ""))
     );
   }
   if (resource === "vouchers" || resource === "csa-coupons") {
@@ -247,6 +292,21 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       return hasDuplicateQuery(params, "page", "page_size", "search", "status", "type");
     }
   }
+  if (resource === "memberships" && id === undefined && request.method === "GET") {
+    const allowed = ["user_id", "group", "page", "locale", "search"];
+    const owner = params.get("user_id");
+    const group = params.get("group");
+    const page = params.get("page");
+    return (
+      [...params.keys()].some((key) => !allowed.includes(key) || params.getAll(key).length !== 1) ||
+      owner === null ||
+      !UUID_PATH_SEGMENT.test(owner) ||
+      (group !== null && group !== "ongoing" && group !== "history") ||
+      (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) ||
+      Array.from((params.get("search") ?? "").trim()).length > 254 ||
+      invalidLocale(params)
+    );
+  }
   if (resource !== "memberships" && resource !== "membership-usage") return false;
   if (action !== "contract") {
     return invalidLocale(params) || (action === "history" && hasDuplicateQuery(params, "page"));
@@ -281,6 +341,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   if (!isAllowedBackendRequest(request.method, path) || invalidBackendQuery(request, path)) {
     return jsonError("backend_route_not_allowed", 404);
   }
+  const commerceContract = request.headers.get(COMMERCE_CONTRACT_HEADER);
+  if (usesCommerceContract(path) && !validCommerceContract(commerceContract)) {
+    return jsonError("invalid_commerce_contract", 400);
+  }
   if (request.signal.aborted) return clientClosed();
   if (session.expiresAt < Date.now() + 30_000) {
     try {
@@ -313,6 +377,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const target = buildBackendTarget(authOrigin(), path, request.nextUrl.search);
   const headers = new Headers();
   headers.set("Authorization", `Bearer ${session.accessToken}`);
+  if (commerceContract && usesCommerceContract(path))
+    headers.set(COMMERCE_CONTRACT_HEADER, commerceContract);
   const acceptLanguage = request.headers.get("accept-language");
   if (acceptLanguage) headers.set("Accept-Language", acceptLanguage);
   const contentType = request.headers.get("content-type");

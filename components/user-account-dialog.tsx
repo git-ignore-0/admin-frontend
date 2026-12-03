@@ -5,12 +5,13 @@ import { type FormEvent, type RefObject, useId, useLayoutEffect, useRef, useStat
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
-import { FormField, FormInput } from "@/components/nfv-controls";
+import { FormField, FormInput, FormTextarea } from "@/components/nfv-controls";
 import { PhoneInput } from "@/components/phone-input";
 import { useToast } from "@/components/toast-provider";
 import {
   accountFailure,
   accountFields,
+  USER_NOTE_MAX_LENGTH,
   type AccountField,
   requireAccountActionResult,
 } from "@/lib/admin-users";
@@ -100,6 +101,7 @@ function UserAccountDialogForm({
       const values = new FormData(form);
       for (const field of accountFields) {
         const value = values.get(field);
+        if (field === "note" && (!create || value === "")) continue;
         if (value !== null && (field !== "email" || String(value).trim())) {
           payload[field] = value;
         }
@@ -109,6 +111,14 @@ function UserAccountDialogForm({
       if (!canonicalPhone) {
         setPhoneSubmitted(true);
         phoneRef.current?.focus();
+        return;
+      }
+      if (
+        typeof payload.note === "string" &&
+        Array.from(payload.note).length > USER_NOTE_MAX_LENGTH
+      ) {
+        setFailure({ message: "", fields: { note: t.users.noteTooLong } });
+        form?.querySelector<HTMLTextAreaElement>('textarea[name="note"]')?.focus();
         return;
       }
       payload.login_phone_number = canonicalPhone;
@@ -222,6 +232,11 @@ function UserAccountDialogForm({
             )}
             {field("password1", copy.password, "password", "new-password")}
             {field("password2", copy.confirmPassword, "password", "new-password")}
+            {create && (
+              <FormField label={t.users.note} error={failure.fields.note}>
+                <FormTextarea name="note" disabled={busy} />
+              </FormField>
+            )}
           </Stack>
         </form>
       )}

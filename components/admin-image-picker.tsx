@@ -34,7 +34,7 @@ export type ImagePickerItem = {
 type Labels = {
   choose: string;
   replace: string;
-  empty: string;
+  empty?: string;
   cover?: string;
   setCover?: string;
   moveEarlier?: string;
@@ -279,7 +279,7 @@ export function AdminImagePicker({
             {actions}
           </Group>
         )}
-        {items.length === 0 && (
+        {items.length === 0 && labels.empty && (
           <Text size="sm" c="dimmed">
             {labels.empty}
           </Text>

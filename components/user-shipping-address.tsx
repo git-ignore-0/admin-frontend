@@ -1,7 +1,7 @@
 "use client";
 
 import { Alert, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
-import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 
 import {
   AddressFields,
@@ -20,7 +20,7 @@ import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names"
 type AddressProps = {
   userId: string;
   address: UserShippingAddress | null | undefined;
-  historicalLocation: AddressFieldsValue;
+  historicalLocation?: AddressFieldsValue;
   canEdit: boolean;
   disabled: boolean;
   refresh: () => void;
@@ -29,15 +29,19 @@ type AddressProps = {
   onAddressSaved: (address: UserShippingAddress, expectedVersion: string | null) => void;
 };
 
-function addressDraft(address: AddressFieldsValue): AddressFieldsValue {
+function addressDraft(address: AddressFieldsValue | undefined): AddressFieldsValue {
   return {
-    province_code: address.province_code,
-    ward_code: address.ward_code,
-    address: address.address,
+    province_code: address?.province_code ?? "",
+    ward_code: address?.ward_code ?? "",
+    address: address?.address ?? "",
   };
 }
 
-export function UserShippingAddressSection(props: AddressProps) {
+export function UserShippingAddressSection({
+  embedded = false,
+  feedback,
+  ...props
+}: AddressProps & { embedded?: boolean; feedback?: ReactNode }) {
   const { locale, t } = useAdminI18n();
   const { address, historicalLocation, canEdit, disabled } = props;
   const location = address === undefined ? historicalLocation : address;
@@ -62,8 +66,8 @@ export function UserShippingAddressSection(props: AddressProps) {
   useLayoutEffect(() => {
     if (editing || !returnFocus.current) return;
     returnFocus.current = false;
-    if (disabled) heading.current?.focus();
-    else trigger.current?.focus();
+    const target = disabled ? heading.current : (trigger.current ?? heading.current);
+    target?.focus();
   }, [disabled, editing]);
 
   function closeEditor() {
@@ -71,13 +75,26 @@ export function UserShippingAddressSection(props: AddressProps) {
     setEditing(false);
   }
 
-  if (!canEdit && !hasLocation) return null;
+  if (!canEdit && !hasLocation && !feedback) return null;
 
   return (
-    <Paper component="section" p="md" aria-labelledby={headingId}>
-      <Stack gap="sm">
+    <Paper
+      component="section"
+      p={embedded ? 0 : "md"}
+      withBorder={embedded ? false : undefined}
+      aria-labelledby={headingId}
+    >
+      <Stack gap={embedded && !editing ? 4 : "sm"}>
         <Group justify="space-between">
-          <Title id={headingId} ref={heading} tabIndex={-1} order={2} size="md" fw={600}>
+          <Title
+            id={headingId}
+            ref={heading}
+            tabIndex={-1}
+            order={embedded ? 3 : 2}
+            size={embedded ? "sm" : "md"}
+            fw={embedded ? 400 : 600}
+            c={embedded ? "dimmed" : undefined}
+          >
             {copy.title}
           </Title>
           {canEdit && !editing && (
@@ -92,14 +109,18 @@ export function UserShippingAddressSection(props: AddressProps) {
             </Button>
           )}
         </Group>
-        {address?.is_supported === false && (
+        {!feedback && address?.is_supported === false && (
           <Alert color="warning">{t.csaCustomers.shippingAreaUnsupported}</Alert>
         )}
         {editing ? (
           <ShippingAddressEditor {...props} headingId={headingId} onClose={closeEditor} />
         ) : location && hasLocation ? (
           <Stack gap={4} style={{ overflowWrap: "anywhere" }}>
-            {location.address && <Text style={{ whiteSpace: "pre-wrap" }}>{location.address}</Text>}
+            {location.address && (
+              <Text size={embedded ? "md" : undefined} style={{ whiteSpace: "pre-wrap" }}>
+                {location.address}
+              </Text>
+            )}
             {areaName && (
               <Text c="dimmed" size="sm">
                 {areaName}
@@ -111,6 +132,7 @@ export function UserShippingAddressSection(props: AddressProps) {
             {copy.empty}
           </Text>
         )}
+        {feedback}
       </Stack>
     </Paper>
   );

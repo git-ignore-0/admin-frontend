@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import {
   Alert,
   Anchor,
@@ -39,7 +40,7 @@ import { isProtectedDataError, requestErrorMessage, type ClientApiError } from "
 import { farmHref } from "@/lib/farm-navigation";
 import { farmListCanShowData, farmSupplyKey } from "@/lib/farm-query";
 import { listFarmProductHistory } from "@/lib/farms-api";
-import { farmsCopy } from "@/lib/farms-copy";
+import { farmsCopy, formatFarmSupplyShortfall } from "@/lib/farms-copy";
 import { farmSourceQuery, type FarmBatchFilter } from "@/lib/farm-supply-query";
 import { formatDecimalInput } from "@/lib/numeric-input";
 import type {
@@ -234,7 +235,7 @@ function SourceDetail({ farm, productId, onAccessLost }: Props) {
 
   const feedback = unresolved ? (
     <Stack gap="sm" align="flex-start">
-      {newBlocker && <SourceBlocker blocker={newBlocker} />}
+      {newBlocker && <SourceBlocker blocker={newBlocker} saleMode={source.sale_mode} />}
       {!comparable && !write.checking && (
         <RecoveryAlert
           message={
@@ -351,10 +352,16 @@ function SourceDetail({ farm, productId, onAccessLost }: Props) {
                   <Text size="sm">
                     {c.currentStock}:{" "}
                     <Text span fw={600} inherit>
-                      {(source.available_quantity === 1 ? c.stockUnit : c.stockUnits).replace(
-                        "{count}",
-                        new Intl.NumberFormat(locale).format(source.available_quantity),
-                      )}
+                      {source.sale_mode === "weight"
+                        ? formatCommerceQuantity(
+                            source.available_quantity,
+                            source.sale_mode,
+                            locale,
+                          )
+                        : (source.available_quantity === 1 ? c.stockUnit : c.stockUnits).replace(
+                            "{count}",
+                            new Intl.NumberFormat(locale).format(source.available_quantity),
+                          )}
                     </Text>
                   </Text>
                   <Text size="xs" c="dimmed">
@@ -362,7 +369,9 @@ function SourceDetail({ farm, productId, onAccessLost }: Props) {
                   </Text>
                 </Stack>
               )}
-              {active && !caps.can_remove && <SourceBlocker blocker={openAllocations} />}
+              {active && !caps.can_remove && (
+                <SourceBlocker blocker={openAllocations} saleMode={source.sale_mode} />
+              )}
               {active && !caps.can_create_batch && (
                 <Text size="sm" c="dimmed">
                   {caps.blockers.create_batch?.code === "product_not_selling"
@@ -492,7 +501,6 @@ function SourceDetail({ farm, productId, onAccessLost }: Props) {
         <FarmBatchDialog
           title={c.editBatch}
           confirmLabel={c.save}
-          product={action.source}
           batch={action.batch}
           restrictIncrease={source.product_status !== "active"}
           blocked={blocked}
@@ -508,11 +516,16 @@ function SourceDetail({ farm, productId, onAccessLost }: Props) {
   );
 }
 
-function SourceBlocker({ blocker }: { blocker?: FarmSourceBlocker }) {
+function SourceBlocker({
+  blocker,
+  saleMode,
+}: {
+  blocker?: FarmSourceBlocker;
+  saleMode?: CommerceSaleMode;
+}) {
   const { locale } = useAdminI18n();
   const c = farmsCopy(locale);
   const { code, context } = blocker ?? {};
-  const quantity = new Intl.NumberFormat(locale);
   if (code === "farm_product_has_open_allocations" && context && "orders" in context) {
     return (
       <Alert color="orange">
@@ -536,14 +549,7 @@ function SourceBlocker({ blocker }: { blocker?: FarmSourceBlocker }) {
     );
   }
   if (code === "farm_product_supply_shortfall" && context && "required_units" in context) {
-    return (
-      <Alert color="orange">
-        {c.supplyShortfall
-          .replace("{required}", quantity.format(context.required_units))
-          .replace("{remaining}", quantity.format(context.remaining_units))
-          .replace("{shortfall}", quantity.format(context.shortfall_units))}
-      </Alert>
-    );
+    return <Alert color="orange">{formatFarmSupplyShortfall(context, locale, saleMode)}</Alert>;
   }
   return <Alert color="orange">{c.actionUnavailable}</Alert>;
 }

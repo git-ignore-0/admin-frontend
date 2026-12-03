@@ -1,20 +1,11 @@
 "use client";
-import {
-  Accordion,
-  Alert,
-  Button,
-  Checkbox,
-  Group,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { Accordion, Alert, Button, Checkbox, Group, Stack, Table, Text } from "@mantine/core";
 import { IconCornerDownRight } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
 import { ListState } from "@/components/list-state";
 import { ListResultSummary, ListToolbar } from "@/components/list-toolbar";
 import { PageHeading } from "@/components/page-heading";
@@ -25,7 +16,7 @@ import {
   getAdministrativeWards,
 } from "@/lib/administrative-units";
 import { requestErrorMessage } from "@/lib/client-error";
-import { parseNonNegativeBigInteger, sanitizeIntegerInput } from "@/lib/numeric-input";
+import { parseNonNegativeBigInteger } from "@/lib/numeric-input";
 import {
   getShippingSettings,
   saveShippingSettings,
@@ -182,10 +173,9 @@ export function ShippingAreaManager() {
 
   function changeWardFee(wardCode: string, value: string) {
     editSettings((current) => {
-      const sanitized = sanitizeIntegerInput(value);
       const existing = current.overrides.find((item) => item.ward_code === wardCode);
       const isActive = existing?.is_active ?? current.is_active;
-      if (!sanitized && isActive === current.is_active) {
+      if (!value && isActive === current.is_active) {
         return {
           ...current,
           overrides: current.overrides.filter((item) => item.ward_code !== wardCode),
@@ -196,7 +186,7 @@ export function ShippingAreaManager() {
         overrides: upsertOverride(
           current.overrides,
           wardCode,
-          { shipping_fee_vnd: sanitized || null, is_active: isActive },
+          { shipping_fee_vnd: value || null, is_active: isActive },
           current.is_active,
         ),
       };
@@ -355,24 +345,15 @@ export function ShippingAreaManager() {
                               <Text component="label" htmlFor={defaultFeeId} size="sm">
                                 {copy.defaultFee}
                               </Text>
-                              <TextInput
+                              <AdminMoneyInput
                                 id={defaultFeeId}
                                 size="xs"
                                 w={{ base: 104, sm: 128 }}
                                 disabled={saving || !settings.is_active}
-                                inputMode="numeric"
-                                rightSectionWidth={34}
-                                rightSection={
-                                  <Text size="xs" c="dimmed" aria-hidden>
-                                    VND
-                                  </Text>
-                                }
-                                onChange={(event) =>
+                                onValueChange={(value) =>
                                   editSettings((current) => ({
                                     ...current,
-                                    default_shipping_fee_vnd: sanitizeIntegerInput(
-                                      event.target.value,
-                                    ),
+                                    default_shipping_fee_vnd: value,
                                   }))
                                 }
                                 value={settings.default_shipping_fee_vnd}
@@ -462,13 +443,12 @@ export function ShippingAreaManager() {
                                           </Group>
                                         </Table.Td>
                                         <Table.Td>
-                                          <TextInput
+                                          <AdminMoneyInput
                                             size="xs"
                                             aria-label={copy.feeFor.replace("{ward}", ward.name)}
                                             disabled={saving || !supported}
-                                            inputMode="numeric"
-                                            onChange={(event) =>
-                                              changeWardFee(ward.code, event.target.value)
+                                            onValueChange={(value) =>
+                                              changeWardFee(ward.code, value)
                                             }
                                             placeholder={settings.default_shipping_fee_vnd}
                                             value={override?.shipping_fee_vnd ?? ""}

@@ -3,6 +3,7 @@
 }
 
 .quantityHeading {
+  width: 10rem;
   white-space: nowrap;
 }
 
@@ -39,5 +40,28 @@
   /* Release the dock while an editor may have opened the software keyboard. */
   .layout:has(.entry input:focus) .summaryColumn[data-docked] {
     position: static;
+  }
+}
+
+.compactUnit {
+  display: none;
+}
+
+@media (max-width: 35em) {
+  .compactTable .scrollInner {
+    min-width: 0;
+  }
+
+  .compactTable .compactHidden {
+    display: none;
+  }
+
+  .compactTable .quantityHeading {
+    width: 46%;
+    white-space: normal;
+  }
+
+  .compactUnit {
+    display: inline;
   }
 }

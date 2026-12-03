@@ -96,30 +96,41 @@ describe("store product filters", () => {
     );
   });
 
-  it("defaults to selling and distinguishes the explicit all filter", async () => {
+  it("includes new weighted drafts by default and preserves the explicit selling filter", async () => {
     mocks.search = new URLSearchParams();
+    mocks.products.mockImplementation(async ({ status, page = 1 }) => {
+      const draft = {
+        ...productPage("Thịt bò", page, 1).data[0],
+        status: "draft",
+        sale_mode: "weight",
+        retail_price_vnd: "180500",
+      };
+      const data = status === "active" ? [] : [draft];
+      return { data, meta: { page, page_size: 30, total: data.length } };
+    });
     const view = renderList();
+    expect(await screen.findByRole("link", { name: "Thịt bò" })).toBeVisible();
+    expect(screen.getByText("180.500 ₫/kg")).toBeVisible();
+    expect(mocks.products).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: undefined, page: 1 }),
+      expect.any(AbortSignal),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    expect(screen.getByRole("combobox", { name: "Trạng thái" })).toHaveValue("Tất cả");
+    selectOption(screen.getByRole("combobox", { name: "Trạng thái" }), "active");
+    expect(mocks.push).toHaveBeenCalledWith("/store-catalog/products?status=active", {
+      scroll: false,
+    });
+    mocks.search = new URLSearchParams("status=active");
+    view.rerender(<StoreProductList />);
     await waitFor(() =>
       expect(mocks.products).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: "active", page: 1 }),
         expect.any(AbortSignal),
       ),
     );
-    await screen.findByText("70 kết quả");
-    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
-    expect(screen.getByRole("combobox", { name: "Trạng thái" })).toHaveValue("Đang bán");
-    selectOption(screen.getByRole("combobox", { name: "Trạng thái" }), "all");
-    expect(mocks.push).toHaveBeenCalledWith("/store-catalog/products?status=all", {
-      scroll: false,
-    });
-    mocks.search = new URLSearchParams("status=all");
-    view.rerender(<StoreProductList />);
-    await waitFor(() =>
-      expect(mocks.products).toHaveBeenLastCalledWith(
-        expect.objectContaining({ status: undefined, page: 1 }),
-        expect.any(AbortSignal),
-      ),
-    );
+    expect(screen.queryByRole("link", { name: "Thịt bò" })).not.toBeInTheDocument();
   });
 
   it("keeps the pager with the results but outside the horizontally scrollable table", async () => {

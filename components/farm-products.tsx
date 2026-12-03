@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { Box, Button, Checkbox, Divider, Group, Stack, Table, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -227,7 +228,11 @@ export function FarmProducts({
                     {formatDecimalInput(row.unit_size)}{" "}
                     {locale === "vi" ? row.unit_label_vi : row.unit_label_en}
                   </Table.Td>
-                  <Table.Td>{quantity.format(row.available_quantity)}</Table.Td>
+                  <Table.Td>
+                    {row.sale_mode === "weight"
+                      ? formatCommerceQuantity(row.available_quantity, row.sale_mode, locale)
+                      : quantity.format(row.available_quantity)}
+                  </Table.Td>
                 </Table.Tr>
               );
             })

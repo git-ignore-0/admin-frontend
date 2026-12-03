@@ -262,10 +262,10 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return READ.has(normalizedMethod);
     if (action === "points") return CRUD_COLLECTION.has(normalizedMethod);
+    if (action === "invited-users") return READ.has(normalizedMethod);
     if (action === "shipping-address") return normalizedMethod === "PUT";
     return (
-      normalizedMethod === "POST" &&
-      ["activate", "suspend", "reactivate", "reset-password"].includes(action)
+      normalizedMethod === "POST" && ["suspend", "reactivate", "reset-password"].includes(action)
     );
   }
 
@@ -293,7 +293,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
   }
 
   if (resource === "memberships") {
-    if (id === undefined) return normalizedMethod === "POST";
+    if (id === undefined) return CRUD_COLLECTION.has(normalizedMethod);
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return READ.has(normalizedMethod);
     if (action === "history") return normalizedMethod === "GET";
@@ -305,16 +305,6 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return normalizedMethod === "GET";
     return ["approve", "reject", "mark-refunded"].includes(action) && normalizedMethod === "POST";
-  }
-
-  if (resource === "csa-customers") {
-    if (id === undefined) return CRUD_COLLECTION.has(normalizedMethod);
-    if (action === undefined && (id === "lookup" || id === "from-user")) {
-      return normalizedMethod === "POST";
-    }
-    if (!UUID_PATH_SEGMENT.test(id)) return false;
-    if (action === undefined) return normalizedMethod === "GET";
-    return action === "link-user" && normalizedMethod === "POST";
   }
 
   if (resource === "membership-usage") {

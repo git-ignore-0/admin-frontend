@@ -34,6 +34,35 @@ afterEach(() => {
   vi.mocked(apiEnvelope).mockReset();
 });
 
+it("rejects v2 order lines without a sale mode and still recognizes the write receipt", async () => {
+  vi.mocked(api).mockResolvedValueOnce({
+    ...order,
+    lines: order.lines.map((line) => ({
+      ...line,
+      sale_mode: undefined,
+      price_basis_quantity: undefined,
+    })),
+    source_inventory: {
+      ...order.source_inventory,
+      lines: order.source_inventory?.lines.map((line) => ({
+        ...line,
+        sale_mode: undefined,
+      })),
+    },
+  });
+  await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
+  const legacy = {
+    ...order,
+    lines: order.lines.map((line) => ({
+      ...line,
+      sale_mode: undefined,
+      price_basis_quantity: undefined,
+    })),
+  };
+  vi.mocked(apiEnvelope).mockResolvedValueOnce(cancelResponse(legacy));
+  await expect(mutateStoreOrder(order.id, "cancel", cancelPayload)).resolves.toBeNull();
+});
+
 it("normalizes the requested order UUID and verifies the response against it", async () => {
   vi.mocked(api).mockResolvedValueOnce({ ...order, id: order.id.toUpperCase() });
   expect((await getStoreOrder(order.id.toUpperCase())).id.toLowerCase()).toBe(order.id);

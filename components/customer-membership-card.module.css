@@ -1,0 +1,5 @@
+@media (hover: hover) {
+  .link:hover {
+    --surface: var(--surface-hover);
+  }
+}

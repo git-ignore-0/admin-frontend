@@ -13,16 +13,17 @@ import {
   Stack,
   Text,
   Textarea,
-  TextInput,
   Title,
   Tooltip,
   VisuallyHidden,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { IconRefresh } from "@tabler/icons-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { CSAOrderPanel } from "@/components/csa-order-panel";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
@@ -36,11 +37,20 @@ import { useToast } from "@/components/toast-provider";
 import { useAcknowledgeStoreOrderCreation } from "@/lib/use-store-order-creation";
 import { formatAdminDate, formatAdminDateTime } from "@/lib/admin-date";
 import { useAdminMutationIntent } from "@/lib/admin-mutation-intent";
+import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import {
   isProtectedDataError,
   isUncertainMutationError,
   requestErrorMessage,
 } from "@/lib/client-error";
+import type { AdminLocale } from "@/lib/admin-i18n";
+import {
+  formatCommerceQuantity,
+  formatWeightKg,
+  parseCommerceQuantity,
+  weightDraftText,
+} from "@/lib/commerce-quantity";
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   formatStoreMoney,
   getStoreOrder,
@@ -51,13 +61,12 @@ import {
   MAX_STORE_QUANTITY,
   mutateStoreOrder,
   parseStoreQuantity,
+  readStoreOrderListContext,
   reconcileStoreFarmDraft,
   reflectsStoreOrderAction,
   storeDeadlineRemainingMs,
   storeOrderHasDeadline,
-  storeQuantityDisplayValue,
-  storeQuantityInputValue,
-  storeQuantityPasteReplacement,
+  storeOrderListHref,
   type StoreFarmDraft,
   type StoreOrderConfirmation,
 } from "@/lib/store-orders";
@@ -124,19 +133,53 @@ function actionTextError(
 }
 
 function restockMaximum(row: NonNullable<StoreOrder["allocations"]>[number]) {
-  return row.restock_eligible ? Math.min(MAX_STORE_QUANTITY, row.restock_remaining_quantity) : 0;
+  if (!row.restock_eligible) return 0;
+  return row.sale_mode === "weight"
+    ? row.restock_remaining_quantity
+    : Math.min(MAX_STORE_QUANTITY, row.restock_remaining_quantity);
 }
 
-function parseRestockQuantity(raw: string, max: number) {
-  return raw === "" ? 0 : parseStoreQuantity(raw, 0, max);
+function parseRestockQuantity(
+  raw: string,
+  row: NonNullable<StoreOrder["allocations"]>[number],
+  locale: AdminLocale,
+) {
+  if (!raw) return 0;
+  const max = restockMaximum(row);
+  return row.sale_mode === "weight"
+    ? (parseCommerceQuantity(raw, { saleMode: "weight", locale, min: 0, max }).value ?? null)
+    : parseStoreQuantity(raw, 0, max);
 }
 
-export function StoreOrderDetail({ orderId }: { orderId: string }) {
+type RestockDraft = Record<string, { raw: string; locale: AdminLocale; rejected?: boolean }>;
+
+export function StoreOrderDetail({
+  orderId,
+  listSearch = "",
+}: {
+  orderId: string;
+  listSearch?: string;
+}) {
   const routeId = orderId.toLowerCase();
-  return <StoreOrderDetailContent key={routeId} orderId={routeId} />;
+  return (
+    <StoreOrderDetailContent
+      key={routeId}
+      orderId={routeId}
+      pathname={`/store-orders/${encodeURIComponent(orderId)}`}
+      listSearch={listSearch}
+    />
+  );
 }
 
-function StoreOrderDetailContent({ orderId }: { orderId: string }) {
+function StoreOrderDetailContent({
+  orderId,
+  pathname,
+  listSearch,
+}: {
+  orderId: string;
+  pathname: string;
+  listSearch: string;
+}) {
   const { locale, t } = useAdminI18n();
   const toast = useToast();
   const c = storeOrdersCopy(locale);
@@ -157,6 +200,15 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
     (savedIntent?.phase === "pending" || savedIntent?.phase === "unknown") &&
     savedIntent.payload.action === "approve";
   const [order, setOrder] = useState<StoreOrder | null>(null);
+  const orderLabel = order?.reference_code ?? t.breadcrumb.orderDetails;
+  const breadcrumbs = useMemo(() => {
+    const href = storeOrderListHref(readStoreOrderListContext(new URLSearchParams(listSearch)));
+    const fragment = UUID_PATH_SEGMENT.test(orderId) ? `#store-order-${orderId}` : "";
+    return [{ label: t.common.storeOrders, href: href + fragment }, { label: orderLabel }];
+  }, [listSearch, orderId, orderLabel, t.common.storeOrders]);
+  const breadcrumb = (
+    <AdminBreadcrumbForRoute pathname={pathname} search={listSearch} items={breadcrumbs} />
+  );
   useAcknowledgeStoreOrderCreation(order?.id);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -186,7 +238,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
   const intentRetired = savedIntent?.phase === "retired";
   const reloadRequired = reloadConflictGate || confirmedAction !== null || intentRetired;
   const actionBusy = savedIntent?.phase === "pending";
-  const [restock, setRestock] = useState<Record<string, string>>({});
+  const [restock, setRestock] = useState<RestockDraft>({});
   const restockLedgerAtOpen = useRef<Record<string, number>>({});
 
   const applyOrder = useCallback((next: StoreOrder) => {
@@ -305,6 +357,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
   if (!order) {
     return (
       <Stack gap="md" miw={0} ref={layoutRef}>
+        {breadcrumb}
         <VisuallyHidden component="h1">{t.breadcrumb.orderDetails}</VisuallyHidden>
         {loading ? (
           <>
@@ -400,15 +453,26 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
       : undefined;
   const orderAllocations = action === "restock" ? (currentOrder.allocations ?? []) : [];
   const allocationsById = new Map(orderAllocations.map((row) => [row.id, row]));
-  const restockLines = new Map(
-    (action === "restock" ? order.lines : []).map((line) => [line.id, line]),
-  );
+  const restockLines = new Map(order.lines.map((line) => [line.id, line]));
+  const restockQuantities = new Map<string, number | null>();
+  if (action === "restock" && replaying) {
+    for (const row of pendingIntent.payload.allocations ?? []) {
+      if ("allocation_id" in row) restockQuantities.set(row.allocation_id, row.quantity);
+    }
+  } else if (action === "restock") {
+    for (const [id, draft] of Object.entries(restock)) {
+      const row = allocationsById.get(id);
+      restockQuantities.set(
+        id,
+        row && !draft.rejected ? parseRestockQuantity(draft.raw, row, draft.locale) : null,
+      );
+    }
+  }
   const restockAllocationPayload =
     action === "restock" && !replaying ? parseRestockAllocations() : null;
-  const restockRows =
-    action === "restock"
-      ? orderAllocations.filter((row) => row.restock_remaining_quantity > 0)
-      : [];
+  const restockRows = orderAllocations.filter((row) =>
+    replaying ? restockQuantities.has(row.id) : row.restock_remaining_quantity > 0,
+  );
   const restockProductHeaders = new Map<string, string>();
   for (const row of restockRows) {
     if (!restockProductHeaders.has(row.line_id)) restockProductHeaders.set(row.line_id, row.id);
@@ -449,23 +513,9 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
       return;
     if (pendingIntent) {
       if (pendingIntent.orderId !== orderId || pendingIntent.action !== next) return;
-      const {
-        reason: sentReason,
-        note: sentNote,
-        reconciliation_note,
-        allocations,
-      } = pendingIntent.payload;
+      const { reason: sentReason, note: sentNote, reconciliation_note } = pendingIntent.payload;
       setReason(sentReason ?? "");
       setNote(sentNote ?? reconciliation_note ?? "");
-      if (next === "restock") {
-        setRestock(
-          Object.fromEntries(
-            (allocations ?? []).flatMap((row) =>
-              "allocation_id" in row ? [[row.allocation_id, String(row.quantity)]] : [],
-            ),
-          ),
-        );
-      }
       setAction(next);
       setActionError(next === "approve" ? c.approvalUncertain : c.mutationUncertain);
       return;
@@ -486,7 +536,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
       Object.fromEntries(
         (currentOrder.allocations ?? [])
           .filter((row) => row.restock_remaining_quantity > 0)
-          .map((row) => [row.id, "0"]),
+          .map((row) => [row.id, { raw: "0", locale }]),
       ),
     );
   }
@@ -509,11 +559,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
 
   function parseRestockAllocations(): StoreRestockAllocation[] | null {
     const allocations: StoreRestockAllocation[] = [];
-    // The draft is keyed by allocation ID, so one ID cannot produce multiple rows.
-    for (const [allocation_id, raw] of Object.entries(restock)) {
-      const row = allocationsById.get(allocation_id);
-      if (!row) return null;
-      const quantity = parseRestockQuantity(raw, restockMaximum(row));
+    for (const [allocation_id, quantity] of restockQuantities) {
       if (quantity === null) return null;
       if (quantity > 0) allocations.push({ allocation_id, quantity });
     }
@@ -707,6 +753,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
 
   return (
     <Stack gap="md" miw={0} ref={layoutRef}>
+      {breadcrumb}
       <Group component="header" justify="space-between" align="flex-start" gap="md">
         <Stack gap="xs" miw={0} style={{ overflowWrap: "anywhere" }}>
           <Title order={1}>{order.reference_code}</Title>
@@ -928,15 +975,33 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
             <RecordDetailField label={c.reference}>{order.reference_code}</RecordDetailField>
             {action === "restock" || action === "deliver" ? (
               <RecordDetailField label={c.quantity}>
-                {String(
-                  action === "restock"
-                    ? Object.values(restock).reduce(
-                        (total, raw) =>
-                          total + (parseRestockQuantity(raw, MAX_STORE_QUANTITY) ?? 0),
-                        0,
-                      )
-                    : order.lines.reduce((total, line) => total + line.quantity, 0),
-                )}
+                {order.lines.some((line) => line.sale_mode === "weight")
+                  ? order.lines.map((line) => {
+                      if (replaying && action === "restock" && !restockProductHeaders.has(line.id))
+                        return null;
+                      const quantity =
+                        action === "restock"
+                          ? orderAllocations
+                              .filter((row) => row.line_id === line.id)
+                              .reduce(
+                                (total, row) => total + (restockQuantities.get(row.id) ?? 0),
+                                0,
+                              )
+                          : line.quantity;
+                      return (
+                        <Text key={line.id}>
+                          {line.name} · {formatCommerceQuantity(quantity, line.sale_mode, locale)}
+                        </Text>
+                      );
+                    })
+                  : String(
+                      action === "restock"
+                        ? Array.from(restockQuantities.values()).reduce<number>(
+                            (total, quantity) => total + (quantity ?? 0),
+                            0,
+                          )
+                        : order.lines.reduce((total, line) => total + line.quantity, 0),
+                    )}
               </RecordDetailField>
             ) : (
               <RecordDetailField label={action === "refund" ? c.refundAmount : c.total}>
@@ -1017,10 +1082,21 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
               .replace("{farm}", row.farm_name)
               .replace("{batch}", row.batch_id);
             const max = restockMaximum(row);
-            const raw = restock[row.id] ?? "0";
-            const invalidQuantity = parseRestockQuantity(raw, max) === null;
+            const draft = restock[row.id] ?? { raw: "0", locale };
+            const weighted = row.sale_mode === "weight";
+            const quantity = restockQuantities.get(row.id);
+            const raw = replaying
+              ? weighted
+                ? formatWeightKg(quantity ?? 0, locale, false)
+                : String(quantity ?? 0)
+              : weighted
+                ? weightDraftText(draft.raw, draft.locale, locale)
+                : draft.raw;
+            const formatQuantity = (quantity: number) =>
+              formatCommerceQuantity(quantity, row.sale_mode, locale);
+            const invalidQuantity = quantity === null;
             const updateQuantity = (quantity: string) => {
-              setRestock((current) => ({ ...current, [row.id]: quantity }));
+              setRestock((current) => ({ ...current, [row.id]: { raw: quantity, locale } }));
               setActionError("");
             };
             return (
@@ -1030,7 +1106,7 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
                 )}
                 <Text size="sm" c="dimmed">
                   {sku}
-                  {line ? ` · ${line.unit_size} ${line.unit_label}` : ""}
+                  {line && !weighted ? ` · ${line.unit_size} ${line.unit_label}` : ""}
                 </Text>
                 <Text size="sm" c="dimmed">
                   {row.farm_name} · {formatAdminDate(row.start_date)} –{" "}
@@ -1041,13 +1117,13 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
                 </Text>
                 <Text size="sm" c="dimmed">
                   {c.restockAllocation
-                    .replace("{allocated}", String(row.quantity))
-                    .replace("{restocked}", String(row.restocked_quantity))}
+                    .replace("{allocated}", formatQuantity(row.quantity))
+                    .replace("{restocked}", formatQuantity(row.restocked_quantity))}
                   {" · "}
                   {row.restock_eligible && row.restock_remaining_quantity > 0
                     ? c.restockableQuantity.replace(
                         "{count}",
-                        String(row.restock_remaining_quantity),
+                        formatQuantity(row.restock_remaining_quantity),
                       )
                     : row.restock_remaining_quantity === 0
                       ? c.fullyRestocked
@@ -1058,48 +1134,30 @@ function StoreOrderDetailContent({ orderId }: { orderId: string }) {
                     {storeRestockUnavailableReason(row.restock_unavailable_reason, locale)}
                   </Text>
                 )}
-                <TextInput
-                  label={label}
-                  type="text"
-                  inputMode="numeric"
+                <AdminQuantityInput
+                  label={weighted ? `${label} (kg)` : label}
+                  decimalSeparator={weighted ? (locale === "vi" ? "," : ".") : undefined}
+                  rightSection={weighted ? "kg" : undefined}
                   disabled={fieldsLocked}
                   error={
                     !replaying && invalidQuantity
-                      ? c.restockQuantityRange.replace("{max}", String(max))
+                      ? weighted
+                        ? commerceWeightCopy(locale).restockRange.replace(
+                            "{max}",
+                            formatQuantity(max),
+                          )
+                        : c.restockQuantityRange.replace("{max}", String(max))
                       : undefined
                   }
-                  value={storeQuantityDisplayValue(raw)}
-                  onInput={(event) =>
-                    updateQuantity(storeQuantityInputValue(event.currentTarget, event.nativeEvent))
+                  value={raw}
+                  rejected={draft.rejected}
+                  onRejectedEdit={() =>
+                    setRestock((current) => ({
+                      ...current,
+                      [row.id]: { ...draft, rejected: true },
+                    }))
                   }
-                  onChange={(event) => {
-                    if (event.nativeEvent.type !== "input") {
-                      updateQuantity(
-                        storeQuantityInputValue(event.currentTarget, event.nativeEvent),
-                      );
-                    }
-                  }}
-                  onKeyDown={(event) => {
-                    if (
-                      raw &&
-                      !event.currentTarget.value &&
-                      !event.nativeEvent.isComposing &&
-                      (event.key === "Backspace" || event.key === "Delete")
-                    ) {
-                      updateQuantity("");
-                    }
-                  }}
-                  onPaste={(event) => {
-                    const replacement = storeQuantityPasteReplacement(
-                      event.currentTarget,
-                      event.clipboardData.getData("text/plain"),
-                      raw,
-                    );
-                    if (replacement !== null) {
-                      event.preventDefault();
-                      updateQuantity(replacement);
-                    }
-                  }}
+                  onValueChange={updateQuantity}
                 />
               </Stack>
             );

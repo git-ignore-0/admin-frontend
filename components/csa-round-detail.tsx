@@ -29,7 +29,7 @@ import {
   getRoundParticipants,
   type AdminCSARound,
   type CSAConfigurationStatus,
-  type CSASelection,
+  type AdminCSASelection,
   type RoundParticipants,
 } from "@/lib/csa-rounds";
 import { csaRoundError, csaRoundsCopy } from "@/lib/csa-rounds-copy";
@@ -69,7 +69,7 @@ export function CSARoundDetail({
   const mounted = useRef(true);
   const currentRoundId = useRef(roundId);
   currentRoundId.current = roundId;
-  const [reopen, setReopen] = useState<CSASelection | null>(null);
+  const [reopen, setReopen] = useState<AdminCSASelection | null>(null);
   const requests = useRef(0);
   const roundSnapshot = useRef<{ round: AdminCSARound; page: number; receivedAt: number } | null>(
     null,

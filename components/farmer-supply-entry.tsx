@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { FarmSupplyForm } from "@/components/farm-bulk-supply-form";
 import { RecoveryAlert } from "@/components/recovery-alert";
+import { withCommerceLineModes } from "@/lib/commerce-contract";
 import { useToast } from "@/components/toast-provider";
 import {
   apiErrorContext,
@@ -78,13 +79,16 @@ function toSupplyPayload(input: FarmSupplyInput<FarmerProduct>): SupplySubmitPay
     start_date: input.start_date,
     end_date: input.end_date,
     idempotency_key: crypto.randomUUID(),
-    items: input.items.map(({ product, quantity_units }) => ({
-      product_id: product.product_id,
-      expected_link_id: product.source_id,
-      expected_generation: product.supply_generation,
-      expected_product_identity: product.product_identity,
-      quantity_units,
-    })),
+    items: withCommerceLineModes(
+      input.items.map(({ product, quantity_units }) => ({
+        product_id: product.product_id,
+        expected_link_id: product.source_id,
+        expected_generation: product.supply_generation,
+        expected_product_identity: product.product_identity,
+        quantity_units,
+        ...(product.sale_mode && { sale_mode: product.sale_mode }),
+      })),
+    ),
   };
 }
 

@@ -230,6 +230,31 @@ describe("Farmer entry and history", () => {
     expect(await screen.findByText("Đã gửi yêu cầu FSR-0001.")).toBeInTheDocument();
   });
 
+  it("submits mixed UNIT and WEIGHT with explicit modes and preserves grams through locale changes", async () => {
+    const weight = { ...product(2), unit_size: "1.000", sale_mode: "weight" as const };
+    vi.mocked(farmerProducts).mockResolvedValue(productPage([first, weight]));
+    renderFarmer();
+
+    fireEvent.change(await quantity(1), { target: { value: "2" } });
+    const input = screen.getByRole("textbox", { name: "Supply weight (kg) — Product 2" });
+    fireEvent.change(input, { target: { value: "12,5" } });
+    fireEvent.change(input, { target: { value: "12.5a" } });
+    expect(input).toHaveValue("12.5");
+    expect(screen.getByRole("button", { name: "Send request" })).toBeDisabled();
+    fireEvent.change(input, { target: { value: "12.50" } });
+    fireEvent.click(screen.getByText("Tiếng Việt"));
+    expect(
+      await screen.findByRole("textbox", { name: "Khối lượng cung ứng (kg) — Sản phẩm 2" }),
+    ).toHaveValue("12,5");
+
+    fireEvent.click(screen.getByRole("button", { name: "Gửi yêu cầu" }));
+    await waitFor(() => expect(submitFarmerRequest).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(submitFarmerRequest).mock.calls[0][1].items).toMatchObject([
+      { product_id: first.product_id, quantity_units: 2, sale_mode: "unit" },
+      { product_id: weight.product_id, quantity_units: 12500, sale_mode: "weight" },
+    ]);
+  });
+
   it("preserves the identity read at entry when the catalog later returns a new snapshot", async () => {
     const updated = { ...first, product_identity: "9".repeat(64), unit_size: "1.000" };
     vi.mocked(farmerProducts)

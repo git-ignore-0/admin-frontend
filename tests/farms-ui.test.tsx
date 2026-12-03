@@ -174,6 +174,7 @@ const removedPickerProduct = {
   removed_source: { id: "source-2", version: 4, supply_generation: 2 },
 };
 const linkedProduct: FarmProduct = {
+  sale_mode: "unit",
   id: "link-1",
   farm_id: "farm-1",
   product_id: "product-1",
@@ -753,6 +754,10 @@ it("shows zero Growth Tracker signups without treating an existing profile as mi
 });
 
 const liveBatch: FarmStockBatch = {
+  sale_mode: "unit",
+  unit_size: linkedProduct.unit_size,
+  unit_label_vi: linkedProduct.unit_label_vi,
+  unit_label_en: linkedProduct.unit_label_en,
   id: "batch-1",
   farm_product_id: linkedProduct.id,
   start_date: "2026-10-26",
@@ -788,9 +793,10 @@ it("selects a date from the Foundation calendar and closes an open calendar duri
   fireEvent.click(await screen.findByRole("button", { name: "Edit supply batch" }));
   const dialog = within(screen.getByRole("dialog", { name: "Edit supply batch" }));
   expect(dialog.getByText("Selling unit")).toBeVisible();
-  expect(
-    dialog.getByRole("spinbutton", { name: "Number of selling units" }),
-  ).toHaveAccessibleDescription(
+  const quantity = dialog.getByRole<HTMLInputElement>("textbox", {
+    name: "Number of selling units",
+  });
+  expect(quantity).toHaveAccessibleDescription(
     "For example, enter 3 for a total of 1.5 kg when the selling unit is 500 g.",
   );
   const start = dialog.getByRole("textbox", { name: "Start date" });
@@ -805,6 +811,14 @@ it("selects a date from the Foundation calendar and closes an open calendar duri
   expect(screen.getByRole("dialog", { name: "Edit supply batch" })).toBeVisible();
   expect(calendar).toHaveAttribute("aria-expanded", "false");
   expect(calendar).toHaveFocus();
+
+  const savedQuantity = quantity.value;
+  fireEvent.change(quantity, { target: { value: "1e3" } });
+  expect(quantity).toHaveValue(savedQuantity);
+  expect(quantity).toBeInvalid();
+  quantity.select();
+  fireEvent.paste(quantity, { clipboardData: { getData: () => savedQuantity } });
+  expect(quantity).not.toBeInvalid();
 
   fireEvent.click(calendar);
   fireEvent.click(await screen.findByRole("button", { name: "4 November 2026" }));
@@ -888,11 +902,12 @@ it("enforces existing batch boundaries for stopped inventory and reports a reser
       start_date: "2026-10-26",
       end_date: "2026-11-01",
       quantity_units: 8,
+      sale_mode: "unit",
       version: 1,
     },
     expect.objectContaining({ id: "link-1", version: 2 }),
   );
-  expect(quantity).toHaveValue(8);
+  expect(quantity).toHaveValue("8");
   fireEvent.click(edit.getByRole("button", { name: "Hủy" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Hủy đợt cung cấp" }));
@@ -1111,6 +1126,47 @@ it("withdraws Farm product data and actions after access is denied", async () =>
   expect(screen.queryByRole("link", { name: linkedProduct.name_en })).not.toBeInTheDocument();
   expect(screen.queryByText("21 results")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add products" })).not.toBeInTheDocument();
+});
+
+it("shows mixed historical batch quantities with their own packaging and no actions", async () => {
+  const former = { ...liveBatch, is_historical: true, available_quantity: 0, supply_generation: 1 };
+  mocks.batches.mockResolvedValue(
+    linkedResult([
+      { ...former, id: "old-unit", unit_size: "0.250", unit_label_vi: "kg", unit_label_en: "kg" },
+      {
+        ...former,
+        id: "old-weight",
+        sale_mode: "weight",
+        unit_size: "1.000",
+        unit_label_vi: "kg",
+        unit_label_en: "kg",
+        quantity_units: 1500,
+        remaining_quantity: 1200,
+        net_sold_quantity: 300,
+      },
+      { ...liveBatch, supply_generation: 2 },
+    ]),
+  );
+  view(
+    <FarmStockBatches
+      source={{ ...linkedProduct, supply_generation: 2 }}
+      filter={{ scope: "all", page: 1 }}
+      locked={false}
+      onEdit={vi.fn()}
+      onCancel={vi.fn()}
+      onFilterChange={vi.fn()}
+    />,
+    "en",
+  );
+  const first = (await screen.findByText("0.25 kg")).closest("tr")!;
+  expect(within(first).getAllByText("10")).toHaveLength(2);
+  expect(within(first).queryByRole("button")).not.toBeInTheDocument();
+  const second = screen.getByText("1.5 kg").closest("tr")!;
+  expect(within(second).getByText("1.2 kg")).toBeVisible();
+  expect(within(second).getByText(/0.3 kg/)).toBeVisible();
+  expect(within(second).queryByRole("button")).not.toBeInTheDocument();
+  const current = screen.getByText("500 pack").closest("tr")!;
+  expect(within(current).getByRole("button", { name: "Edit supply batch" })).toBeEnabled();
 });
 
 it("keeps stock batches read-only after a transient refresh error until revalidation succeeds", async () => {
@@ -3164,6 +3220,50 @@ it("uses server-provided supply shortfall quantities for the matched product", a
   expect(await dialog.findByText("No products were removed.")).toBeVisible();
   expect(dialog.getByText(/Water spinach.*RAU-01/)).toBeVisible();
   expect(dialog.getByText(/holding 17 units.*cover 6 units.*Add 11 units/)).toBeVisible();
+});
+
+it("shows Core's weight shortfall in localized kilograms when removing products", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  mocks.bulkRemove.mockRejectedValueOnce(
+    fail("farm_product_supply_shortfall", 409, {
+      item_index: 0,
+      product_id: "product-1",
+      required_units: 1750,
+      remaining_units: 1250,
+      shortfall_units: 500,
+      sale_mode: "weight",
+    }),
+  );
+  view(<FarmProducts farm={farm} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Chọn Rau muống (RAU-01)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Gỡ sản phẩm (1)" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Gỡ sản phẩm" }));
+  expect(
+    await dialog.findByText(/đang giữ 1,75 kg.*đáp ứng 1,25 kg.*Cần thêm 0,5 kg/),
+  ).toBeVisible();
+});
+
+it("uses the shortfall fallback when Core sends an invalid sale mode", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  mocks.bulkRemove.mockRejectedValueOnce(
+    fail("farm_product_supply_shortfall", 409, {
+      item_index: 0,
+      product_id: "product-1",
+      required_units: 1750,
+      remaining_units: 1250,
+      shortfall_units: 500,
+      sale_mode: "grams",
+    }),
+  );
+  view(<FarmProducts farm={farm} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Chọn Rau muống (RAU-01)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Gỡ sản phẩm (1)" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Gỡ sản phẩm" }));
+  expect(
+    await dialog.findByText("Các trang trại còn lại chưa đủ nguồn cung để gỡ sản phẩm này."),
+  ).toBeVisible();
 });
 
 it.each(["post", "receipt"])(

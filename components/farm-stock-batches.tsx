@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { Box, Button, Divider, Group, Select, Stack, Table, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -15,6 +16,7 @@ import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { farmListCanShowData } from "@/lib/farm-query";
 import { farmsCopy } from "@/lib/farms-copy";
 import { farmBatchQuery, type FarmBatchFilter } from "@/lib/farm-supply-query";
+import { formatDecimalInput } from "@/lib/numeric-input";
 import type { FarmBatchScope, FarmProduct, FarmStockBatch, StockBatchStatus } from "@/lib/types";
 
 type Props = {
@@ -64,7 +66,6 @@ export function FarmStockBatches({
     expired: c.batchStatusExpired,
     cancelled: c.batchStatusCancelled,
   };
-  const num = new Intl.NumberFormat(locale);
   const actions = !removed && filter.scope !== "history";
   const canWrite = !locked && result.isSuccess && !result.isFetching;
   const table = (
@@ -105,12 +106,23 @@ export function FarmStockBatches({
                       </Text>
                     )}
                   </Table.Td>
-                  <Table.Td>{num.format(batch.quantity_units)}</Table.Td>
                   <Table.Td>
-                    {num.format(batch.remaining_quantity)}
+                    {formatCommerceQuantity(batch.quantity_units, batch.sale_mode, locale)}
+                    {batch.sale_mode === "unit" && (
+                      <Text size="xs" c="dimmed">
+                        {formatDecimalInput(batch.unit_size)}{" "}
+                        {locale === "vi" ? batch.unit_label_vi : batch.unit_label_en}
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    {formatCommerceQuantity(batch.remaining_quantity, batch.sale_mode, locale)}
                     {batch.net_sold_quantity > 0 && (
                       <Text size="xs" c="dimmed">
-                        {c.batchSold.replace("{count}", num.format(batch.net_sold_quantity))}
+                        {c.batchSold.replace(
+                          "{count}",
+                          formatCommerceQuantity(batch.net_sold_quantity, batch.sale_mode, locale),
+                        )}
                       </Text>
                     )}
                   </Table.Td>

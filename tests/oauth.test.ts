@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AuthServiceUnavailableError, exchangeCode, refreshAccessToken } from "@/lib/oauth";
+import {
+  AdminSessionInvalidError,
+  AuthServiceUnavailableError,
+  exchangeCode,
+  refreshAccessToken,
+} from "@/lib/oauth";
 import type { AdminSession } from "@/lib/session";
 
 const token = {
@@ -119,6 +124,30 @@ describe("admin OAuth", () => {
     expect(firstResult.refreshToken).toBe("next-refresh-token");
     expect(secondResult).toEqual(firstResult);
     expect(requests).toBe(1);
+  });
+
+  it("accepts the Core admin capability without requiring a verified email", async () => {
+    const user = { ...session.user, email_verified: false };
+    const upstream = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(token))
+      .mockResolvedValueOnce(Response.json({ data: user }));
+    vi.stubGlobal("fetch", upstream);
+
+    await expect(exchangeCode("oauth-code", "pkce-verifier")).resolves.toMatchObject({ user });
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([400, 401])("rejects a revoked refresh credential returning HTTP %s", async (status) => {
+    const before = { ...session, user: { ...session.user } };
+    const upstream = vi
+      .fn()
+      .mockResolvedValue(Response.json({ error: "invalid_grant" }, { status }));
+    vi.stubGlobal("fetch", upstream);
+
+    await expect(refreshAccessToken(session)).rejects.toBeInstanceOf(AdminSessionInvalidError);
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(session).toEqual(before);
   });
 
   it.each([

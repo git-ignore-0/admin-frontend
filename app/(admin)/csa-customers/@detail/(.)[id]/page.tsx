@@ -6,5 +6,5 @@ export default async function InterceptedCSACustomerDetail({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return <CSACustomerDetail customerId={id} intercepted />;
+  return <CSACustomerDetail userId={id} intercepted />;
 }

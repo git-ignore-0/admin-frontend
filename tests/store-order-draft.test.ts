@@ -149,7 +149,7 @@ describe("create Store order draft", () => {
     ).toBeDefined();
   });
 
-  it("does not quote or total any pending rejected historical number", () => {
+  it("does not quote or total invalid historical amounts and quantities", () => {
     const line = { product, quantity: "2", unitPrice: "34000" };
     const historical = draft({
       kind: "historical",
@@ -158,9 +158,9 @@ describe("create Store order draft", () => {
       shippingFee: "7000",
     });
     for (const change of [
-      { lines: [{ ...line, quantityRejected: true }] },
-      { lines: [{ ...line, unitPriceRejected: true }] },
-      { shippingFeeRejected: true },
+      { lines: [{ ...line, quantity: "0" }] },
+      { lines: [{ ...line, unitPrice: "-1" }] },
+      { shippingFee: "" },
       { lines: [{ ...line, quantity: "2\n" }] },
       { shippingFee: "7000\n" },
     ]) {

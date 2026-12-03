@@ -361,7 +361,6 @@ type StatusDomain =
   | "user"
   | "membership"
   | "membership-usage"
-  | "csa-customer"
   | "csa-purchase"
   | "installment"
   | "availability"
@@ -371,11 +370,10 @@ type StatusDomain =
   | "completion"
   | "workshop"
   | "visibility"
-  | "account-link"
   | "companion-delivery";
 type LegacyStatusColor = "green" | "yellow" | "orange" | "red" | "blue" | "gray";
 const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
-  user: { active: "green", pending_activation: "orange", suspended: "red", anonymized: "gray" },
+  user: { active: "green", suspended: "red", anonymized: "gray" },
   membership: {
     scheduled: "yellow",
     active: "green",
@@ -384,7 +382,6 @@ const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
     revoked: "red",
   },
   "membership-usage": { applied: "green", reversed: "gray", rejected: "red" },
-  "csa-customer": { active: "green", scheduled: "blue", history_only: "gray", new: "yellow" },
   "csa-purchase": {
     pending: "yellow",
     payment_confirmed: "yellow",
@@ -412,7 +409,6 @@ const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
   },
   workshop: { upcoming: "blue", ongoing: "green", completed: "gray" },
   visibility: { visible: "green", hidden: "gray" },
-  "account-link": { linked: "green", unlinked: "yellow" },
   order: {
     pending_review: "yellow",
     payment_pending: "yellow",
@@ -562,14 +558,27 @@ type SectionProps = {
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  compactTitle?: boolean;
 };
-export function Section({ title, description, actions, children, className }: SectionProps) {
+export function Section({
+  title,
+  description,
+  actions,
+  children,
+  className,
+  compactTitle,
+}: SectionProps) {
   return (
     <Paper component="section" withBorder p="md" className={className}>
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" gap="sm">
           <Stack gap={4}>
-            <Title order={2} size="h4">
+            <Title
+              order={2}
+              size={compactTitle ? "md" : "h4"}
+              fw={compactTitle ? 600 : undefined}
+              c={compactTitle ? "var(--heading)" : undefined}
+            >
               {title}
             </Title>
             {description && (

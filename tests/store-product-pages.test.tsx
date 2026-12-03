@@ -169,6 +169,27 @@ const storedProduct = {
   created_at: "",
   updated_at: "",
 };
+
+const convertibleProduct = {
+  ...storedProduct,
+  sale_mode: "unit" as const,
+  min_order_quantity: 1,
+  price_basis_quantity: 1,
+  csa_quota_group_id: null,
+  csa_quota_group: null,
+  csa_quota_cost: 0,
+  capabilities: {
+    ...storedProduct.capabilities,
+    edit_sale_mode: { allowed: true, reasons: [] },
+  },
+};
+const weightProduct = {
+  ...convertibleProduct,
+  sale_mode: "weight" as const,
+  min_order_quantity: 200,
+  price_basis_quantity: 1000,
+  unit_size: "1.000",
+};
 afterEach(cleanup);
 afterAll(() => {
   if (originalCreateObjectUrl)
@@ -177,6 +198,522 @@ afterAll(() => {
   if (originalRevokeObjectUrl)
     Object.defineProperty(URL, "revokeObjectURL", originalRevokeObjectUrl);
   else delete (URL as { revokeObjectURL?: typeof URL.revokeObjectURL }).revokeObjectURL;
+});
+
+describe("Product sale mode editing", () => {
+  it.each([
+    ["vi", true],
+    ["en", true],
+    ["vi", false],
+  ] as const)(
+    "converts unit to weight with explicit new fields in %s with identity editable %s",
+    async (locale, allowed) => {
+      mocks.locale = locale;
+      const copy = adminDictionaries[locale].storeCatalog;
+      mocks.product.mockResolvedValue({
+        ...convertibleProduct,
+        capabilities: {
+          ...convertibleProduct.capabilities,
+          edit_identity: { allowed, reasons: [] },
+        },
+      });
+      render(<StoreProductEditor productId="product-1" />);
+      const price = await screen.findByLabelText(copy.salePrice, { exact: false });
+      const weight = screen.getByRole("radio", {
+        name: locale === "vi" ? "Theo cân" : "By weight",
+      });
+      expect(weight).toBeEnabled();
+      fireEvent.click(weight);
+      expect(screen.getByRole("combobox", { name: copy.saleType })).toBeDisabled();
+      expect(price).toHaveValue("");
+      const minimum = screen.getByRole("textbox", { name: /khối lượng đặt tối thiểu|minimum/i });
+      expect(minimum).toHaveValue("");
+      expect(minimum).not.toHaveAttribute("readonly");
+      fireEvent.click(screen.getByRole("button", { name: copy.save }));
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.change(price, { target: { value: "120000" } });
+      fireEvent.click(screen.getByRole("button", { name: copy.save }));
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.change(minimum, { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: copy.save }));
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.change(minimum, { target: { value: locale === "vi" ? "0,2" : "0.2" } });
+      fireEvent.click(screen.getByRole("button", { name: copy.save }));
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+      const [payload, id] = mocks.save.mock.calls[0];
+      expect(id).toBe("product-1");
+      expect(payload).toMatchObject({
+        version: 1,
+        sale_mode: "weight",
+        retail_price_vnd: "120000",
+        min_order_quantity: 200,
+        csa_quota_group_id: null,
+        csa_quota_cost: 0,
+        category_id: "leaf",
+      });
+      if (allowed) expect(payload.sku).toBe("RAU-01");
+      else expect(payload).not.toHaveProperty("sku");
+      for (const field of ["unit_size", "unit_label_vi", "unit_label_en"])
+        expect(payload).not.toHaveProperty(field);
+      expect(mocks.groups).not.toHaveBeenCalled();
+    },
+  );
+
+  it("converts weight to retail-only unit with explicit new fields and locked SKU", async () => {
+    mocks.product.mockResolvedValue({
+      ...weightProduct,
+      capabilities: {
+        ...weightProduct.capabilities,
+        edit_identity: { allowed: false, reasons: [] },
+      },
+    });
+    render(<StoreProductEditor productId="product-1" />);
+    const minimum = await screen.findByRole("textbox", { name: /Khối lượng đặt tối thiểu/ });
+    expect(minimum).toHaveAttribute("readonly");
+    fireEvent.click(screen.getByRole("radio", { name: "Theo phần" }));
+    const fields = [
+      screen.getByLabelText(/^Giá bán/),
+      screen.getByLabelText(/Số lượng mỗi đơn vị bán/),
+      screen.getByLabelText(/Tên đơn vị \(tiếng Việt\)/),
+      screen.getByLabelText(/Tên đơn vị \(tiếng Anh\)/),
+    ];
+    for (const field of fields) {
+      expect(field).toHaveValue("");
+      expect(field).not.toHaveAttribute("readonly");
+    }
+    expect(screen.getByLabelText(/Mã quản lý sản phẩm/)).toHaveAttribute("readonly");
+    const saleType = screen.getByRole("combobox", { name: /Hình thức bán/ });
+    expect(saleType).toBeEnabled();
+    expect(saleType).toHaveValue(adminDictionaries.vi.storeCatalog.retailOnly);
+    for (const [index, value] of ["60000", "500", "g", "g"].entries()) {
+      fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.change(fields[index], { target: { value } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    const payload = mocks.save.mock.calls[0][0];
+    expect(payload).toMatchObject({
+      version: 1,
+      sale_mode: "unit",
+      retail_price_vnd: "60000",
+      unit_size: "500",
+      unit_label_vi: "g",
+      unit_label_en: "g",
+      csa_quota_group_id: null,
+      csa_quota_cost: 0,
+    });
+    expect(payload).not.toHaveProperty("min_order_quantity");
+    expect(payload).not.toHaveProperty("sku");
+    expect(mocks.groups).not.toHaveBeenCalled();
+  });
+
+  it("validates and saves CSA in the same PATCH as a weight to unit conversion", async () => {
+    mocks.product.mockResolvedValue(weightProduct);
+    render(<StoreProductEditor productId="product-1" />);
+    await screen.findByLabelText(/^Giá bán/);
+    fireEvent.click(screen.getByRole("radio", { name: "Theo phần" }));
+    for (const [label, value] of [
+      [/^Giá bán/, "60000"],
+      [/Số lượng mỗi đơn vị bán/, "500"],
+      [/Tên đơn vị \(tiếng Việt\)/, "g"],
+      [/Tên đơn vị \(tiếng Anh\)/, "g"],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    selectOption(screen.getByRole("combobox", { name: /Hình thức bán/ }), "yes");
+    const group = await screen.findByRole("combobox", { name: /Nhóm quota CSA/ });
+    await waitFor(() => expect(group).toBeEnabled());
+    expect(mocks.groups).toHaveBeenCalledExactlyOnceWith(1, expect.any(AbortSignal));
+    const quota = screen.getByLabelText(/Điểm CSA mỗi đơn vị bán/);
+    const save = screen.getByRole("button", { name: "Lưu" });
+    fireEvent.click(screen.getByRole("button", { name: "0.25" }));
+    fireEvent.click(save);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      adminDictionaries.vi.storeCatalog.quotaRequired,
+    );
+    expect(mocks.save).not.toHaveBeenCalled();
+
+    selectOption(group, "quota");
+    fireEvent.change(quota, { target: { value: "" } });
+    fireEvent.change(quota, { target: { value: "0.1" } });
+    fireEvent.click(save);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      adminDictionaries.vi.storeCatalog.quotaRequired,
+    );
+    expect(mocks.save).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "0.25" }));
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({
+      version: 1,
+      sale_mode: "unit",
+      retail_price_vnd: "60000",
+      unit_size: "500",
+      unit_label_vi: "g",
+      unit_label_en: "g",
+      csa_quota_group_id: "quota",
+      csa_quota_cost: 0.25,
+    });
+  });
+
+  it("clears each mode draft and numeric rejection without resetting unrelated fields", async () => {
+    mocks.product.mockResolvedValue(convertibleProduct);
+    const { container } = render(<StoreProductEditor productId="product-1" />);
+    const sku = await screen.findByLabelText(/Mã quản lý sản phẩm/);
+    fireEvent.change(sku, { target: { value: "DRAFT-SKU" } });
+    fireEvent.change(screen.getByDisplayValue("Rau muống"), { target: { value: "Rau đang sửa" } });
+    const editor = (await screen.findByLabelText("Mô tả chi tiết")) as HTMLElement & {
+      editor: Editor;
+    };
+    act(() => editor.editor.commands.setContent("<p>Mô tả đang sửa</p>", true));
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["image"], "draft.jpg", { type: "image/jpeg" })] },
+    });
+    await screen.findByAltText(adminDictionaries.vi.storeCatalog.imagePreviewAlt);
+    fireEvent.click(screen.getByRole("radio", { name: "Theo cân" }));
+    const minimum = screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ });
+    fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "120000" } });
+    fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "bad" } });
+    expect(screen.getByLabelText(/^Giá bán/)).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(minimum, { target: { value: "0,535" } });
+    fireEvent.change(minimum, { target: { value: "bad" } });
+    expect(minimum).toHaveAttribute("aria-invalid", "true");
+    fireEvent.click(screen.getByRole("radio", { name: "Theo phần" }));
+    expect(screen.getByLabelText(/^Giá bán/)).toHaveValue("");
+    expect(screen.getByLabelText(/^Giá bán/)).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/Số lượng mỗi đơn vị bán/)).toHaveValue("");
+    expect(screen.getByLabelText(/Tên đơn vị \(tiếng Việt\)/)).toHaveValue("");
+    fireEvent.click(screen.getByRole("radio", { name: "Theo cân" }));
+    expect(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ })).not.toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(sku).toHaveValue("DRAFT-SKU");
+    expect(screen.getByDisplayValue("Rau đang sửa")).toBeVisible();
+    expect(editor).toHaveTextContent("Mô tả đang sửa");
+    expect(screen.getByAltText(adminDictionaries.vi.storeCatalog.imagePreviewAlt)).toHaveAttribute(
+      "src",
+      "blob:store-product-preview",
+    );
+    expect(screen.getByRole("combobox", { name: /Danh mục sản phẩm/ })).toHaveValue(
+      "Thực phẩm → Rau → Rau lá",
+    );
+  });
+
+  it.each(["unit", "weight"] as const)(
+    "discards the CSA draft on mode toggles from %s",
+    async (initialMode) => {
+      mocks.product.mockResolvedValue(
+        initialMode === "weight" ? weightProduct : convertibleProduct,
+      );
+      const { container } = render(<StoreProductEditor productId="product-1" />);
+      await screen.findByLabelText(/^Giá bán/);
+      if (initialMode === "weight")
+        fireEvent.click(screen.getByRole("radio", { name: "Theo phần" }));
+      selectOption(screen.getByRole("combobox", { name: /Hình thức bán/ }), "yes");
+      const quota = await screen.findByLabelText(/Điểm CSA mỗi đơn vị bán/);
+      await waitFor(() => expect(mocks.groups).toHaveBeenCalledTimes(1));
+      selectOption(screen.getByRole("combobox", { name: /Nhóm quota CSA/ }), "quota");
+      fireEvent.change(quota, { target: { value: "2" } });
+      fireEvent.click(screen.getByRole("radio", { name: "Theo cân" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Theo phần" }));
+      expect(screen.getByRole("combobox", { name: /Hình thức bán/ })).toHaveValue(
+        adminDictionaries.vi.storeCatalog.retailOnly,
+      );
+      expect(screen.queryByLabelText(/Điểm CSA mỗi đơn vị bán/)).not.toBeInTheDocument();
+      selectOption(screen.getByRole("combobox", { name: /Hình thức bán/ }), "yes");
+      expect(screen.getByLabelText(/Điểm CSA mỗi đơn vị bán/)).toHaveValue("");
+      expect(
+        container.querySelector('input[type="hidden"][name="csa_quota_group_id"]'),
+      ).toHaveValue("");
+    },
+  );
+
+  it.each(["unit", "weight"] as const)(
+    "treats a return to original %s as a normal update",
+    async (mode) => {
+      mocks.product.mockResolvedValue(mode === "unit" ? convertibleProduct : weightProduct);
+      render(<StoreProductEditor productId="product-1" />);
+      await screen.findByLabelText(/^Giá bán/);
+      fireEvent.click(
+        screen.getByRole("radio", { name: mode === "unit" ? "Theo cân" : "Theo phần" }),
+      );
+      fireEvent.click(
+        screen.getByRole("radio", { name: mode === "unit" ? "Theo phần" : "Theo cân" }),
+      );
+      fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "60000" } });
+      if (mode === "unit") {
+        fireEvent.change(screen.getByLabelText(/Số lượng mỗi đơn vị bán/), {
+          target: { value: "500" },
+        });
+        for (const language of ["Việt", "Anh"])
+          fireEvent.change(
+            screen.getByLabelText(new RegExp(`Tên đơn vị \\(tiếng ${language}\\)`)),
+            { target: { value: "g" } },
+          );
+      } else {
+        expect(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ })).toHaveAttribute(
+          "readonly",
+        );
+        expect(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ })).toHaveValue(
+          "0,2",
+        );
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+      const payload = mocks.save.mock.calls[0][0];
+      expect(payload).not.toHaveProperty("sale_mode");
+      expect(payload).not.toHaveProperty("min_order_quantity");
+    },
+  );
+
+  it("restores locked packaging when returning to unit and saves a normal update", async () => {
+    mocks.product.mockResolvedValue({
+      ...convertibleProduct,
+      capabilities: {
+        ...convertibleProduct.capabilities,
+        edit_identity: { allowed: false, reasons: [] },
+      },
+    });
+    render(<StoreProductEditor productId="product-1" />);
+    await screen.findByLabelText(/^Giá bán/);
+    fireEvent.click(screen.getByRole("radio", { name: "Theo cân" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Theo phần" }));
+    for (const [label, value] of [
+      [/Số lượng mỗi đơn vị bán/, "0.5"],
+      [/Tên đơn vị \(tiếng Việt\)/, "kg"],
+      [/Tên đơn vị \(tiếng Anh\)/, "kg"],
+    ] as const) {
+      const field = screen.getByLabelText(label);
+      expect(field).toHaveAttribute("readonly");
+      expect(field).toHaveValue(value);
+    }
+    const price = screen.getByLabelText(/^Giá bán/);
+    expect(price).toHaveValue("");
+    fireEvent.change(price, { target: { value: "60000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    const payload = mocks.save.mock.calls[0][0];
+    for (const field of ["sale_mode", "sku", "unit_size", "unit_label_vi", "unit_label_en"])
+      expect(payload).not.toHaveProperty(field);
+  });
+
+  it.each([false, undefined])("locks sale mode when capability is %s", async (allowed) => {
+    mocks.product.mockResolvedValue({
+      ...convertibleProduct,
+      capabilities: {
+        ...convertibleProduct.capabilities,
+        edit_sale_mode:
+          allowed === undefined
+            ? undefined
+            : {
+                allowed,
+                reasons: [{ code: "pending_supply_request", id: "request", label: "FSR-1" }],
+              },
+      },
+    });
+    render(<StoreProductEditor productId="product-1" />);
+    await screen.findByLabelText(/^Giá bán/);
+    expect(screen.getByRole("radio", { name: "Theo phần" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Theo cân" })).toBeDisabled();
+    expect(screen.getByText(/Không thể thay đổi phương thức bán/)).toBeVisible();
+    if (allowed === false) {
+      fireEvent.click(screen.getByRole("button", { name: "Xem lý do" }));
+      expect(screen.getByText(/Yêu cầu cung ứng đang chờ duyệt/)).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0][0]).not.toHaveProperty("sale_mode");
+  });
+
+  it("preserves a conversion draft but blocks saving after eligibility is revoked", async () => {
+    const request = deferred();
+    mocks.product.mockResolvedValueOnce(convertibleProduct).mockResolvedValueOnce({
+      ...convertibleProduct,
+      version: 2,
+      sku: "SERVER-SKU",
+      capabilities: {
+        ...convertibleProduct.capabilities,
+        edit_identity: { allowed: false, reasons: [{ code: "stock_batch" }] },
+        edit_sale_mode: { allowed: false, reasons: [{ code: "stock_batch" }] },
+      },
+    });
+    mocks.save.mockImplementationOnce(() => request.promise);
+    const { container } = render(<StoreProductEditor productId="product-1" />);
+    const sku = await screen.findByLabelText(/Mã quản lý sản phẩm/);
+    fireEvent.change(sku, { target: { value: "DRAFT-SKU" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Theo cân" }));
+    fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "120000" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ }), {
+      target: { value: "0,2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    await act(async () =>
+      request.reject(Object.assign(new Error("product_sale_mode_locked"), { status: 409 })),
+    );
+    await waitFor(() => expect(mocks.product).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("radio", { name: "Theo cân" })).toBeChecked();
+    expect(screen.getByLabelText(/^Giá bán/)).toHaveValue("120.000");
+    expect(sku).toHaveValue("DRAFT-SKU");
+    expect(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ })).toHaveValue("0,2");
+    expect(screen.getByRole("button", { name: "Lưu" })).toBeDisabled();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires explicit version conflict recovery while keeping the conversion draft", async () => {
+    mocks.product
+      .mockResolvedValueOnce(convertibleProduct)
+      .mockResolvedValueOnce({ ...convertibleProduct, version: 4 });
+    mocks.save
+      .mockRejectedValueOnce(Object.assign(new Error("version_conflict"), { status: 409 }))
+      .mockResolvedValueOnce({ id: "saved" });
+    render(<StoreProductEditor productId="product-1" />);
+    await screen.findByLabelText(/^Giá bán/);
+    fireEvent.click(screen.getByRole("radio", { name: "Theo cân" }));
+    fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "120000" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ }), {
+      target: { value: "0,2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    const confirm = await screen.findByRole("button", {
+      name: "Dùng phiên bản mới và giữ bản nháp",
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    fireEvent.click(confirm);
+    expect(screen.getByRole("radio", { name: "Theo cân" })).toBeChecked();
+    expect(screen.getByLabelText(/^Giá bán/)).toHaveValue("120.000");
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    expect(mocks.save.mock.calls[1][0]).toMatchObject({
+      version: 4,
+      sale_mode: "weight",
+      min_order_quantity: 200,
+    });
+  });
+
+  it.each(["weight", "unit"] as const)(
+    "recovers authoritative %s configuration when the server has already converted",
+    async (targetMode) => {
+      const byWeight = targetMode === "weight";
+      const latest = byWeight
+        ? { ...weightProduct, version: 4, min_order_quantity: 350 }
+        : { ...storedProduct, sale_mode: "unit", version: 4, csa_quota_cost: 3 };
+      mocks.product
+        .mockResolvedValueOnce(byWeight ? convertibleProduct : weightProduct)
+        .mockResolvedValueOnce(latest);
+      mocks.save.mockRejectedValueOnce(
+        Object.assign(new Error("version_conflict"), { status: 409 }),
+      );
+      const { container } = render(<StoreProductEditor productId="product-1" />);
+      const price = await screen.findByLabelText(/^Giá bán/);
+      fireEvent.change(screen.getByDisplayValue("Rau muống"), {
+        target: { value: "Rau đang sửa" },
+      });
+      const editor = (await screen.findByLabelText("Mô tả chi tiết")) as HTMLElement & {
+        editor: Editor;
+      };
+      act(() => editor.editor.commands.setContent("<p>Mô tả đang sửa</p>", true));
+      fireEvent.change(container.querySelector('input[type="file"]')!, {
+        target: { files: [new File(["image"], "draft.jpg", { type: "image/jpeg" })] },
+      });
+      fireEvent.click(screen.getByRole("radio", { name: byWeight ? "Theo cân" : "Theo phần" }));
+      fireEvent.change(price, { target: { value: "60000" } });
+      if (byWeight) {
+        fireEvent.change(screen.getByLabelText(/Khối lượng đặt tối thiểu/), {
+          target: { value: "0,25" },
+        });
+      } else {
+        fireEvent.change(screen.getByLabelText(/Số lượng mỗi đơn vị bán/), {
+          target: { value: "250" },
+        });
+        fireEvent.change(screen.getByLabelText(/Tên đơn vị \(tiếng Việt\)/), {
+          target: { value: "g" },
+        });
+        fireEvent.change(screen.getByLabelText(/Tên đơn vị \(tiếng Anh\)/), {
+          target: { value: "g" },
+        });
+      }
+      const save = screen.getByRole("button", { name: "Lưu" });
+      fireEvent.click(save);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Dùng phiên bản mới và giữ bản nháp" }),
+      );
+      expect(screen.getByDisplayValue("Rau đang sửa")).toBeVisible();
+      expect(price).toHaveValue("");
+      expect(editor).toHaveTextContent("Mô tả đang sửa");
+      expect(screen.getByAltText(adminDictionaries.vi.storeCatalog.imagePreviewAlt)).toBeVisible();
+      if (byWeight) {
+        const minimum = screen.getByLabelText(/Khối lượng đặt tối thiểu/);
+        expect(minimum).toHaveValue("0,35");
+        expect(minimum).toHaveAttribute("readonly");
+      } else {
+        expect(screen.getByLabelText(/Số lượng mỗi đơn vị bán/)).toHaveValue("0.5");
+        expect(screen.getByLabelText(/Tên đơn vị \(tiếng Việt\)/)).toHaveValue("kg");
+        expect(screen.getByLabelText(/Tên đơn vị \(tiếng Anh\)/)).toHaveValue("kg");
+        expect(screen.getByLabelText(/Điểm CSA mỗi đơn vị bán/)).toHaveValue("3");
+      }
+      fireEvent.click(save);
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      fireEvent.change(price, { target: { value: "65000" } });
+      fireEvent.click(save);
+      await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+      const payload = mocks.save.mock.calls[1][0];
+      expect(payload).not.toHaveProperty("sale_mode");
+      expect(payload).not.toHaveProperty("min_order_quantity");
+      expect(payload).toMatchObject({
+        version: 4,
+        retail_price_vnd: "65000",
+        primary_image_id: "image-1",
+        csa_quota_group_id: latest.csa_quota_group_id,
+        csa_quota_cost: latest.csa_quota_cost,
+      });
+    },
+  );
+
+  it("requires a fresh price when normal-edit recovery finds a changed server mode", async () => {
+    mocks.product
+      .mockResolvedValueOnce(convertibleProduct)
+      .mockResolvedValueOnce({ ...weightProduct, version: 4 });
+    mocks.save
+      .mockRejectedValueOnce(Object.assign(new Error("version_conflict"), { status: 409 }))
+      .mockResolvedValueOnce({ id: "saved" });
+    render(<StoreProductEditor productId="product-1" />);
+    const price = await screen.findByLabelText(/^Giá bán/);
+    fireEvent.change(screen.getByLabelText(/Mã quản lý sản phẩm/), {
+      target: { value: "DRAFT-SKU" },
+    });
+    fireEvent.change(price, { target: { value: "60000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Dùng phiên bản mới và giữ bản nháp" }),
+    );
+    expect(screen.getByRole("radio", { name: "Theo cân" })).toBeChecked();
+    expect(price).toHaveValue("");
+    expect(screen.getByLabelText(/Mã quản lý sản phẩm/)).toHaveValue("DRAFT-SKU");
+    expect(screen.getByRole("textbox", { name: /Khối lượng đặt tối thiểu/ })).toHaveAttribute(
+      "readonly",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    fireEvent.change(price, { target: { value: "123000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    const payload = mocks.save.mock.calls[1][0];
+    expect(payload).toMatchObject({ version: 4, retail_price_vnd: "123000", sku: "DRAFT-SKU" });
+    for (const field of [
+      "sale_mode",
+      "min_order_quantity",
+      "unit_size",
+      "unit_label_vi",
+      "unit_label_en",
+    ])
+      expect(payload).not.toHaveProperty(field);
+  });
 });
 
 async function fillBase() {
@@ -194,7 +731,7 @@ async function fillBase() {
   fireEvent.change(screen.getByLabelText(/Tên đơn vị \(tiếng Anh\)/), {
     target: { value: "kg" },
   });
-  fireEvent.change(screen.getByLabelText(/Giá mỗi đơn vị bán/), { target: { value: "90000" } });
+  fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "90000" } });
 }
 
 function ProductTrail() {
@@ -337,6 +874,10 @@ describe("store product editor", () => {
     const page = render(<StoreProductEditor productId="product-1" />);
 
     expect(await screen.findByLabelText(/Số lượng mỗi đơn vị bán/)).toHaveValue("0.5");
+    const byUnit = screen.getByRole("radio", { name: "Theo phần" });
+    expect(byUnit).toBeChecked();
+    expect(byUnit).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Theo cân" })).toBeDisabled();
 
     page.unmount();
     render(<StoreProductDetail productId="product-1" />);
@@ -393,7 +934,7 @@ describe("store product editor", () => {
     fireEvent.change(await screen.findByLabelText(/Mã quản lý sản phẩm/), {
       target: { value: "RAU-DRAFT" },
     });
-    fireEvent.change(screen.getByLabelText(/Giá mỗi đơn vị bán/), { target: { value: "95000" } });
+    fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "95000" } });
     const editor = (await screen.findByLabelText("Mô tả chi tiết")) as HTMLElement & {
       editor: Editor;
     };
@@ -418,7 +959,7 @@ describe("store product editor", () => {
     fireEvent.click(lockedQuotaGroup);
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("3")).toHaveAttribute("readonly");
-    expect(screen.getByDisplayValue("95000")).toBeVisible();
+    expect(screen.getByDisplayValue("95.000")).toBeVisible();
     expect(screen.getByText("Đang bán")).toBeVisible();
     expect(screen.getByAltText(adminDictionaries.vi.storeCatalog.imagePreviewAlt)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
@@ -474,14 +1015,14 @@ describe("store product editor", () => {
       Object.assign(new Error("product_unit_in_use"), { status: 409 }),
     );
     render(<StoreProductEditor productId="product-1" />);
-    fireEvent.change(await screen.findByLabelText(/Giá mỗi đơn vị bán/), {
+    fireEvent.change(await screen.findByLabelText(/^Giá bán/), {
       target: { value: "95000" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
 
     expect(await screen.findByRole("button", { name: "Thử lại" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Lưu" })).toBeDisabled();
-    expect(screen.getByDisplayValue("95000")).toBeVisible();
+    expect(screen.getByDisplayValue("95.000")).toBeVisible();
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
@@ -521,12 +1062,12 @@ describe("store product editor", () => {
       Object.assign(new Error("validation_error"), { status: 400, field: "primary_image_id" }),
     );
     render(<StoreProductEditor productId="product-1" />);
-    fireEvent.change(await screen.findByLabelText(/Giá mỗi đơn vị bán/), {
+    fireEvent.change(await screen.findByLabelText(/^Giá bán/), {
       target: { value: "95000" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
     expect(await screen.findByText("Đang bán")).toBeVisible();
-    expect(screen.getByDisplayValue("95000")).toBeVisible();
+    expect(screen.getByDisplayValue("95.000")).toBeVisible();
     expect(mocks.save).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
     expect(await screen.findByText(adminDictionaries.vi.storeCatalog.imageRequired)).toBeVisible();
@@ -548,7 +1089,7 @@ describe("store product editor", () => {
       });
       mocks.save.mockRejectedValueOnce(reason);
       const { container, unmount } = render(<StoreProductEditor productId="product-1" />);
-      fireEvent.change(await screen.findByLabelText(/Giá mỗi đơn vị bán/), {
+      fireEvent.change(await screen.findByLabelText(/^Giá bán/), {
         target: { value: "95000" },
       });
       const editor = (await screen.findByLabelText("Mô tả chi tiết")) as HTMLElement & {
@@ -562,7 +1103,7 @@ describe("store product editor", () => {
 
       expect(await screen.findByRole("alert")).toHaveTextContent(/Có thể sản phẩm đã được lưu/i);
       expect(screen.getByRole("button", { name: "Lưu" })).toBeEnabled();
-      expect(screen.getByDisplayValue("95000")).toBeVisible();
+      expect(screen.getByDisplayValue("95.000")).toBeVisible();
       expect(editor.querySelector("strong")).toHaveTextContent("Bản đang sửa");
       expect(screen.getByAltText(adminDictionaries.vi.storeCatalog.imagePreviewAlt)).toBeVisible();
       expect(mocks.product).toHaveBeenCalledTimes(2);
@@ -572,7 +1113,8 @@ describe("store product editor", () => {
       expect(mocks.replace).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole("button", { name: "Bỏ ảnh" }));
-      expect(screen.getByText("Chưa chọn ảnh")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Chọn ảnh…" })).toBeVisible();
+      expect(screen.queryByText("Chưa chọn ảnh")).not.toBeInTheDocument();
       unmount();
       expect(mocks.deleteImage).not.toHaveBeenCalled();
     },
@@ -585,7 +1127,7 @@ describe("store product editor", () => {
       .mockResolvedValueOnce(storedProduct);
     mocks.save.mockRejectedValueOnce(new Error("request_timeout"));
     const { container, unmount } = render(<StoreProductEditor productId="product-1" />);
-    fireEvent.change(await screen.findByLabelText(/Giá mỗi đơn vị bán/), {
+    fireEvent.change(await screen.findByLabelText(/^Giá bán/), {
       target: { value: "95000" },
     });
     fireEvent.change(container.querySelector('input[type="file"]')!, {
@@ -601,7 +1143,7 @@ describe("store product editor", () => {
 
     fireEvent.click(retry);
     await waitFor(() => expect(screen.getByRole("button", { name: "Lưu" })).toBeEnabled());
-    expect(screen.getByDisplayValue("95000")).toBeVisible();
+    expect(screen.getByDisplayValue("95.000")).toBeVisible();
     expect(screen.getByAltText(adminDictionaries.vi.storeCatalog.imagePreviewAlt)).toBeVisible();
     expect(mocks.product.mock.calls.map(([id]) => id)).toEqual([
       "product-1",
@@ -715,9 +1257,8 @@ describe("store product editor", () => {
     const sku = await screen.findByPlaceholderText("VD: RAU-MUONG-500G");
     expect(sku).toBeRequired();
     expect(sku).toHaveAccessibleDescription(/Mã duy nhất để quản lý sản phẩm/);
-    expect(screen.getByPlaceholderText("VD: 500 hoặc 1")).toHaveAccessibleDescription(
-      /Chỉ nhập phần số/,
-    );
+    expect(screen.getByPlaceholderText("VD: 500 hoặc 1")).toBeRequired();
+    expect(screen.queryByText(/Chỉ nhập phần số/)).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText("VD: g, kg, mớ, bó, quả")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("VD: g, kg, bunch, piece")).toBeInTheDocument();
     const unitVi = screen.getByLabelText(/Tên đơn vị \(tiếng Việt\)/);
@@ -782,7 +1323,7 @@ describe("store product editor", () => {
     const editor = await screen.findByLabelText("Mô tả chi tiết");
     expect(editor).toHaveTextContent("<b>Rau tươi</b>");
     expect(editor.querySelector("b")).toBeNull();
-    fireEvent.change(screen.getByLabelText(/Giá mỗi đơn vị bán/), { target: { value: "95000" } });
+    fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "95000" } });
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalled());
     const viTranslation = mocks.save.mock.calls[0][0].translations[0];
@@ -898,13 +1439,13 @@ describe("store product editor", () => {
     mocks.product.mockResolvedValue(storedProduct);
     mocks.save.mockResolvedValue(storedProduct);
     render(<StoreProductEditor productId="product-1" />);
-    fireEvent.change(await screen.findByLabelText(/Giá mỗi đơn vị bán/), {
+    fireEvent.change(await screen.findByLabelText(/^Giá bán/), {
       target: { value: "95000" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
     await waitFor(() =>
       expect(mocks.replace).toHaveBeenCalledWith(
-        "/store-catalog/products/product-1?search=rau&csa_eligible=true&page=3",
+        "/store-catalog/products/product-1?search=rau&status=active&csa_eligible=true&page=3",
       ),
     );
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith(
@@ -915,14 +1456,46 @@ describe("store product editor", () => {
     expect(mocks.transition).not.toHaveBeenCalled();
   });
 
-  it("saves a CSA-eligible draft with a fractional point cost", async () => {
+  it("types only whole CSA points and applies fractional presets without submitting", async () => {
     render(<StoreProductEditor />);
     await fillBase();
     selectOption(screen.getByRole("combobox", { name: "Hình thức bán" }), "yes");
     selectOption(await screen.findByRole("combobox", { name: /Nhóm quota CSA/ }), "quota");
-    fireEvent.change(screen.getByLabelText(/Điểm CSA mỗi đơn vị bán/), {
-      target: { value: ".25" },
+
+    const points = screen.getByRole<HTMLInputElement>("textbox", {
+      name: /Điểm CSA mỗi đơn vị bán/,
     });
+    fireEvent.change(points, { target: { value: "2938" } });
+    points.select();
+    expect(fireEvent.paste(points, { clipboardData: { getData: () => "1\n2" } })).toBe(false);
+    fireEvent.input(points, {
+      target: { value: "12" },
+      data: "1\n2",
+      inputType: "insertFromPaste",
+    });
+    expect(points).toHaveValue("2938");
+    for (const value of ["0", "0.2", "0.7", "0.23", "0.25", "1,2938", "2938a", "2147483648"]) {
+      fireEvent.change(points, { target: { value } });
+      expect(points).toHaveValue("2938");
+    }
+
+    for (const value of ["0.25", "0.5", "0.75"]) {
+      const preset = screen.getByRole("button", { name: value });
+      expect(preset).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(preset);
+      expect(points).toHaveValue(value);
+      expect(preset).toHaveAttribute("aria-pressed", "true");
+    }
+    expect(mocks.save).not.toHaveBeenCalled();
+
+    fireEvent.click(points);
+    expect(points.selectionStart).toBe(0);
+    expect(points.selectionEnd).toBe("0.75".length);
+    fireEvent.change(points, { target: { value: "3" } });
+    expect(screen.getByRole("button", { name: "0.75" })).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "0.25" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalled());
     expect(mocks.save.mock.calls[0][0]).toMatchObject({
@@ -938,7 +1511,7 @@ describe("store product editor", () => {
       await fillBase();
       selectOption(screen.getByRole("combobox", { name: "Hình thức bán" }), "yes");
       selectOption(await screen.findByRole("combobox", { name: /Nhóm quota CSA/ }), "quota");
-      fireEvent.change(screen.getByLabelText(/Điểm CSA mỗi đơn vị bán/), {
+      fireEvent.change(screen.getByRole("textbox", { name: /Điểm CSA mỗi đơn vị bán/ }), {
         target: { value: cost },
       });
       fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
@@ -950,12 +1523,16 @@ describe("store product editor", () => {
   it("loads and retains a fractional cost when editing", async () => {
     mocks.product.mockResolvedValue({ ...storedProduct, csa_quota_cost: 0.25 });
     render(<StoreProductEditor productId={storedProduct.id} />);
-    expect(await screen.findByLabelText(/Điểm CSA mỗi đơn vị bán/)).toHaveValue("0.25");
+    expect(await screen.findByRole("textbox", { name: /Điểm CSA mỗi đơn vị bán/ })).toHaveValue(
+      "0.25",
+    );
+    expect(screen.getByRole("button", { name: "0.25" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("previews the selected primary image and releases its object URL when removed", async () => {
     const { container } = render(<StoreProductEditor />);
-    await screen.findByText("Chưa chọn ảnh");
+    expect(await screen.findByRole("button", { name: "Chọn ảnh…" })).toBeVisible();
+    expect(screen.queryByText("Chưa chọn ảnh")).not.toBeInTheDocument();
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, {
       target: { files: [new File(["image"], "rau-muong.jpg", { type: "image/jpeg" })] },
@@ -966,7 +1543,8 @@ describe("store product editor", () => {
     ).toHaveAttribute("src", "blob:store-product-preview");
     expect(screen.getByText("rau-muong.jpg")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Bỏ ảnh" }));
-    expect(await screen.findByText("Chưa chọn ảnh")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Chọn ảnh…" })).toBeVisible();
+    expect(screen.queryByText("Chưa chọn ảnh")).not.toBeInTheDocument();
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:store-product-preview");
   });
 
@@ -1033,6 +1611,117 @@ describe("store product editor", () => {
     expect(mocks.save).toHaveBeenCalledTimes(1);
     unmount();
     expect(mocks.deleteImage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { locale: "vi", weight: "Theo cân", disabled: /Chưa bật bán theo cân/ },
+    {
+      locale: "en",
+      weight: "By weight",
+      disabled: /Sales by weight are currently disabled/,
+    },
+  ] as const)(
+    "explains a disabled weight replay and preserves reconciliation in $locale",
+    async ({ locale, weight, disabled }) => {
+      mocks.locale = locale;
+      const copy = adminDictionaries[locale].storeCatalog;
+      mocks.save
+        .mockRejectedValueOnce(new Error("request_timeout"))
+        .mockRejectedValueOnce(
+          Object.assign(new Error("commerce_weight_disabled"), { status: 409 }),
+        );
+      render(<StoreProductEditor />);
+      fireEvent.change(await screen.findByLabelText(copy.sku, { exact: false }), {
+        target: { value: "RAU-01" },
+      });
+      selectOption(
+        screen.getByRole("combobox", { name: new RegExp(copy.productCategory) }),
+        "leaf",
+      );
+      fireEvent.click(screen.getByRole("radio", { name: weight }));
+      fireEvent.change(screen.getByLabelText(copy.salePrice, { exact: false }), {
+        target: { value: "90000" },
+      });
+      const minimum = screen.getByRole("textbox", { name: /khối lượng đặt tối thiểu|minimum/i });
+      expect(minimum).toBeRequired();
+      fireEvent.change(minimum, { target: { value: locale === "vi" ? "0.535" : "0,535" } });
+      (minimum as HTMLInputElement).select();
+      const grouped = locale === "vi" ? "1.234" : "1,234";
+      expect(fireEvent.paste(minimum, { clipboardData: { getData: () => grouped } })).toBe(false);
+      fireEvent.input(minimum, {
+        target: { value: grouped },
+        data: grouped,
+        inputType: "insertFromPaste",
+      });
+      fireEvent.change(minimum, { target: { value: "1x2" } });
+      expect(minimum).toHaveValue(locale === "vi" ? "0,535" : "0.535");
+      expect(minimum).toHaveAttribute("aria-invalid", "true");
+      fireEvent.click(screen.getByRole("button", { name: copy.save }));
+      expect(mocks.save).not.toHaveBeenCalled();
+      fireEvent.change(minimum, { target: { value: locale === "vi" ? "0.536" : "0,536" } });
+      expect(minimum).not.toHaveAttribute("aria-invalid", "true");
+      fireEvent.click(screen.getByRole("button", { name: copy.save }));
+
+      fireEvent.click(await screen.findByRole("button", { name: copy.productRetryCreate }));
+      const alert = await screen.findByRole("alert");
+      await waitFor(() => expect(alert).toHaveTextContent(disabled));
+      expect(alert).toHaveTextContent("RAU-01");
+      expect(screen.getByRole("button", { name: copy.save })).toBeDisabled();
+      const sent = mocks.save.mock.calls[0][0];
+      expect(sent).toMatchObject({
+        sale_mode: "weight",
+        min_order_quantity: 536,
+        retail_price_vnd: "90000",
+        csa_quota_group_id: null,
+        csa_quota_cost: 0,
+        idempotency_key: expect.any(String),
+      });
+      expect(sent).not.toHaveProperty("unit_size");
+      expect(sent).not.toHaveProperty("unit_label_vi");
+      expect(sent).not.toHaveProperty("unit_label_en");
+      expect(mocks.save).toHaveBeenCalledTimes(2);
+      expect(mocks.save).toHaveBeenLastCalledWith(sent, undefined, expect.any(Function));
+      expect(mocks.replace).not.toHaveBeenCalled();
+
+      mocks.creation.mockResolvedValueOnce({ id: "confirmed-product", removed: false });
+      fireEvent.click(within(alert).getByRole("button", { name: copy.productCheckCreate }));
+      await waitFor(() =>
+        expect(mocks.replace).toHaveBeenCalledWith("/store-catalog/products/confirmed-product"),
+      );
+      expect(mocks.creation).toHaveBeenCalledWith(sent.idempotency_key, expect.any(AbortSignal));
+      expect(mocks.save).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("blocks saving after an invalid price replacement and formats a corrected price on blur", async () => {
+    render(<StoreProductEditor />);
+    await fillBase();
+    const price = screen.getByRole<HTMLInputElement>("textbox", { name: /^Giá bán/ });
+    const save = screen.getByRole("button", { name: "Lưu" });
+
+    expect(price).toHaveValue("90.000");
+    fireEvent.focus(price);
+    expect(price).toHaveValue("90000");
+    fireEvent.change(price, { target: { value: "90500" } });
+    expect(fireEvent.keyDown(price, { key: "a" })).toBe(false);
+    expect(fireEvent.keyDown(price, { key: "!" })).toBe(false);
+    fireEvent.change(price, { target: { value: "90500a" } });
+    price.select();
+    expect(fireEvent.paste(price, { clipboardData: { getData: () => "91.50" } })).toBe(false);
+    expect(price).toHaveValue("90500");
+    expect(price).toHaveAttribute("aria-invalid", "true");
+    fireEvent.blur(price);
+    expect(price).toHaveValue("90.500");
+    fireEvent.click(save);
+    expect(mocks.save).not.toHaveBeenCalled();
+    await waitFor(() => expect(price).toHaveFocus());
+    fireEvent.change(price, { target: { value: "91500" } });
+    expect(price).not.toHaveAttribute("aria-invalid", "true");
+    fireEvent.blur(price);
+    expect(price).toHaveValue("91.500");
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({ retail_price_vnd: "91500" });
   });
 
   it("does not request CSA groups for a retail-only product", async () => {
@@ -1352,7 +2041,7 @@ describe("Store description link editing regression", () => {
     });
     render(<StoreProductEditor productId="product-1" />);
     await screen.findByLabelText("Mô tả chi tiết");
-    fireEvent.change(screen.getByLabelText(/Giá mỗi đơn vị bán/), { target: { value: "95000" } });
+    fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "95000" } });
     fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalled());
     expect(mocks.save.mock.calls[0][0].translations[0].description_document).toEqual(document);
@@ -1373,11 +2062,12 @@ it("locks identity and CSA fields from server capabilities without submitting th
   expect(await screen.findByLabelText(/Mã quản lý sản phẩm/)).toHaveAttribute("readonly");
   expect(screen.getByLabelText(/Số lượng mỗi đơn vị bán/)).toHaveAttribute("readonly");
   expect(screen.getByLabelText(/Điểm CSA mỗi đơn vị bán/)).toHaveAttribute("readonly");
+  expect(screen.queryByRole("button", { name: "0.25" })).not.toBeInTheDocument();
   const disclosures = screen.getAllByRole("button", { name: "Xem lý do" });
   expect(disclosures).toHaveLength(2);
   disclosures.forEach((disclosure) => fireEvent.click(disclosure));
   expect(screen.getAllByText(/Đợt mùa thu/)).toHaveLength(2);
-  fireEvent.change(screen.getByLabelText(/Giá mỗi đơn vị bán/), { target: { value: "95000" } });
+  fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "95000" } });
   fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalled());
   const payload = mocks.save.mock.calls[0][0];
@@ -1646,4 +2336,96 @@ it("focuses the visible category select when its required selection is missing",
   expect(await screen.findByRole("alert")).toBeVisible();
   await waitFor(() => expect(category).toHaveFocus());
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("uses a semantic page heading and separate panels for product and sales information", async () => {
+  render(<StoreProductEditor />);
+  const category = await screen.findByRole("combobox", { name: /Danh mục sản phẩm/ });
+  const form = category.closest("form")!;
+  const pageHeading = within(form).getByRole("heading", { level: 1, name: "Thêm sản phẩm" });
+  expect(pageHeading).toHaveClass("mantine-VisuallyHidden-root");
+
+  const editor = within(form);
+  const information = editor
+    .getByRole("heading", { level: 2, name: "Thông tin sản phẩm" })
+    .closest<HTMLElement>("section")!;
+  const sales = editor
+    .getByRole("heading", { level: 2, name: "Thông tin bán hàng" })
+    .closest<HTMLElement>("section")!;
+  const content = editor.getByRole("heading", { level: 3, name: "Nội dung sản phẩm" });
+  const image = editor.getByRole("heading", { level: 3, name: "Ảnh sản phẩm" });
+  const mode = editor.getByRole("radiogroup", { name: "Kiểu bán" });
+  const contentColumn = information.closest(".mantine-Grid-col")!;
+  const saleColumn = sales.closest(".mantine-Grid-col")!;
+  expect([...contentColumn.parentElement!.querySelectorAll(".mantine-Grid-col")]).toEqual([
+    contentColumn,
+    saleColumn,
+  ]);
+  expect(contentColumn.parentElement!.closest("section")).toBeNull();
+  expect(information).toHaveAttribute("data-with-border");
+  expect(sales).toHaveAttribute("data-with-border");
+  expect(information).toContainElement(category);
+  expect(information).toContainElement(content);
+  expect(sales).toContainElement(mode);
+  expect(sales).toContainElement(image);
+  expect(image.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  for (const column of [contentColumn, saleColumn]) {
+    const rules = column.previousElementSibling?.textContent ?? "";
+    expect(rules).toContain("--col-flex-basis:100%");
+    expect(rules).toMatch(/@container mantine-grid [^{]+\{[^}]+--col-flex-basis:(?:58|41)\./);
+  }
+  const sku = within(information).getByLabelText(/Mã quản lý sản phẩm/);
+  const categoryField = category.closest(".mantine-InputWrapper-root")!;
+  const skuField = sku.closest(".mantine-InputWrapper-root");
+  const fieldStack = categoryField.parentElement!;
+  expect(fieldStack).toHaveClass("mantine-Stack-root");
+  const fields = [...fieldStack.children].filter((item) =>
+    item.matches(".mantine-InputWrapper-root"),
+  );
+  expect(fields.slice(0, 2)).toEqual([categoryField, skuField]);
+  expect(sku.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  const saleSection = within(sales);
+  const byUnit = saleSection.getByRole("radio", { name: "Theo phần" });
+  const byWeight = saleSection.getByRole("radio", { name: "Theo cân" });
+  expect(byUnit).toBeChecked();
+  expect(byWeight).not.toBeChecked();
+  const saleType = saleSection.getByRole("combobox", { name: "Hình thức bán" });
+  expect(saleType).toBeEnabled();
+  expect(saleType).toHaveValue("Chỉ bán lẻ");
+  selectOption(saleType, "yes");
+
+  const price = saleSection.getByLabelText(/^Giá bán/);
+  const unitFields = [
+    /Số lượng mỗi đơn vị bán/,
+    /Tên đơn vị \(tiếng Việt\)/,
+    /Tên đơn vị \(tiếng Anh\)/,
+  ];
+  expect(saleSection.queryByText("Giá mỗi đơn vị bán (VND)")).not.toBeInTheDocument();
+  expect(price).toHaveAccessibleDescription(/Giá mỗi đơn vị bán/);
+  expect(saleSection.getByText("₫", { exact: true })).toBeVisible();
+  expect(saleType.compareDocumentPosition(price) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  for (const label of unitFields) {
+    const field = saleSection.getByLabelText(label);
+    expect(price.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+
+  fireEvent.click(byWeight);
+  expect(byWeight).toBeChecked();
+  expect(saleType).toBeDisabled();
+  expect(saleType).toHaveValue("Chỉ bán lẻ");
+  for (const label of unitFields) {
+    expect(saleSection.queryByLabelText(label)).not.toBeInTheDocument();
+  }
+  expect(saleSection.queryByLabelText(/Nhóm quota CSA/)).not.toBeInTheDocument();
+  expect(saleSection.queryByText("Giá mỗi kg")).not.toBeInTheDocument();
+  expect(price).toHaveAccessibleDescription(/Giá mỗi kg/);
+  expect(saleSection.getByText("₫/kg", { exact: true })).toBeVisible();
+  expect(saleSection.getByLabelText(/Khối lượng đặt tối thiểu/)).toHaveValue("0,1");
+  expect(saleSection.queryByText("Ví dụ 0,535 kg")).not.toBeInTheDocument();
+
+  fireEvent.click(byUnit);
+  expect(saleType).toBeEnabled();
+  expect(saleType).toHaveValue(adminDictionaries.vi.storeCatalog.csaSaleOption);
+  expect(saleSection.queryByLabelText(/Khối lượng đặt tối thiểu/)).not.toBeInTheDocument();
 });

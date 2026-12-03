@@ -1,3 +1,4 @@
+import { withCommerceLineModes } from "@/lib/commerce-contract";
 import type { FarmBulkIntent } from "@/lib/farms-api";
 import {
   emptyFarmSupplyDraft,
@@ -23,6 +24,7 @@ export function emptyFarmBulkSupplyDraft(): FarmBulkSupplyDraft {
 export function farmBulkSupplyProduct(row: FarmProduct): FarmBulkSupplyProduct {
   return {
     id: row.id,
+    sale_mode: row.sale_mode,
     product_id: row.product_id,
     sku: row.sku,
     name_vi: row.name_vi,
@@ -41,11 +43,14 @@ export function farmBulkSupplyInput({
 }: FarmSupplyInput<FarmBulkSupplyProduct>): FarmBulkSupplyInput {
   return {
     ...dates,
-    items: items.map(({ product, quantity_units }) => ({
-      product_id: product.product_id,
-      expected_link_id: product.id,
-      expected_version: product.version,
-      quantity_units,
-    })),
+    items: withCommerceLineModes(
+      items.map(({ product, quantity_units }) => ({
+        product_id: product.product_id,
+        expected_link_id: product.id,
+        expected_version: product.version,
+        quantity_units,
+        ...(product.sale_mode && { sale_mode: product.sale_mode }),
+      })),
+    ),
   };
 }

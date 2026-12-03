@@ -5,7 +5,6 @@ import {
   parsePositiveDecimal,
   parsePositiveInteger,
   parsePositiveQuotaUnits,
-  sanitizeDecimalInput,
   sanitizeIntegerInput,
 } from "@/lib/numeric-input";
 
@@ -28,16 +27,6 @@ describe("numeric input boundaries", () => {
     ["abc12e+3", "123"],
   ])("keeps only integer digits from %s", (input, expected) => {
     expect(sanitizeIntegerInput(input)).toBe(expected);
-  });
-
-  it.each([
-    ["abc", ""],
-    ["1e3", "13"],
-    ["-1,25", "1.25"],
-    ["1.2.3", "1.23"],
-    ["0.1234", "0.1234"],
-  ])("normalizes decimal input %s without scientific notation", (input, expected) => {
-    expect(sanitizeDecimalInput(input)).toBe(expected);
   });
 
   it.each([".25", "0.25", "0,25", "0.5", "0.75", "1", "2", "2147483647"])(

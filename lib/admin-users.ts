@@ -1,7 +1,9 @@
+import { isoDateToAdminInput } from "@/lib/admin-date";
 import type { AdminDictionary, AdminLocale } from "@/lib/admin-i18n";
 import { requireResponseEntity } from "@/lib/api-response";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { formatVietnamPhone } from "@/lib/phone-number";
+import { adminUserStatuses, membershipStatuses } from "@/lib/types";
 import {
   apiErrorFields,
   type ClientApiError,
@@ -19,15 +21,13 @@ import type {
 } from "@/lib/types";
 
 const statusAfterAction = {
-  create: "pending_activation",
-  activate: "active",
+  create: "active",
   suspend: "suspended",
   reactivate: "active",
 } as const;
 
 type AccountAction = AdminUserAccountAction | "create";
 const userAccountActions = new Set<AdminUserAccountAction>([
-  "activate",
   "suspend",
   "reactivate",
   "reset-password",
@@ -41,7 +41,7 @@ export function requireAccountActionResult(
   const { id, status } = requireResponseEntity(data);
   const expected =
     action === "reset-password"
-      ? ["pending_activation", "active", "suspended"].includes(status)
+      ? status === "active" || status === "suspended"
       : status === statusAfterAction[action];
   if (!UUID_PATH_SEGMENT.test(id) || (userId !== undefined && id !== userId) || !expected) {
     throw invalidApiResponse();
@@ -49,10 +49,11 @@ export function requireAccountActionResult(
   return id;
 }
 
-function requireAccountIdentity(user: AdminUserListItem) {
-  requireResponseEntity(user);
+function requireAccountIdentity(user: AdminUserListItem, expectedId?: string) {
+  requireResponseEntity(user, expectedId);
   if (
     typeof user.name !== "string" ||
+    !adminUserStatuses.some((status) => status === user.status) ||
     (user.email !== null && typeof user.email !== "string") ||
     (user.login_phone_number !== null && typeof user.login_phone_number !== "string")
   ) {
@@ -60,14 +61,13 @@ function requireAccountIdentity(user: AdminUserListItem) {
   }
 }
 
-export function requireAdminUserRecord(user: AdminUserListItem) {
-  requireAccountIdentity(user);
+export function requireAdminUserRecord(user: AdminUserListItem, expectedId?: string) {
+  requireAccountIdentity(user, expectedId);
   if (
-    typeof user.status !== "string" ||
     typeof user.date_joined !== "string" ||
     typeof user.email_verified !== "boolean" ||
     !Number.isFinite(user.points_balance) ||
-    typeof user.has_csa_customer !== "boolean"
+    typeof user.has_csa_membership !== "boolean"
   ) {
     throw invalidApiResponse();
   }
@@ -76,20 +76,47 @@ export function requireAdminUserRecord(user: AdminUserListItem) {
 export function requireInvitedUserRecord(invitee: InvitedAdminUser) {
   requireResponseEntity(invitee);
   if (
+    !UUID_PATH_SEGMENT.test(invitee.id) ||
     typeof invitee.name !== "string" ||
-    typeof invitee.status !== "string" ||
+    !adminUserStatuses.some((status) => status === invitee.status) ||
     (invitee.email !== null && typeof invitee.email !== "string") ||
-    (invitee.referred_at != null && typeof invitee.referred_at !== "string")
+    typeof invitee.referred_at !== "string"
   ) {
     throw invalidApiResponse();
   }
 }
 
+export function requireAdminCsaSummary(
+  csaSummary: AdminUserListItem["csa_summary"],
+  hasCsaMembership: boolean,
+) {
+  if (hasCsaMembership || csaSummary !== null) {
+    if (
+      !hasCsaMembership ||
+      !isApiObject(csaSummary) ||
+      typeof csaSummary.membership_id !== "string" ||
+      !UUID_PATH_SEGMENT.test(csaSummary.membership_id) ||
+      typeof csaSummary.package_name !== "string" ||
+      !Number.isSafeInteger(csaSummary.duration_months) ||
+      csaSummary.duration_months < 1 ||
+      !membershipStatuses.includes(csaSummary.status) ||
+      ![csaSummary.start_date, csaSummary.end_date, csaSummary.last_receipt_date].every(
+        (date) => typeof date === "string" && isoDateToAdminInput(date),
+      )
+    ) {
+      throw invalidApiResponse();
+    }
+  }
+}
+
 export function requireAdminUserDetail(user: AdminUserDetail, id: string) {
-  requireAdminUserRecord(user);
+  requireAdminUserRecord(user, id);
+  requireAdminCsaSummary(user.csa_summary, user.has_csa_membership);
   const textFields = [user.phone, user.address, user.province_code, user.ward_code];
   if (
-    user.id !== id ||
+    typeof user.note !== "string" ||
+    !Number.isSafeInteger(user.store_order_count) ||
+    user.store_order_count < 0 ||
     textFields.some((value) => value != null && typeof value !== "string") ||
     typeof user.referral_code !== "string" ||
     (user.source !== "organic" && user.source !== "referred") ||
@@ -135,12 +162,7 @@ export function requireUserShippingAddress(address: UserShippingAddress) {
   }
 }
 
-export function requireAccountSearchRecord(user: AdminUserListItem) {
-  requireAccountIdentity(user);
-  if (typeof user.has_csa_customer !== "boolean" || typeof user.phone !== "string") {
-    throw invalidApiResponse();
-  }
-}
+export const USER_NOTE_MAX_LENGTH = 1000;
 
 export const accountFields = [
   "name",
@@ -148,6 +170,7 @@ export const accountFields = [
   "email",
   "password1",
   "password2",
+  "note",
 ] as const;
 export type AccountField = (typeof accountFields)[number];
 type AccountFailure = {
@@ -233,6 +256,7 @@ export function accountFailure(
       email: t.users.email,
       password1: copy.password,
       password2: copy.confirmPassword,
+      note: t.users.note,
     };
     const fields: AccountFailure["fields"] = {};
     for (const field of accountFields) {

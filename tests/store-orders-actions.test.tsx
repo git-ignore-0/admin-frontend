@@ -270,6 +270,7 @@ describe("Store order actions", () => {
           start_date: "2026-10-30",
           end_date: "2026-11-02",
           quantity: 3,
+          sale_mode: "unit" as const,
           restocked_quantity: 1,
           restock_remaining_quantity: 2,
           restock_eligible: true,
@@ -294,6 +295,76 @@ describe("Store order actions", () => {
     expect(confirm).toBeEnabled();
   });
 
+  it("restocks a weighed allocation in kg and submits exact grams", async () => {
+    const base = pending();
+    const unit = base.lines[0];
+    const weight = {
+      ...unit,
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      product_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      name: "Ba chỉ",
+      sku: "PORK",
+      sale_mode: "weight" as const,
+      price_basis_quantity: 1000,
+      quantity: 535,
+      cash_quantity: 535,
+      unit_price_vnd: "180500",
+      cash_subtotal_vnd: "96568",
+      unit_size: "1.000",
+    };
+    const allocation = {
+      id: allocationA,
+      line_id: weight.id,
+      product_id: weight.product_id,
+      batch_id: batchA,
+      farm_id: farmA,
+      farm_name: "Vườn A",
+      start_date: "2026-10-30",
+      end_date: "2026-11-02",
+      sale_mode: "weight" as const,
+      quantity: 535,
+      restocked_quantity: 0,
+      restock_remaining_quantity: 535,
+      restock_eligible: true,
+      restock_unavailable_reason: null,
+    };
+    const item: StoreOrder = {
+      ...base,
+      status: "cancelled",
+      payment_status: "refunded",
+      approved_at: "x",
+      lines: [unit, weight],
+      source_inventory: {
+        refresh_required_before_approve: false,
+        candidates: [],
+        product_reservations: [],
+        lines: [sourceLineFixture(unit), sourceLineFixture(weight)],
+      },
+      allocation_suggestion: [],
+      allocations: [allocation],
+    };
+    view(item);
+    const dialog = await open("Hoàn tồn kho");
+    const quantity = within(dialog).getByRole("textbox", { name: /Ba chỉ .*kg/ });
+    expect(quantity).toHaveAttribute("inputmode", "decimal");
+    fireEvent.change(quantity, { target: { value: "0,536" } });
+    const confirm = within(dialog).getByRole("button", { name: "Hoàn tồn kho" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(quantity, { target: { value: "0,5" } });
+    expect(within(dialog).getByText("Ba chỉ · 0,5 kg")).toBeVisible();
+    expect(confirm).toBeEnabled();
+    vi.mocked(api).mockResolvedValueOnce({
+      ...item,
+      allocations: [{ ...allocation, restocked_quantity: 500, restock_remaining_quantity: 35 }],
+    });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledTimes(2));
+    const [, init] = vi.mocked(api).mock.calls[1];
+    expect(JSON.parse(String(init?.body)).allocations).toEqual([
+      { allocation_id: allocationA, quantity: 500 },
+    ]);
+  });
+
   it("identifies same-farm restock rows and submits only explicitly selected allocations", async () => {
     const base = pending();
     const secondLine = {
@@ -315,6 +386,7 @@ describe("Store order actions", () => {
         start_date: "2026-10-30",
         end_date: "2026-11-02",
         quantity: 3,
+        sale_mode: "unit" as const,
         restocked_quantity: 1,
         restock_remaining_quantity: 2,
         restock_eligible: true,
@@ -330,6 +402,7 @@ describe("Store order actions", () => {
         start_date: "2026-10-31",
         end_date: "2026-11-03",
         quantity: 2,
+        sale_mode: "unit" as const,
         restocked_quantity: 0,
         restock_remaining_quantity: 2,
         restock_eligible: true,
@@ -395,6 +468,7 @@ describe("Store order actions", () => {
           start_date: "2026-10-30",
           end_date: "2026-11-02",
           quantity: 3,
+          sale_mode: "unit" as const,
           restocked_quantity: 1,
           restock_remaining_quantity: 2,
           restock_eligible: true,
@@ -542,6 +616,7 @@ function cancelledSources(): StoreOrder {
     start_date: "2026-10-01",
     end_date: "2026-10-02",
     quantity: 3,
+    sale_mode: "unit" as const,
     restocked_quantity: 0,
     restock_remaining_quantity: 3,
     restock_eligible: false,
@@ -640,10 +715,11 @@ it("allows only eligible allocations in a mixed-source restock", async () => {
   expect(confirm).toBeEnabled();
   (inputs[0] as HTMLInputElement).setSelectionRange(0, 1);
   fireEvent.paste(inputs[0], { clipboardData: { getData: () => "\n" } });
-  expect(inputs[0]).toHaveValue("");
+  expect(inputs[0]).toHaveValue("0");
   expect(inputs[0]).toHaveAttribute("aria-invalid", "true");
   expect(confirm).toBeDisabled();
   fireEvent.keyDown(inputs[0], { key: "Delete" });
+  fireEvent.input(inputs[0], { target: { value: "" }, inputType: "deleteContentForward" });
   expect(inputs[0]).not.toHaveAttribute("aria-invalid", "true");
   expect(confirm).toBeEnabled();
   vi.mocked(api).mockResolvedValueOnce({
@@ -697,6 +773,7 @@ it("keeps an invalid restock replacement from submitting the previous valid numb
   expect(confirm).toBeEnabled();
   (quantity as HTMLInputElement).setSelectionRange(0, 1);
   fireEvent.paste(quantity, { clipboardData: { getData: () => "9\n9" } });
+  expect(quantity).toHaveValue("1");
   expect(quantity).toHaveAttribute("aria-invalid", "true");
   expect(confirm).toBeDisabled();
   fireEvent.click(confirm);

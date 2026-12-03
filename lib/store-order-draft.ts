@@ -1,3 +1,5 @@
+import { withCommerceLineModes } from "@/lib/commerce-contract";
+import { commerceLineSubtotalVnd, parseCommerceQuantity } from "@/lib/commerce-quantity";
 import { adminDateInputToIso, adminTodayIso } from "@/lib/admin-date";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
@@ -14,7 +16,10 @@ import type { StoreProduct } from "@/lib/types";
 
 export { MAX_ORDER_AMOUNT, MAX_ORDER_LINES, MAX_ORDER_QUANTITY };
 export type OrderBuyerType = "user" | "guest";
-type DraftProduct = Pick<StoreProduct, "id" | "retail_price_vnd">;
+type DraftProduct = Pick<
+  StoreProduct,
+  "id" | "retail_price_vnd" | "sale_mode" | "min_order_quantity" | "max_order_quantity"
+>;
 
 export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   kind: StoreOrderKind;
@@ -26,8 +31,9 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   lines: {
     product: P;
     quantity: string;
-    unitPrice: string;
+    quantityLocale?: AdminLocale;
     quantityRejected?: boolean;
+    unitPrice: string;
     unitPriceRejected?: boolean;
   }[];
   shippingFee: string;
@@ -141,11 +147,33 @@ export function validateStoreOrderDraft(
     errors.products = true;
 
   const perLine = new Map<string, bigint | null>();
+  const exceededAvailability = new Map<string, number>();
   const lines = [];
   const historicalLines = [];
-  for (const { product, quantity, unitPrice, quantityRejected, unitPriceRejected } of draft.lines) {
+  for (const {
+    product,
+    quantity,
+    quantityLocale,
+    quantityRejected,
+    unitPrice,
+    unitPriceRejected,
+  } of draft.lines) {
     const issue: LineIssues = {};
-    const count = quantityRejected ? undefined : parseStoreOrderQuantity(quantity);
+    const byWeight = product.sale_mode === "weight";
+    const minimum = historical ? 1 : (product.min_order_quantity ?? 1);
+    const enteredQuantity = quantityRejected ? "" : quantity;
+    const count = byWeight
+      ? parseCommerceQuantity(enteredQuantity, {
+          saleMode: "weight",
+          locale: quantityLocale ?? locale,
+          min: minimum,
+        }).value
+      : parseStoreOrderQuantity(enteredQuantity);
+    // Keep the amount quotable when the last known one-farm capacity is stale.
+    const maximum = product.max_order_quantity;
+    if (!historical && maximum !== undefined && count !== undefined && count > maximum) {
+      exceededAvailability.set(product.id, maximum);
+    }
     const amount =
       historical && unitPriceRejected
         ? null
@@ -153,14 +181,21 @@ export function validateStoreOrderDraft(
     if (count === undefined) issue.quantity = true;
     if (amount === null && historical) issue.unitPrice = true;
     if (Object.keys(issue).length) errors.lines[product.id] = issue;
-    const subtotal = count !== undefined && amount !== null ? BigInt(count) * amount : null;
+    const subtotal =
+      count !== undefined && amount !== null
+        ? commerceLineSubtotalVnd(product.sale_mode, count, amount)
+        : null;
     perLine.set(product.id, subtotal);
     if (count !== undefined) {
-      lines.push({ product_id: product.id, quantity: count });
+      const line = {
+        product_id: product.id,
+        quantity: count,
+        ...(product.sale_mode && { sale_mode: product.sale_mode }),
+      };
+      lines.push(line);
       if (amount !== null)
         historicalLines.push({
-          product_id: product.id,
-          quantity: count,
+          ...line,
           unit_price_vnd: amount.toString(),
         });
     }
@@ -193,17 +228,17 @@ export function validateStoreOrderDraft(
       locale,
       include_line_snapshot: true,
     } as const;
-    if (!historical) input = { ...common, kind: "new", lines };
+    if (!historical) input = { ...common, kind: "new", lines: withCommerceLineModes(lines) };
     else if (fee !== null) {
       input = {
         ...common,
         kind: "historical",
-        lines: historicalLines,
+        lines: withCommerceLineModes(historicalLines),
         shipping_fee_vnd: fee.toString(),
       };
     }
   }
-  return { input, errors, perLine, subtotal, fee, total };
+  return { input, errors, perLine, exceededAvailability, subtotal, fee, total };
 }
 
 export function storeOrderProductName(

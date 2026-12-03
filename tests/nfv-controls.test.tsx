@@ -49,10 +49,11 @@ describe("Mantine control compatibility", () => {
     ["user", "active", "green"],
     ["membership", "frozen", "orange"],
     ["user", "suspended", "red"],
-    ["user", "pending_activation", "orange"],
+    ["user", "deletion_requested", "gray"],
+    ["user", "anonymized", "gray"],
     ["csa-purchase", "payment_confirmed", "yellow"],
     ["installment", "reported", "yellow"],
-    ["csa-customer", "scheduled", "blue"],
+    ["membership", "scheduled", "yellow"],
     ["membership", "unknown-status", "gray"],
     ["membership", "constructor", "gray"],
   ] as const)("represents %s %s with its semantic tone", (domain, status, color) => {

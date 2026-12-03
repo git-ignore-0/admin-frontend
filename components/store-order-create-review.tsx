@@ -1,5 +1,8 @@
 "use client";
 
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
+
+import { formatCommercePrice, formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { Alert, Box, Divider, Group, Stack, Text } from "@mantine/core";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
@@ -72,13 +75,16 @@ export function OrderReviewFields({
               <Stack gap={2} miw={0} style={{ overflowWrap: "anywhere" }}>
                 <Text fw={600}>{line.name}</Text>
                 <Text size="sm" c="dimmed">
-                  {line.sku} · {formatDecimalInput(line.unit_size)} {line.unit_label}
+                  {line.sku} ·{" "}
+                  {line.sale_mode === "weight"
+                    ? commerceWeightCopy(locale).weight
+                    : `${formatDecimalInput(line.unit_size)} ${line.unit_label}`}
                 </Text>
                 {line.available_quantity !== null && (
                   <Text size="sm" c="dimmed">
                     {copy.availableQuantity.replace(
                       "{count}",
-                      new Intl.NumberFormat(locale).format(line.available_quantity),
+                      formatCommerceQuantity(line.available_quantity, line.sale_mode, locale),
                     )}
                   </Text>
                 )}
@@ -93,7 +99,8 @@ export function OrderReviewFields({
               >
                 <Text fw={600}>{formatStoreMoney(line.subtotal_vnd, locale)}</Text>
                 <Text size="sm" c="dimmed">
-                  {line.quantity} × {formatStoreMoney(line.unit_price_vnd, locale)}
+                  {formatCommerceQuantity(line.quantity, line.sale_mode, locale)} ×{" "}
+                  {formatCommercePrice(line.unit_price_vnd, locale, line.sale_mode)}
                 </Text>
               </Stack>
             </Group>

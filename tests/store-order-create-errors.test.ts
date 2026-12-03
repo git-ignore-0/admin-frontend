@@ -16,9 +16,9 @@ it("assigns unavailable product IDs and existing nested field errors to their dr
   });
   const issues = storeOrderCreateErrors(
     problem,
-    ["basil", "mint", "carrot"],
+    [{ id: "basil" }, { id: "mint" }, { id: "carrot" }],
     "Invalid",
-    "Invalid quantity",
+    () => "Invalid quantity",
     "Invalid price",
     "Unavailable product",
     "Stock changed",

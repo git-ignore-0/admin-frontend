@@ -28,10 +28,12 @@ import { ProductLifecycleStatus } from "@/components/product-lifecycle-status";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { formatAdminDate } from "@/lib/admin-date";
 import { listStoreCategories, listStoreProducts } from "@/lib/commerce-api";
+import { formatCommercePrice } from "@/lib/commerce-quantity";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { mediaUrlForWidth } from "@/lib/media";
 import { categoryPath } from "@/lib/store-categories";
 import {
+  DEFAULT_PRODUCT_LIST_STATUS,
   readStoreProductListContext,
   STORE_PRODUCTS_PATH,
   storeProductHref,
@@ -60,7 +62,9 @@ export function StoreProductList() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { search, categoryId, status, csa, page } = readStoreProductListContext(searchParams);
-  const activeFilterCount = [categoryId, status !== "active", csa].filter(Boolean).length;
+  const activeFilterCount = [categoryId, status !== DEFAULT_PRODUCT_LIST_STATUS, csa].filter(
+    Boolean,
+  ).length;
   const hasAppliedFilters = Boolean(search || activeFilterCount);
   const [query, setQuery] = useState(search);
   const [categoryRows, setCategories] = useState<StoreCategory[] | null>(null);
@@ -108,7 +112,7 @@ export function StoreProductList() {
           page,
           search,
           category_id: categoryId || undefined,
-          status: status === "all" ? undefined : status,
+          status: status === DEFAULT_PRODUCT_LIST_STATUS ? undefined : status,
           csa_eligible: booleanFilter(csa),
         },
         signal,
@@ -250,10 +254,7 @@ export function StoreProductList() {
                       {labels.get(item.category_id) ?? item.category_slug}
                     </Table.Td>
                     <Table.Td>
-                      {new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(
-                        BigInt(item.retail_price_vnd),
-                      )}{" "}
-                      ₫
+                      {formatCommercePrice(item.retail_price_vnd, locale, item.sale_mode)}
                     </Table.Td>
                     <Table.Td>
                       {item.csa_quota_group_id ? copy.csaEligible : copy.retailOnly}
@@ -326,7 +327,10 @@ export function StoreProductList() {
                 disabled={loading}
                 value={status}
                 onChange={(selection) =>
-                  navigate({ status: selection === "active" ? "" : (selection ?? ""), page: "" })
+                  navigate({
+                    status: selection === DEFAULT_PRODUCT_LIST_STATUS ? "" : (selection ?? ""),
+                    page: "",
+                  })
                 }
                 data={[
                   { value: "all", label: copy.all },

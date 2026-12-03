@@ -39,6 +39,37 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("Farmer proxy boundary", () => {
   const origin = { origin: "https://admin.example.test", "content-type": "application/json" };
+
+  it.each(["1", "2", "3"])("handles Commerce contract %s on supply writes", async (version) => {
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+    vi.stubGlobal("fetch", upstream);
+    const result = await route("POST", ["supply-requests"], "", {
+      headers: { ...origin, "X-NFV-Commerce-Contract": version },
+      body: '{"items":[]}',
+    });
+    if (version === "3") {
+      expect(result.status).toBe(400);
+      expect(await result.json()).toEqual({ errors: [{ code: "invalid_commerce_contract" }] });
+      expect(upstream).not.toHaveBeenCalled();
+    } else {
+      expect(result.status).toBe(200);
+      expect(new Headers(upstream.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe(
+        version,
+      );
+    }
+  });
+
+  it("strips the Commerce contract header on a Farm metadata read", async () => {
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+    vi.stubGlobal("fetch", upstream);
+    const result = await route("GET", ["farm"], "", {
+      headers: { "X-NFV-Commerce-Contract": "2" },
+    });
+    expect(result.status).toBe(200);
+    expect(new Headers(upstream.mock.calls[0][1].headers).has("X-NFV-Commerce-Contract")).toBe(
+      false,
+    );
+  });
   it.each([
     [["farm"], ""],
     [["products"], "?search=Tomato&page=2"],

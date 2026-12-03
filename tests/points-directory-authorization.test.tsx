@@ -15,7 +15,7 @@ const account = {
   email: "private-points@example.com",
   login_phone_number: "+84912345678",
   email_verified: true,
-  has_csa_customer: false,
+  has_csa_membership: false,
   status: "active",
   date_joined: "2026-07-20T02:00:00Z",
   points_balance: 827,
@@ -191,14 +191,14 @@ describe("Points directory authorization", () => {
         lateSignal = init?.signal;
         return pending.promise;
       }
-      if (path === `${listPath}/${account.id}?invited_page=1`) {
+      if (path === `${listPath}/${account.id}?locale=en`) {
         return Response.json({ error: "forbidden" }, { status: 403 });
       }
       throw new Error(`Unexpected API request: ${path}`);
     });
     vi.stubGlobal("fetch", fetcher);
     function DeniedDetailRead() {
-      useAdminUserDetail(account.id, 1);
+      useAdminUserDetail(account.id, "en");
       return null;
     }
 

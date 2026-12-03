@@ -1,8 +1,17 @@
 "use client";
 
-import { SegmentedControl, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
+import { useAdminI18n } from "@/components/admin-i18n-provider";
+import {
+  formatCommerceQuantity,
+  parseCommerceQuantity,
+  weightDraftText,
+  type CommerceSaleMode,
+} from "@/lib/commerce-quantity";
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
+import { SegmentedControl, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useId } from "react";
 import { AdminDateInput } from "@/components/admin-date-input";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { FormField } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import {
@@ -43,6 +52,7 @@ type Props = {
   labels: Labels;
   preset: StockBatchPreset;
   unitSize: string;
+  saleMode?: CommerceSaleMode;
   unitLabel: string;
   startDisabled?: boolean;
   disabled?: boolean;
@@ -68,6 +78,7 @@ export function StockBatchFields({
   labels,
   preset,
   unitSize,
+  saleMode,
   unitLabel,
   startDisabled = false,
   disabled = false,
@@ -76,10 +87,22 @@ export function StockBatchFields({
   onPresetChange,
 }: Props) {
   const id = useId();
-  const quantity = Number(draft.quantity);
+  const { locale } = useAdminI18n();
+  const byWeight = saleMode === "weight";
+  const weightCopy = commerceWeightCopy(locale);
+  const quantityError = draft.quantityRejected
+    ? byWeight
+      ? "decimal_format"
+      : "positive_integer"
+    : errors.quantity;
+  const quantity =
+    parseCommerceQuantity(draft.quantity, { saleMode, locale: draft.quantityLocale ?? locale })
+      .value ?? 0;
   const total =
-    Number.isSafeInteger(quantity) && quantity > 0
-      ? formatStockQuantityTotal(quantity, unitSize, unitLabel)
+    !draft.quantityRejected && Number.isSafeInteger(quantity) && quantity > 0
+      ? byWeight
+        ? formatCommerceQuantity(quantity, saleMode, locale)
+        : formatStockQuantityTotal(quantity, unitSize, unitLabel)
       : "—";
 
   function selectPreset(value: string) {
@@ -141,19 +164,33 @@ export function StockBatchFields({
         </FormField>
       </SimpleGrid>
       <SimpleGrid type="container" cols={{ base: 1, "34rem": 2 }} spacing="sm">
-        <TextInput
-          label={labels.quantityUnits}
-          error={errorMessage(errors.quantity, labels)}
-          description={labels.saleUnitHint}
+        <AdminQuantityInput
+          label={byWeight ? weightCopy.quantity : labels.quantityUnits}
+          error={
+            quantityError === "decimal_format"
+              ? weightCopy.quantityError
+              : errorMessage(quantityError, labels)
+          }
+          description={byWeight ? weightCopy.example : labels.saleUnitHint}
           inputWrapperOrder={["label", "input", "description", "error"]}
-          inputMode="numeric"
+          decimalSeparator={byWeight ? (locale === "vi" ? "," : ".") : undefined}
           disabled={disabled}
-          min="1"
-          max={limits?.quantity}
-          step="1"
-          type="number"
-          value={draft.quantity}
-          onChange={(event) => onChange({ ...draft, quantity: event.currentTarget.value })}
+          rightSection={byWeight ? "kg" : undefined}
+          value={
+            byWeight
+              ? weightDraftText(draft.quantity, draft.quantityLocale, locale)
+              : draft.quantity
+          }
+          rejected={draft.quantityRejected}
+          onRejectedEdit={() => onChange({ ...draft, quantityRejected: true })}
+          onValueChange={(quantity) =>
+            onChange({
+              ...draft,
+              quantity,
+              quantityRejected: false,
+              ...(byWeight && { quantityLocale: locale }),
+            })
+          }
         />
         <RecordDetailFields>
           <RecordDetailField label={labels.saleUnit}>

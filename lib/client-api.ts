@@ -1,3 +1,4 @@
+import { COMMERCE_CONTRACT_HEADER, usesCommerceContract } from "@/lib/commerce-contract";
 import {
   invalidApiResponse,
   isApiObject,
@@ -168,6 +169,12 @@ async function fetchApiResponse(path: string, init?: RequestInit, options?: ApiO
   const mutatesData = !["GET", "HEAD", "OPTIONS"].includes(method);
   const binding = pageSessionBinding();
   const headers = new Headers(init?.headers);
+  if (
+    !headers.has(COMMERCE_CONTRACT_HEADER) &&
+    usesCommerceContract(path.split("?")[0].split("/"))
+  ) {
+    headers.set(COMMERCE_CONTRACT_HEADER, "2");
+  }
   if (!headers.has("content-type") && !(init?.body instanceof FormData)) {
     headers.set("content-type", "application/json");
   }

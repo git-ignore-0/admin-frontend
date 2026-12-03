@@ -215,7 +215,6 @@ const selection = {
   order_id: id,
   reopen_until: null,
   server_time: dates.closes_at,
-  customer_name: "Member A",
   lines: [
     {
       product_id: id,
@@ -580,6 +579,11 @@ it.each([
   { data: [], meta: { page: 1, page_size: 20, total: 0 }, demand: [null] },
   { data: {}, meta: { page: 1, page_size: 20, total: 0 }, demand: [] },
   { data: [], demand: [] },
+  {
+    data: [{ ...selection, user_name: "Member A" }],
+    meta: { page: 1, page_size: 20, total: 1 },
+    demand: [],
+  },
 ])("rejects malformed CSA participant pages %j", async (payload) => {
   vi.mocked(apiEnvelope).mockResolvedValueOnce(payload as never);
   await expect(getRoundParticipants(id)).rejects.toThrow("invalid_response");

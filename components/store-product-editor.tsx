@@ -1,13 +1,18 @@
 "use client";
 import {
+  formatWeightKg,
+  isCommerceSaleMode,
+  parseCommerceQuantity,
+  type CommerceSaleMode,
+} from "@/lib/commerce-quantity";
+import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
+import {
   Alert,
   Button,
-  Divider,
   Grid,
   Group,
   Input,
-  Paper,
-  Select,
+  Radio,
   SimpleGrid,
   Stack,
   TextInput,
@@ -29,12 +34,15 @@ import {
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminImagePicker } from "@/components/admin-image-picker";
+import { AdminMoneyInput } from "@/components/admin-money-input";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
+import { AdminQuotaPointInput } from "@/components/admin-quota-point-input";
 import {
   BilingualContentFields,
   emptyBilingualContent,
 } from "@/components/bilingual-content-fields";
-import { DataState } from "@/components/nfv-controls";
+import { DataState, FormSelect, Section } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import {
   ProductLifecycleStatus,
@@ -76,8 +84,6 @@ import {
   parsePositiveBigInteger,
   parsePositiveDecimal,
   parsePositiveQuotaUnits,
-  sanitizeDecimalInput,
-  sanitizeIntegerInput,
 } from "@/lib/numeric-input";
 import { categoryPath } from "@/lib/store-categories";
 import { storeProductHref } from "@/lib/store-product-navigation";
@@ -92,6 +98,8 @@ import type {
   TiptapDocument,
 } from "@/lib/types";
 
+import styles from "./store-product-editor.module.css";
+
 export function StoreProductEditor({ productId }: { productId?: string }) {
   return <ProductEditorForm key={productId ?? "new"} productId={productId} />;
 }
@@ -102,12 +110,13 @@ type CapabilityRefreshReason =
 function ProductEditorForm({ productId }: { productId?: string }) {
   const { locale, t } = useAdminI18n();
   const copy = t.storeCatalog;
+  const weightCopy = commerceWeightCopy(locale);
+  const { breakpoints } = useMantineTheme();
   const router = useRouter();
   const search = useSearchParams();
   const listHref = storeProductHref(search);
   const parentHref = storeProductHref(search, productId);
   const routePath = storeProductHref(null, productId, productId ? "edit" : "new");
-  const theme = useMantineTheme();
   const toast = useToast();
   const isCurrent = useIsAdminQueryScopeCurrent();
   const { intent: creation, controls: creationControls } = useAdminMutationIntent<
@@ -142,13 +151,29 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const fetchedGroupPage = useRef(0);
   const [version, setVersion] = useState<number>();
   const [sku, setSku] = useState("");
-  const [savedIdentity, setSavedIdentity] = useState<Pick<StoreProduct, "sku" | "translations">>();
+  const [savedProduct, setSavedProduct] = useState<StoreProductDetail>();
   const [categoryId, setCategoryId] = useState("");
-  const [originalCategoryId, setOriginalCategoryId] = useState("");
+  const [saleMode, setSaleMode] = useState<CommerceSaleMode>("unit");
+  const originalSaleMode = savedProduct?.sale_mode ?? "unit";
+  const [minimumDraft, setMinimumDraft] = useState<{ raw: string; locale: typeof locale }>();
+  const [minimumRejected, setMinimumRejected] = useState(false);
+  const byWeight = saleMode === "weight";
+  const conversion = Boolean(productId) && saleMode !== originalSaleMode;
+  const minimumEditable = !productId || (conversion && byWeight);
+  const minimum =
+    minimumEditable && minimumDraft
+      ? parseCommerceQuantity(minimumDraft.raw, { saleMode, locale: minimumDraft.locale })
+      : { value: productId ? savedProduct?.min_order_quantity : 100 };
+  const minimumValue =
+    minimum.value === undefined
+      ? (minimumDraft?.raw ?? "")
+      : formatWeightKg(minimum.value, locale, false);
   const [unitSize, setUnitSize] = useState("");
   const [unitVi, setUnitVi] = useState("");
   const [unitEn, setUnitEn] = useState("");
   const [price, setPrice] = useState("");
+  const [priceRejected, setPriceRejected] = useState(false);
+  const editRejected = t.common.numericInput.editRejected;
   const [csa, setCsa] = useState(false);
   const [groupId, setGroupId] = useState("");
   const [quotaCost, setQuotaCost] = useState("");
@@ -157,7 +182,10 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const [previewUrl, setPreviewUrl] = useState("");
   const [status, setStatus] = useState<ProductStatus>("draft");
   const [capabilities, setCapabilities] = useState<ProductCapabilities>();
+  const saleModeLocked = Boolean(productId) && capabilities?.edit_sale_mode?.allowed !== true;
+  const conversionBlocked = conversion && saleModeLocked;
   const identityLocked = capabilities?.edit_identity.allowed === false;
+  const unitLocked = identityLocked && (!conversion || conversionBlocked);
   const csaLocked = capabilities?.edit_csa.allowed === false;
   const selling = status === "active";
   const [content, setContent] = useState(emptyBilingualContent());
@@ -206,7 +234,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     return () => URL.revokeObjectURL(nextPreviewUrl);
   }, [selectedImage]);
 
-  const needsQuotaGroups = loaded && csa && !csaLocked && !accessError;
+  const needsQuotaGroups = loaded && !byWeight && csa && !csaLocked && !accessError;
   useEffect(() => {
     if (!needsQuotaGroups || fetchedGroupPage.current === groupPage) return;
     const controller = new AbortController();
@@ -239,12 +267,21 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     return () => controller.abort();
   }, [needsQuotaGroups, groupPage, groupRetry, isCurrent]);
 
-  const hydrateIdentity = useCallback((item: StoreProduct) => {
-    setSku(item.sku);
-    setUnitSize(formatDecimalInput(item.unit_size));
-    setUnitVi(item.unit_label_vi);
-    setUnitEn(item.unit_label_en);
+  const setUnitConfiguration = useCallback((item?: StoreProduct) => {
+    setUnitSize(item ? formatDecimalInput(item.unit_size) : "");
+    setUnitVi(item?.unit_label_vi ?? "");
+    setUnitEn(item?.unit_label_en ?? "");
   }, []);
+
+  const hydrateSaleConfiguration = useCallback(
+    (item: StoreProduct) => {
+      setSaleMode(item.sale_mode ?? "unit");
+      setMinimumDraft(undefined);
+      setMinimumRejected(false);
+      setUnitConfiguration(item);
+    },
+    [setUnitConfiguration],
+  );
 
   const hydrateCsa = useCallback((item: StoreProduct) => {
     setCsa(Boolean(item.csa_quota_group_id));
@@ -255,13 +292,14 @@ function ProductEditorForm({ productId }: { productId?: string }) {
 
   const hydrate = useCallback(
     (item: StoreProductDetail) => {
-      setSavedIdentity({ sku: item.sku, translations: item.translations });
+      setSavedProduct(item);
       setVersion(item.version);
-      hydrateIdentity(item);
+      setSku(item.sku);
+      hydrateSaleConfiguration(item);
       hydrateCsa(item);
       setCategoryId(item.category_id);
-      setOriginalCategoryId(item.category_id);
       setPrice(String(item.retail_price_vnd));
+      setPriceRejected(false);
       setImage(item.primary_image);
       setStatus(item.status);
       setCapabilities(item.capabilities);
@@ -285,7 +323,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       setContent(next);
       setLongDescriptions(full);
     },
-    [hydrateIdentity, hydrateCsa],
+    [hydrateSaleConfiguration, hydrateCsa],
   );
 
   useEffect(() => {
@@ -316,8 +354,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     return () => controller.abort();
   }, [productId, loadRetry, isCurrent, hydrate]);
 
-  function fail(message: string, field?: string) {
-    setError(message);
+  function focusField(field?: string) {
     requestAnimationFrame(() => {
       if (!canAct()) return;
       const input = field
@@ -327,6 +364,11 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         : null;
       (input ?? errorRef.current)?.focus();
     });
+  }
+
+  function fail(message: string, field?: string) {
+    setError(message);
+    focusField(field);
   }
 
   function hideProtectedData(caught: unknown) {
@@ -342,6 +384,14 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   }
 
   function showSaveError(caught: unknown) {
+    if ((caught as ClientApiError | null)?.message === "product_sale_mode_locked") {
+      fail(copy.productSaleModeLocked);
+      return;
+    }
+    if ((caught as ClientApiError | null)?.message === "commerce_weight_disabled") {
+      fail(weightCopy.featureDisabled);
+      return;
+    }
     fail(
       requestErrorMessage(caught, t, {
         sku: copy.sku,
@@ -349,7 +399,8 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         unit_size: copy.unitSize,
         unit_label_vi: copy.unitVi,
         unit_label_en: copy.unitEn,
-        retail_price_vnd: copy.price,
+        retail_price_vnd: copy.salePrice,
+        min_order_quantity: weightCopy.minimum,
         csa_quota_group_id: copy.quotaGroup,
         csa_quota_cost: copy.quotaCost,
         primary_image_id: copy.image,
@@ -371,10 +422,18 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       }
       setStatus(latest.status);
       setCapabilities(latest.capabilities);
-      setSavedIdentity({ sku: latest.sku, translations: latest.translations });
-      setOriginalCategoryId(latest.category_id);
-      if (!latest.capabilities.edit_identity.allowed) hydrateIdentity(latest);
-      if (!latest.capabilities.edit_csa.allowed) hydrateCsa(latest);
+      setSavedProduct(latest);
+      const serverModeChanged = (latest.sale_mode ?? "unit") !== originalSaleMode;
+      if (serverModeChanged || !conversion) {
+        const latestIdentityLocked = !latest.capabilities.edit_identity.allowed;
+        if (latestIdentityLocked) setSku(latest.sku);
+        if (latestIdentityLocked || serverModeChanged) hydrateSaleConfiguration(latest);
+        if (serverModeChanged || !latest.capabilities.edit_csa.allowed) hydrateCsa(latest);
+        if (serverModeChanged) {
+          setPrice("");
+          setPriceRejected(false);
+        }
+      }
       const upload = pendingImage.current;
       if (upload && upload.id.toLowerCase() === latest.primary_image_id?.toLowerCase()) {
         pendingImage.current = null;
@@ -382,8 +441,14 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       }
       if (reason.kind === "rejected" && reason.problem.message === "version_conflict") {
         setRecovery({ reason, latestVersion: latest.version });
-      } else setRecovery(null);
+      } else {
+        if (reason.kind === "rejected") setVersion(latest.version);
+        setRecovery(null);
+      }
       if (reason.kind === "uncertain") fail(copy.productSaveUncertain);
+      else if (serverModeChanged) fail(copy.productSaleModeChanged, "retail_price_vnd");
+      else if (reason.problem.message === "product_sale_mode_locked")
+        fail(copy.productSaleModeLocked);
       else if (reason.problem.message === "validation_error") showSaveError(reason.problem);
       else fail(copy.statusConflict);
     } catch (caught) {
@@ -446,8 +511,10 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         return;
       if (denied) hideProtectedData(caught);
       else if (!controller.signal.aborted) {
-        const missing = (caught as ClientApiError | null)?.message === "create_receipt_not_found";
-        fail(missing ? copy.productCreateStillUnknown : requestErrorMessage(caught, t));
+        if ((caught as ClientApiError | null)?.message === "create_receipt_not_found")
+          fail(copy.productCreateStillUnknown);
+        else if (replay) showSaveError(caught);
+        else fail(requestErrorMessage(caught, t));
       }
     } finally {
       if (recoveryRequest.current === controller) recoveryRequest.current = null;
@@ -497,18 +564,40 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   function isSelectableCategory(item: StoreCategory) {
     return (
       !item.has_children &&
-      (item.is_active || (Boolean(productId) && !selling && item.id === originalCategoryId))
+      (item.is_active || (Boolean(productId) && !selling && item.id === savedProduct?.category_id))
     );
+  }
+
+  function changeSaleMode(value: string) {
+    if (!isCommerceSaleMode(value) || value === saleMode || saleModeLocked) return;
+    setSaleMode(value);
+    if (!productId) return;
+    setPrice("");
+    setPriceRejected(false);
+    const returningTo = value === originalSaleMode ? savedProduct : undefined;
+    setUnitConfiguration(identityLocked ? returningTo : undefined);
+    setMinimumDraft({ raw: "", locale });
+    setMinimumRejected(false);
+    if (returningTo && csaLocked) hydrateCsa(returningTo);
+    else {
+      setCsa(false);
+      setGroupId("");
+      setQuotaCost("");
+    }
+    setError("");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingRef.current || recovery || (!productId && creationControls.read()) || !canAct())
       return;
+    if (conversionBlocked) return fail(copy.productSaleModeLocked);
+    if (priceRejected) return focusField("retail_price_vnd");
+    if (minimumEditable && byWeight && minimumRejected) return focusField("min_order_quantity");
     const leaf = categories.find((item) => item.id === categoryId && isSelectableCategory(item));
     const parsedSize = parsePositiveDecimal(unitSize);
     const parsedPrice = parsePositiveBigInteger(price);
-    const parsedQuota = csa ? parsePositiveQuotaUnits(quotaCost) : { value: 0 };
+    const parsedQuota = !byWeight && csa ? parsePositiveQuotaUnits(quotaCost) : { value: 0 };
     const translations = (["vi", "en"] as const).flatMap((language) => {
       const value = content[language];
       const original = originalDescriptions.current[language];
@@ -528,20 +617,18 @@ function ProductEditorForm({ productId }: { productId?: string }) {
           ]
         : [];
     });
-    const firstInvalid = !sku.trim()
-      ? "sku"
-      : !leaf
-        ? "category_id"
-        : parsedSize.error
-          ? "unit_size"
-          : !unitVi.trim()
-            ? "unit_label_vi"
-            : !unitEn.trim()
-              ? "unit_label_en"
-              : parsedPrice.error
-                ? "retail_price_vnd"
-                : null;
+    const fields = [
+      [!sku.trim(), "sku"],
+      [!leaf, "category_id"],
+      [parsedPrice.error, "retail_price_vnd"],
+      [!byWeight && parsedSize.error, "unit_size"],
+      [!byWeight && !unitVi.trim(), "unit_label_vi"],
+      [!byWeight && !unitEn.trim(), "unit_label_en"],
+    ] as const;
+    const firstInvalid = fields.find(([invalid]) => invalid)?.[1];
     if (firstInvalid) return fail(copy.invalidForm, firstInvalid);
+    if (minimumEditable && byWeight && minimum.value === undefined)
+      return fail(weightCopy.quantityError, "min_order_quantity");
     if (
       (["vi", "en"] as const).some(
         (language) =>
@@ -564,7 +651,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       return fail(copy.invalidForm);
     if (selling && translations.length !== 2) return fail(copy.translationsRequired);
     if (selling && !image && !selectedImage) return fail(copy.imageRequired);
-    if (csa && (!groupId || parsedQuota.error))
+    if (!byWeight && csa && (!groupId || parsedQuota.error))
       return fail(copy.quotaRequired, !groupId ? "csa_quota_group_id" : "csa_quota_cost");
     savingRef.current = true;
     setBusy(true);
@@ -587,16 +674,21 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         pendingImage.current = { id: savedImage.id, mayBeReferenced: false };
       }
       const payload = {
-        ...(!identityLocked && {
-          sku: submittedSku,
-          unit_size: String(parsedSize.value),
-          unit_label_vi: unitVi.trim(),
-          unit_label_en: unitEn.trim(),
+        ...(conversion && {
+          sale_mode: saleMode,
+          ...(byWeight && { min_order_quantity: minimum.value }),
         }),
+        ...(!identityLocked && { sku: submittedSku }),
+        ...(!byWeight &&
+          !unitLocked && {
+            unit_size: String(parsedSize.value),
+            unit_label_vi: unitVi.trim(),
+            unit_label_en: unitEn.trim(),
+          }),
         category_id: categoryId,
         retail_price_vnd: parsedPrice.value!.toString(),
         ...(!csaLocked && {
-          csa_quota_group_id: csa ? groupId : null,
+          csa_quota_group_id: !byWeight && csa ? groupId : null,
           csa_quota_cost: parsedQuota.value!,
         }),
         primary_image_id: savedImage?.id ?? null,
@@ -606,6 +698,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         createAttempt = creationControls.begin({
           ...payload,
           sku: submittedSku,
+          ...(byWeight && { sale_mode: saleMode, min_order_quantity: minimum.value }),
           idempotency_key: crypto.randomUUID(),
         });
         if (!createAttempt) return;
@@ -639,7 +732,9 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       const protectedData = isProtectedDataError(caught) || problem?.status === 404;
       const locked =
         problem?.status === 409 &&
-        ["product_unit_in_use", "product_csa_hold_in_use"].includes(problem.message);
+        ["product_unit_in_use", "product_csa_hold_in_use", "product_sale_mode_locked"].includes(
+          problem.message,
+        );
       const validation = problem?.status === 400 && problem.message === "validation_error";
       const uncertain =
         saveInFlightRef.current && !protectedData && isUncertainMutationError(caught);
@@ -693,12 +788,12 @@ function ProductEditorForm({ productId }: { productId?: string }) {
 
   const sessionError = isCurrent() ? accessError : t.common.sessionChanged;
   const recordName =
-    loaded && !sessionError && !loadError && savedIdentity
-      ? savedIdentity.translations
+    loaded && !sessionError && !loadError && savedProduct
+      ? savedProduct.translations
           .find((entry) => entry.locale === locale && entry.name.trim())
           ?.name.trim() ||
-        savedIdentity.translations.find((entry) => entry.name.trim())?.name.trim() ||
-        savedIdentity.sku
+        savedProduct.translations.find((entry) => entry.name.trim())?.name.trim() ||
+        savedProduct.sku
       : "";
   const pageTitle = productId ? copy.edit : copy.addProduct;
   const recordLabel = recordName || t.breadcrumb.productDetails;
@@ -762,10 +857,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       {breadcrumb}
       <form noValidate onSubmit={submit} ref={formRef}>
         <Stack gap="md" mb="lg">
-          <Group component="header" gap="sm">
-            {heading}
-            <ProductLifecycleStatus status={status} />
-          </Group>
+          {heading}
           {(recovery || createIntent || error) && (
             <Alert color="danger" ref={errorRef} role="alert" tabIndex={-1}>
               {recovery ? (
@@ -773,7 +865,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                   {recovery.reason.kind === "uncertain" && <span>{copy.productSaveUncertain}</span>}
                   <span>
                     {recovery.latestVersion
-                      ? copy.statusConflict
+                      ? error || copy.statusConflict
                       : copy.productCapabilitiesUnverified}
                   </span>
                   {recovery.error !== undefined && (
@@ -845,17 +937,59 @@ function ProductEditorForm({ productId }: { productId?: string }) {
               )}
             </Alert>
           )}
-          <Grid type="container" breakpoints={theme.breakpoints} gutter="md" align="flex-start">
+          <Grid type="container" breakpoints={breakpoints} gutter="md" align="flex-start">
             <Grid.Col span={{ base: 12, md: 7 }}>
-              <Stack gap="md" miw={0}>
+              <Section
+                compactTitle
+                title={copy.productInformation}
+                actions={<ProductLifecycleStatus status={status} />}
+              >
+                <FormSelect
+                  label={copy.productCategory}
+                  description={copy.categoryHelp}
+                  inputWrapperOrder={["label", "input", "description", "error"]}
+                  required
+                  disabled={busy}
+                  data-focus-field="category_id"
+                  name="category_id"
+                  value={categoryId}
+                  onChange={(selection) => setCategoryId(selection ?? "")}
+                  data={[
+                    { value: "", label: copy.selectLeaf },
+                    ...leafCategories.map((category) => ({
+                      value: category.id,
+                      label: categoryPath(category, categories, locale),
+                    })),
+                  ]}
+                />
+                <TextInput
+                  label={copy.sku}
+                  description={identityLocked ? undefined : copy.skuHelp}
+                  inputWrapperOrder={["label", "input", "description", "error"]}
+                  required
+                  disabled={busy}
+                  readOnly={identityLocked}
+                  maxLength={80}
+                  name="sku"
+                  placeholder={copy.skuPlaceholder}
+                  value={sku}
+                  onChange={(event) => setSku(event.target.value)}
+                />
+                {identityLocked && capabilities && (
+                  <ProductLockDisclosure
+                    summary={copy.productLocked}
+                    reasons={capabilities.edit_identity.reasons}
+                  />
+                )}
                 <BilingualContentFields
+                  embedded
                   busy={busy}
                   completionLabels={{ complete: copy.complete, incomplete: copy.incomplete }}
                   defaultLocale={locale}
                   descriptionLabel={copy.shortDescription}
                   languageLabels={{ vi: t.common.vietnamese, en: t.common.english }}
                   renderAfterDescription={(language) => (
-                    <Stack gap="xs" miw={0}>
+                    <Stack gap="xs" miw={0} className={styles.descriptionEditor}>
                       <Input.Label labelElement="div" size="sm">
                         {copy.descriptionLabel}
                       </Input.Label>
@@ -881,241 +1015,232 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                   title={copy.productContent}
                   value={content}
                 />
-                <Paper component="section" p="md">
-                  <Stack gap="md">
-                    <Title order={2}>{copy.salesInformation}</Title>
-                    <SimpleGrid type="container" cols={{ base: 1, "32rem": 2 }} spacing="md">
-                      <TextInput
-                        label={copy.price}
-                        required
-                        disabled={busy}
-                        inputMode="numeric"
-                        name="retail_price_vnd"
-                        value={price}
-                        onChange={(event) => setPrice(sanitizeIntegerInput(event.target.value))}
-                      />
+              </Section>
+            </Grid.Col>
+            <Grid.Col span={{ base: 12, md: 5 }}>
+              <Section compactTitle title={copy.productSales}>
+                <Stack component="section" gap="md">
+                  <Title order={3} size="md" fw={600} c="var(--heading)">
+                    {copy.image}
+                  </Title>
+                  <AdminImagePicker
+                    items={
+                      selectedImage && previewUrl
+                        ? [{ id: "selected-image", src: previewUrl, alt: copy.imagePreviewAlt }]
+                        : image
+                          ? [
+                              {
+                                id: image.id,
+                                src: mediaUrlForWidth(image, 160),
+                                alt: copy.imagePreviewAlt,
+                              },
+                            ]
+                          : []
+                    }
+                    maxItems={1}
+                    busy={busy}
+                    fileName={selectedImage?.name}
+                    help={copy.imageHelp}
+                    labels={{
+                      choose: copy.chooseImage,
+                      replace: copy.replaceImage,
+                      remove: copy.removeImage,
+                    }}
+                    onChooseFiles={(files) => {
+                      const file = files[0];
+                      if (!isSupportedImageFile(file)) return fail(copy.imageTypeError);
+                      setSelectedImage(file);
+                    }}
+                    onRemove={removeImage}
+                  />
+                </Stack>
+                <Radio.Group
+                  name="sale_mode"
+                  label={weightCopy.saleMode}
+                  value={saleMode}
+                  disabled={busy || saleModeLocked}
+                  onChange={changeSaleMode}
+                >
+                  <Group gap="md" mt="xs">
+                    <Radio value="unit" label={weightCopy.unit} />
+                    <Radio value="weight" label={weightCopy.weight} />
+                  </Group>
+                </Radio.Group>
+                {saleModeLocked && (
+                  <ProductLockDisclosure
+                    summary={copy.productSaleModeLocked}
+                    reasons={capabilities?.edit_sale_mode?.reasons ?? []}
+                  />
+                )}
+                {!byWeight && csaLocked ? (
+                  <TextInput
+                    label={copy.saleType}
+                    value={csa ? copy.csaSaleOption : copy.retailOnly}
+                    disabled={busy}
+                    readOnly
+                  />
+                ) : (
+                  <FormSelect
+                    label={copy.saleType}
+                    disabled={busy || byWeight}
+                    value={!byWeight && csa ? "yes" : "no"}
+                    onChange={(selection) => {
+                      if (byWeight) return;
+                      const enabled = selection === "yes";
+                      setCsa(enabled);
+                      if (!enabled) {
+                        setGroupId("");
+                        setQuotaCost("");
+                      }
+                    }}
+                    data={[
+                      { value: "no", label: copy.retailOnly },
+                      { value: "yes", label: copy.csaSaleOption },
+                    ]}
+                  />
+                )}
+                <AdminMoneyInput
+                  label={copy.salePrice}
+                  aria-description={byWeight ? weightCopy.price : copy.price}
+                  perKilogram={byWeight}
+                  required
+                  disabled={busy}
+                  name="retail_price_vnd"
+                  value={price}
+                  error={priceRejected ? editRejected : undefined}
+                  rejected={priceRejected}
+                  onRejectedEdit={() => setPriceRejected(true)}
+                  onValueChange={(value) => {
+                    setPrice(value);
+                    setPriceRejected(false);
+                  }}
+                />
+                {byWeight ? (
+                  <AdminQuantityInput
+                    label={weightCopy.minimum}
+                    name="min_order_quantity"
+                    decimalSeparator={locale === "vi" ? "," : "."}
+                    value={
+                      minimumEditable && minimumDraft?.locale === locale
+                        ? minimumDraft.raw
+                        : minimumValue
+                    }
+                    required
+                    disabled={busy}
+                    readOnly={!minimumEditable}
+                    reportRejectedKeys
+                    error={minimumRejected ? editRejected : undefined}
+                    rejected={minimumRejected}
+                    onRejectedEdit={minimumEditable ? () => setMinimumRejected(true) : undefined}
+                    onValueChange={(raw) => {
+                      if (!minimumEditable) return;
+                      setMinimumDraft({ raw, locale });
+                      setMinimumRejected(false);
+                    }}
+                  />
+                ) : (
+                  <SimpleGrid type="container" cols={{ base: 1, "34rem": 3 }} spacing="md">
+                    <AdminQuantityInput
+                      label={copy.unitSize}
+                      required
+                      disabled={busy}
+                      readOnly={unitLocked}
+                      decimalSeparator="."
+                      name="unit_size"
+                      placeholder={copy.unitSizePlaceholder}
+                      value={unitSize}
+                      onValueChange={setUnitSize}
+                    />
+                    <TextInput
+                      label={copy.unitVi}
+                      required
+                      disabled={busy}
+                      readOnly={unitLocked}
+                      maxLength={40}
+                      name="unit_label_vi"
+                      placeholder={copy.unitViPlaceholder}
+                      value={unitVi}
+                      onChange={(event) => setUnitVi(event.target.value)}
+                    />
+                    <TextInput
+                      label={copy.unitEn}
+                      required
+                      disabled={busy}
+                      readOnly={unitLocked}
+                      maxLength={40}
+                      name="unit_label_en"
+                      placeholder={copy.unitEnPlaceholder}
+                      value={unitEn}
+                      onChange={(event) => setUnitEn(event.target.value)}
+                    />
+                  </SimpleGrid>
+                )}
+                {!byWeight && csa && (
+                  <>
+                    <SimpleGrid type="container" cols={{ base: 1, "26rem": 2 }} spacing="md">
                       {csaLocked ? (
                         <TextInput
-                          label={copy.saleType}
-                          value={csa ? copy.csaSaleOption : copy.retailOnly}
+                          label={copy.quotaGroup}
+                          value={groupOptions.find((group) => group.value === groupId)?.label ?? ""}
                           disabled={busy}
                           readOnly
                         />
                       ) : (
-                        <Select
-                          label={copy.saleType}
-                          role="combobox"
-                          disabled={busy}
-                          value={csa ? "yes" : "no"}
-                          onChange={(selection) => {
-                            const enabled = (selection ?? "") === "yes";
-                            setCsa(enabled);
-                            if (!enabled) {
-                              setGroupId("");
-                              setQuotaCost("");
-                            }
-                          }}
-                          data={[
-                            { value: "no", label: copy.retailOnly },
-                            { value: "yes", label: copy.csaSaleOption },
-                          ]}
+                        <FormSelect
+                          label={copy.quotaGroup}
+                          required
+                          disabled={busy || groupLoading}
+                          data-focus-field="csa_quota_group_id"
+                          name="csa_quota_group_id"
+                          value={groupId}
+                          onChange={(selection) => setGroupId(selection ?? "")}
+                          data={[{ value: "", label: copy.quotaGroup }, ...groupOptions]}
                         />
                       )}
+                      <AdminQuotaPointInput
+                        label={copy.quotaCost}
+                        name="csa_quota_cost"
+                        value={quotaCost}
+                        required
+                        disabled={busy}
+                        readOnly={csaLocked}
+                        onValueChange={setQuotaCost}
+                      />
                     </SimpleGrid>
-                    {csa && (
-                      <>
-                        <SimpleGrid type="container" cols={{ base: 1, "26rem": 2 }} spacing="md">
-                          {csaLocked ? (
-                            <TextInput
-                              label={copy.quotaGroup}
-                              value={
-                                groupOptions.find((group) => group.value === groupId)?.label ?? ""
-                              }
-                              disabled={busy}
-                              readOnly
-                            />
-                          ) : (
-                            <Select
-                              label={copy.quotaGroup}
-                              required
-                              role="combobox"
-                              disabled={busy || groupLoading}
-                              data-focus-field="csa_quota_group_id"
-                              name="csa_quota_group_id"
-                              value={groupId}
-                              onChange={(selection) => setGroupId(selection ?? "")}
-                              data={[{ value: "", label: copy.quotaGroup }, ...groupOptions]}
-                            />
-                          )}
-                          <TextInput
-                            label={copy.quotaCost}
-                            required
-                            disabled={busy}
-                            readOnly={csaLocked}
-                            inputMode="decimal"
-                            name="csa_quota_cost"
-                            value={quotaCost}
-                            onChange={(event) =>
-                              setQuotaCost(event.target.value.replace(/,/g, "."))
-                            }
-                          />
-                        </SimpleGrid>
-                        {groupError && (
-                          <Alert color="danger" role="alert">
-                            <Stack gap="sm" align="flex-start">
-                              {groupError}
-                              <Button
-                                variant="default"
-                                onClick={() => setGroupRetry((value) => value + 1)}
-                                type="button"
-                              >
-                                {t.common.retry}
-                              </Button>
-                            </Stack>
-                          </Alert>
-                        )}
-                        {moreGroups && (
+                    {groupError && (
+                      <Alert color="danger" role="alert">
+                        <Stack gap="sm" align="flex-start">
+                          {groupError}
                           <Button
                             variant="default"
-                            disabled={groupLoading}
-                            onClick={() => setGroupPage((value) => value + 1)}
+                            onClick={() => setGroupRetry((value) => value + 1)}
                             type="button"
-                            w="fit-content"
                           >
-                            {t.common.next}
+                            {t.common.retry}
                           </Button>
-                        )}
-                      </>
+                        </Stack>
+                      </Alert>
                     )}
-                    {csaLocked && capabilities && (
-                      <ProductLockDisclosure
-                        summary={copy.productCsaLocked}
-                        reasons={capabilities.edit_csa.reasons}
-                      />
+                    {moreGroups && (
+                      <Button
+                        variant="default"
+                        disabled={groupLoading}
+                        onClick={() => setGroupPage((value) => value + 1)}
+                        type="button"
+                        w="fit-content"
+                      >
+                        {t.common.next}
+                      </Button>
                     )}
-                  </Stack>
-                </Paper>
-              </Stack>
-            </Grid.Col>
-
-            <Grid.Col span={{ base: 12, md: 5 }}>
-              <Paper p="md">
-                <Stack gap="md">
-                  <Stack component="section" gap="md">
-                    <Title order={2}>{copy.basicInformation}</Title>
-                    <Select
-                      label={copy.productCategory}
-                      description={copy.categoryHelp}
-                      inputWrapperOrder={["label", "input", "description", "error"]}
-                      required
-                      role="combobox"
-                      disabled={busy}
-                      data-focus-field="category_id"
-                      name="category_id"
-                      value={categoryId}
-                      onChange={(selection) => setCategoryId(selection ?? "")}
-                      data={[
-                        { value: "", label: copy.selectLeaf },
-                        ...leafCategories.map((category) => ({
-                          value: category.id,
-                          label: categoryPath(category, categories, locale),
-                        })),
-                      ]}
-                    />
-                    <TextInput
-                      label={copy.sku}
-                      description={identityLocked ? undefined : copy.skuHelp}
-                      inputWrapperOrder={["label", "input", "description", "error"]}
-                      required
-                      disabled={busy}
-                      readOnly={identityLocked}
-                      maxLength={80}
-                      name="sku"
-                      placeholder={copy.skuPlaceholder}
-                      value={sku}
-                      onChange={(event) => setSku(event.target.value)}
-                    />
-                    <TextInput
-                      label={copy.unitSize}
-                      description={identityLocked ? undefined : copy.unitSizeHelp}
-                      inputWrapperOrder={["label", "input", "description", "error"]}
-                      required
-                      disabled={busy}
-                      readOnly={identityLocked}
-                      inputMode="decimal"
-                      name="unit_size"
-                      placeholder={copy.unitSizePlaceholder}
-                      value={unitSize}
-                      onChange={(event) => setUnitSize(sanitizeDecimalInput(event.target.value))}
-                    />
-                    <SimpleGrid type="container" cols={{ base: 1, "26rem": 2 }} spacing="md">
-                      <TextInput
-                        label={copy.unitVi}
-                        required
-                        disabled={busy}
-                        readOnly={identityLocked}
-                        maxLength={40}
-                        name="unit_label_vi"
-                        placeholder={copy.unitViPlaceholder}
-                        value={unitVi}
-                        onChange={(event) => setUnitVi(event.target.value)}
-                      />
-                      <TextInput
-                        label={copy.unitEn}
-                        required
-                        disabled={busy}
-                        readOnly={identityLocked}
-                        maxLength={40}
-                        name="unit_label_en"
-                        placeholder={copy.unitEnPlaceholder}
-                        value={unitEn}
-                        onChange={(event) => setUnitEn(event.target.value)}
-                      />
-                    </SimpleGrid>
-                    {identityLocked && capabilities && (
-                      <ProductLockDisclosure
-                        summary={copy.productLocked}
-                        reasons={capabilities.edit_identity.reasons}
-                      />
-                    )}
-                  </Stack>
-                  <Divider />
-                  <Stack component="section" gap="sm">
-                    <Title order={2}>{copy.image}</Title>
-                    <AdminImagePicker
-                      items={
-                        selectedImage && previewUrl
-                          ? [{ id: "selected-image", src: previewUrl, alt: copy.imagePreviewAlt }]
-                          : image
-                            ? [
-                                {
-                                  id: image.id,
-                                  src: mediaUrlForWidth(image, 160),
-                                  alt: copy.imagePreviewAlt,
-                                },
-                              ]
-                            : []
-                      }
-                      maxItems={1}
-                      busy={busy}
-                      fileName={selectedImage?.name}
-                      help={copy.imageHelp}
-                      labels={{
-                        choose: copy.chooseImage,
-                        replace: copy.replaceImage,
-                        empty: copy.noImage,
-                        remove: copy.removeImage,
-                      }}
-                      onChooseFiles={(files) => {
-                        const file = files[0];
-                        if (!isSupportedImageFile(file)) return fail(copy.imageTypeError);
-                        setSelectedImage(file);
-                      }}
-                      onRemove={removeImage}
-                    />
-                  </Stack>
-                </Stack>
-              </Paper>
+                  </>
+                )}
+                {!byWeight && csaLocked && capabilities && (
+                  <ProductLockDisclosure
+                    summary={copy.productCsaLocked}
+                    reasons={capabilities.edit_csa.reasons}
+                  />
+                )}
+              </Section>
             </Grid.Col>
           </Grid>
 
@@ -1125,7 +1250,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
             </Button>
             <Button
               loading={busy}
-              disabled={busy || recovery !== null || Boolean(createIntent)}
+              disabled={busy || recovery !== null || Boolean(createIntent) || conversionBlocked}
               type="submit"
             >
               {busy ? copy.saving : copy.save}

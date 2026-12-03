@@ -2,11 +2,13 @@
 
 import { IconTrash } from "@tabler/icons-react";
 import { ActionIcon, Button, Radio } from "@mantine/core";
-import { FormInput, Status as UiStatus } from "@/components/nfv-controls";
+import { Status as UiStatus } from "@/components/nfv-controls";
 
 import { useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { api } from "@/lib/client-api";
 import { formatMembershipMoney } from "@/lib/membership-format";
@@ -102,7 +104,6 @@ const integer = (value: string) => {
   const parsed = BigInt(value);
   return parsed <= 9223372036854775807n ? parsed : null;
 };
-const digits = (value: string) => value.replace(/\D/gu, "");
 
 export function paymentPlanDisplayName(plan: AdminMembershipPaymentPlan, copy: PaymentPlanCopy) {
   return plan.payment_type === "full"
@@ -350,7 +351,7 @@ export function MembershipPaymentPlanManager({
               rowIndex === index
                 ? {
                     ...row,
-                    [field]: field === "cycle_count" && value.includes("-") ? "" : digits(value),
+                    [field]: value,
                   }
                 : row,
             ),
@@ -527,37 +528,28 @@ export function MembershipPaymentPlanManager({
               </span>
             ) : null}
           </div>
-          <div className="payment-plan-total-row">
-            <label className="field payment-plan-total-field">
-              <span>{copy.total}</span>
-              <FormInput
-                disabled={busy || needsReload}
-                inputMode="numeric"
-                maxLength={19}
-                aria-invalid={Boolean(totalError)}
-                aria-describedby={totalError ? fieldId("total-error") : undefined}
-                onChange={(event) => {
-                  setFieldErrors({});
-                  setError("");
-                  const value = digits(event.target.value);
-                  setDraft({
-                    ...draft,
-                    total_amount: value,
-                    installments:
-                      option.duration_months === 1
-                        ? [{ amount: value, cycle_count: "1" }]
-                        : draft.installments,
-                  });
-                }}
-                value={draft.total_amount}
-              />
-              {totalError ? (
-                <span className="field-error" id={fieldId("total-error")} role="alert">
-                  {totalError}
-                </span>
-              ) : null}
-            </label>
-            <span className="payment-plan-unit">VND</span>
+          <div className="field payment-plan-total-field">
+            <label htmlFor={fieldId("total")}>{copy.total}</label>
+            <AdminMoneyInput
+              id={fieldId("total")}
+              disabled={busy || needsReload}
+              maxLength={19}
+              error={totalError}
+              errorProps={{ id: fieldId("total-error"), role: "alert" }}
+              onValueChange={(value) => {
+                setFieldErrors({});
+                setError("");
+                setDraft({
+                  ...draft,
+                  total_amount: value,
+                  installments:
+                    option.duration_months === 1
+                      ? [{ amount: value, cycle_count: "1" }]
+                      : draft.installments,
+                });
+              }}
+              value={draft.total_amount}
+            />
           </div>
           <h6>{copy.schedule}</h6>
           <div className="payment-plan-schedule-head" aria-hidden="true">
@@ -569,55 +561,53 @@ export function MembershipPaymentPlanManager({
           {draft.installments.map((row, index) => (
             <div className="payment-plan-schedule-row" key={index}>
               <strong>{copy.sequence.replace("{number}", String(index + 1))}</strong>
-              <label className="field payment-plan-amount-field">
-                <span className="payment-plan-schedule-field-label">{copy.amount}</span>
-                <FormInput
+              <div className="field payment-plan-amount-field">
+                <label
+                  className="payment-plan-schedule-field-label"
+                  htmlFor={fieldId(`amount-${index}`)}
+                >
+                  {copy.amount}
+                </label>
+                <AdminMoneyInput
+                  id={fieldId(`amount-${index}`)}
                   disabled={busy || needsReload}
-                  inputMode="numeric"
                   maxLength={19}
                   readOnly={option.duration_months === 1}
-                  aria-invalid={Boolean(
+                  error={
                     fieldErrors[`installments.${index}.amount`] ||
-                    (option.duration_months > 1 && integer(row.amount) === null),
-                  )}
-                  aria-describedby={
-                    fieldErrors[`installments.${index}.amount`] ||
-                    (option.duration_months > 1 && integer(row.amount) === null)
-                      ? fieldId(`amount-${index}-error`)
-                      : undefined
+                    (option.duration_months > 1 && integer(row.amount) === null
+                      ? copy.amountInvalid
+                      : undefined)
                   }
-                  onChange={(event) => updateRow(index, "amount", event.target.value)}
+                  errorProps={{ id: fieldId(`amount-${index}-error`), role: "alert" }}
+                  onValueChange={(value) => updateRow(index, "amount", value)}
                   value={row.amount}
                 />
-                {fieldErrors[`installments.${index}.amount`] ||
-                (option.duration_months > 1 && integer(row.amount) === null) ? (
-                  <span className="field-error" id={fieldId(`amount-${index}-error`)} role="alert">
-                    {fieldErrors[`installments.${index}.amount`] || copy.amountInvalid}
-                  </span>
-                ) : null}
-              </label>
+              </div>
               <label className="field payment-plan-months-field">
                 <span className="payment-plan-schedule-field-label">{copy.cycleCount}</span>
-                <FormInput
+                <AdminQuantityInput
                   style={{ width: "min(96px, 100%)" }}
                   disabled={busy || needsReload}
-                  inputMode="numeric"
                   maxLength={3}
                   readOnly={draft.payment_type === "full"}
-                  aria-invalid={Boolean(
+                  error={Boolean(
                     fieldErrors[`installments.${index}.cycle_count`] ||
                     integer(row.cycle_count) === null ||
                     scheduleMonthsError,
                   )}
-                  aria-describedby={
-                    fieldErrors[`installments.${index}.cycle_count`] ||
-                    integer(row.cycle_count) === null
-                      ? fieldId(`cycle-${index}-error`)
-                      : scheduleMonthsError
-                        ? fieldId("schedule-error")
-                        : undefined
-                  }
-                  onChange={(event) => updateRow(index, "cycle_count", event.target.value)}
+                  attributes={{
+                    input: {
+                      "aria-describedby":
+                        fieldErrors[`installments.${index}.cycle_count`] ||
+                        integer(row.cycle_count) === null
+                          ? fieldId(`cycle-${index}-error`)
+                          : scheduleMonthsError
+                            ? fieldId("schedule-error")
+                            : undefined,
+                    },
+                  }}
+                  onValueChange={(value) => updateRow(index, "cycle_count", value)}
                   value={row.cycle_count}
                 />
                 {fieldErrors[`installments.${index}.cycle_count`] ||

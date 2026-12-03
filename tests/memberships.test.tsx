@@ -39,7 +39,6 @@ import { ToastProvider } from "@/components/toast-provider";
 import { api, apiEnvelope, apiFile } from "@/lib/client-api";
 import type {
   AdminMembership,
-  AdminUserListItem,
   MembershipCycle,
   MembershipPackage,
   MembershipProduct,
@@ -141,30 +140,15 @@ const user = {
   id: "58cbea40-4749-4400-9fa3-188de573abaf",
   name: "Green Member",
   email: "green@example.com",
-  email_verified: true,
-  login_phone_number: null,
   phone: "0918765432",
-  province_code: "79",
-  ward_code: "26734",
-  address: "12 Main Street",
-  has_csa_customer: false,
-  status: "active",
-  date_joined: "2026-01-01T00:00:00Z",
-  points_balance: 0,
-} satisfies AdminUserListItem;
+};
 
 const membership: AdminMembership = {
   id: "87703641-2dce-4cac-8fc4-91e55f03e95f",
-  customer_id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
   user_id: user.id,
   package_id: packageItem.id,
   price_option_id: activeOption.id,
-  customer: {
-    id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
-    name: user.name,
-    phone: user.phone,
-    user: { id: user.id, name: user.name, email: user.email },
-  },
+  user,
   status: "active",
   package_name: packageItem.name,
   package_description: packageItem.description,
@@ -460,14 +444,20 @@ describe("CSA package price options", () => {
     await fillBilingualNames();
 
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    const duration = screen.getByLabelText("Months *");
+    fireEvent.change(duration, { target: { value: "1x2" } });
+    expect(duration).toHaveValue("6");
     const monthly = screen.getByLabelText("Monthly price *");
     expect(monthly).toHaveAttribute("maxLength", "19");
     expect(screen.queryByLabelText("Sort order")).not.toBeInTheDocument();
     fireEvent.focus(monthly);
     fireEvent.change(monthly, { target: { value: "750000" } });
     expect(monthly).toHaveValue("750000");
+    fireEvent.change(monthly, { target: { value: "-850000" } });
+    expect(monthly).toHaveValue("750000");
+    expect(monthly).not.toBeInvalid();
     fireEvent.blur(monthly);
-    expect(monthly).toHaveValue("₫750,000");
+    expect(monthly).toHaveValue("750.000");
     expect(screen.getByText("₫4,500,000")).toBeInTheDocument();
     selectOption(screen.getByRole("combobox", { name: "CSA quota group 1" }), product.id);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -887,6 +877,8 @@ describe("Membership detail snapshots and usage regressions", () => {
       available_locales: ["vi", "en"],
     };
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active",
@@ -947,6 +939,8 @@ describe("Membership detail snapshots and usage regressions", () => {
       remaining_amount: "3500000",
     };
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "revoked",
@@ -1024,6 +1018,8 @@ describe("Membership detail snapshots and usage regressions", () => {
 
   it("loads and renders the current contract with only its available PDF locales", async () => {
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active" as const,
@@ -1118,6 +1114,8 @@ describe("Membership detail snapshots and usage regressions", () => {
 
   it("shows a localized error when the current contract PDF is unavailable", async () => {
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active" as const,
@@ -1146,7 +1144,7 @@ describe("Membership detail snapshots and usage regressions", () => {
     expect(await screen.findByText("FB-2026-0001")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "CSA customers" })).toHaveAttribute(
       "href",
-      `/csa-customers/${membership.customer_id}`,
+      `/csa-customers/${membership.user_id}`,
     );
     expect(screen.queryByRole("heading", { name: "Customer" })).toBeNull();
     expect(screen.queryByText(user.name)).toBeNull();

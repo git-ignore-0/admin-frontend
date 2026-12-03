@@ -1,3 +1,4 @@
+import type { CommerceSaleMode } from "@/lib/commerce-quantity";
 export type Locale = "vi" | "en";
 
 export type Dashboard = {
@@ -40,6 +41,8 @@ export type ProductLockReason = {
     | "csa_hold"
     | "farm_link"
     | "csa_history"
+    | "csa_quota"
+    | "pending_supply_request"
     | "store_reservation";
   id?: string;
   farm_id?: string;
@@ -51,12 +54,18 @@ export type ProductLockReason = {
 type ProductCapability = { allowed: boolean; reasons: ProductLockReason[] };
 
 export type ProductCapabilities = {
+  edit_sale_mode?: ProductCapability;
   edit_identity: ProductCapability;
   edit_csa: ProductCapability;
   delete: ProductCapability;
 };
 
 export type StoreProduct = {
+  price_basis_quantity?: number;
+  min_order_quantity?: number;
+  max_order_quantity?: number;
+  available_quantity?: number;
+  sale_mode?: CommerceSaleMode;
   id: string;
   category_id: string;
   category_slug: string;
@@ -85,7 +94,8 @@ export type StoreProductDetail = StoreProduct & {
   version: number;
 };
 
-export type MembershipStatus = "scheduled" | "active" | "frozen" | "ended" | "revoked";
+export const membershipStatuses = ["active", "frozen", "scheduled", "ended", "revoked"] as const;
+export type MembershipStatus = (typeof membershipStatuses)[number];
 export type MembershipQuotaPolicy = "expire" | "rollover";
 
 export type WebsiteAccount = {
@@ -93,40 +103,6 @@ export type WebsiteAccount = {
   name: string;
   email: string | null;
 };
-
-export type CSACustomerStatus = "active" | "scheduled" | "history_only" | "new";
-
-export type CSAMembershipSummary = {
-  id: string;
-  status: MembershipStatus;
-  start_date?: string;
-};
-
-export type MembershipCustomer = {
-  id: string;
-  name: string;
-  phone: string | null;
-  user: WebsiteAccount | null;
-};
-
-export type CSACustomer = MembershipCustomer & {
-  province_code: string | null;
-  ward_code: string | null;
-  address: string;
-  note?: string;
-  created_at: string;
-  updated_at: string;
-  current_membership: CSAMembershipSummary | null;
-  next_scheduled_membership: CSAMembershipSummary | null;
-  status: CSACustomerStatus;
-  memberships?: AdminMembership[];
-};
-
-export type CSACustomerPhoneLookup = { phone: string } & (
-  | { status: "available" }
-  | { status: "account_found"; user: { id: string; name: string } }
-  | { status: "customer_exists"; customer: { id: string; is_linked: boolean } }
-);
 
 export type MembershipAuditActor = WebsiteAccount;
 
@@ -150,6 +126,8 @@ export type CSAContractVersion = {
 };
 
 export type AdminCSAContract = CSAContractSummary & {
+  membership_id: string;
+  user_id: string;
   available_locales: Array<"vi" | "en">;
   issued_at: string;
   revoked_at: string | null;
@@ -265,11 +243,10 @@ export type MembershipCycle = {
 
 export type AdminMembership = {
   id: string;
-  customer_id: string;
-  user_id: string | null;
+  user_id: string;
   package_id: string;
   price_option_id: string;
-  customer: MembershipCustomer;
+  user: WebsiteAccount & { phone: string | null };
   status: MembershipStatus;
   package_name: string;
   package_description: string;
@@ -304,9 +281,6 @@ export type CSAPurchaseRequestStatus =
 
 export type CSAPurchaseRefundStatus = "not_applicable" | "pending" | "completed";
 
-export type CSAPurchaseCustomerResolution =
-  "keep_existing" | "use_request_data" | "reject_conflict";
-
 export type CSAPurchasePayment = {
   id: string;
   installment_sequence: number;
@@ -318,7 +292,6 @@ export type CSAPurchasePayment = {
   confirmed_at: string | null;
   confirmed_by: { id: string; name: string } | null;
   rejected_at: string | null;
-  rejected_by?: { id: string; name: string } | null;
   rejection_reason: string | null;
   note: string | null;
 };
@@ -349,8 +322,7 @@ export type CSAPurchaseRequest = {
   payments?: CSAPurchasePayment[];
   payment_summary?: CSAPurchasePaymentSummary | null;
   contract?: CSAContractSummary | null;
-  user: { id: string; name: string; email: string } | null;
-  customer_id: string | null;
+  user: WebsiteAccount | null;
   membership_id: string | null;
   name: string;
   phone: string;
@@ -360,6 +332,7 @@ export type CSAPurchaseRequest = {
   package_snapshot: { id: string; name: string };
   price_option_snapshot: { id: string; name: string; duration_months: number };
   amount: string;
+  initial_payment_amount?: string | null;
   currency: string;
   transfer_content: string;
   bank_bin: string;
@@ -382,31 +355,6 @@ export type CSAPurchaseRequest = {
   refund_note: string | null;
   created_at: string;
   updated_at: string;
-};
-
-export type CSAPurchaseResolutionContext = {
-  customer: {
-    id: string;
-    name: string;
-    phone: string;
-    province_code: string;
-    ward_code: string;
-    address: string;
-    memberships: Array<{
-      id: string;
-      package_name: string;
-      status: MembershipStatus;
-      start_date: string;
-      end_date: string;
-    }>;
-  };
-  request: {
-    name: string;
-    phone: string;
-    province_code: string;
-    ward_code: string;
-    address: string;
-  };
 };
 
 export type MembershipBank = {
@@ -448,6 +396,14 @@ export type MembershipUsage = {
   }>;
 };
 
+export const adminUserStatuses = [
+  "active",
+  "suspended",
+  "deletion_requested",
+  "anonymized",
+] as const;
+export type AdminUserStatus = (typeof adminUserStatuses)[number];
+
 export type AdminUserListItem = {
   id: string;
   name: string;
@@ -458,8 +414,9 @@ export type AdminUserListItem = {
   province_code: string;
   ward_code: string;
   address: string;
-  has_csa_customer: boolean;
-  status: string;
+  has_csa_membership: boolean;
+  csa_summary?: AdminUserCsaSummary | null;
+  status: AdminUserStatus;
   date_joined: string;
   points_balance: number;
 };
@@ -509,11 +466,11 @@ export type InvitedAdminUser = {
   id: string;
   name: string;
   email: string | null;
-  status: string;
+  status: AdminUserStatus;
   referred_at: string;
 };
 
-export type AdminUserAccountAction = "activate" | "suspend" | "reactivate" | "reset-password";
+export type AdminUserAccountAction = "suspend" | "reactivate" | "reset-password";
 
 export type UserShippingAddress = {
   id: string;
@@ -528,6 +485,16 @@ export type UserShippingAddress = {
   updated_at: string;
 };
 
+export type AdminUserCsaSummary = {
+  membership_id: string;
+  package_name: string;
+  duration_months: number;
+  status: MembershipStatus;
+  start_date: string;
+  end_date: string;
+  last_receipt_date: string;
+};
+
 export type AdminUserDetail = AdminUserListItem & {
   account_actions?: AdminUserAccountAction[];
   can_edit_shipping_address?: boolean;
@@ -536,7 +503,9 @@ export type AdminUserDetail = AdminUserListItem & {
   source: "organic" | "referred";
   referrer: { id: string; name: string } | null;
   invited_count: number;
-  invited_users: InvitedAdminUser[];
+  note: string;
+  store_order_count: number;
+  csa_summary: AdminUserCsaSummary | null;
 };
 
 export type PointDirection = "credit" | "debit";
@@ -711,6 +680,7 @@ export const farmSupplyFilters = [...farmSupplyStatuses, "all"] as const;
 export type FarmSupplyFilter = (typeof farmSupplyFilters)[number];
 
 export type FarmProduct = {
+  sale_mode?: CommerceSaleMode;
   id: string;
   farm_id: string;
   product_id: string;
@@ -737,7 +707,14 @@ export type FarmProduct = {
 
 export type AvailableFarmProduct = Pick<
   FarmProduct,
-  "id" | "sku" | "name_vi" | "name_en" | "unit_size" | "unit_label_vi" | "unit_label_en"
+  | "id"
+  | "sku"
+  | "name_vi"
+  | "name_en"
+  | "unit_size"
+  | "unit_label_vi"
+  | "unit_label_en"
+  | "sale_mode"
 >;
 
 export type LinkableFarmProduct = AvailableFarmProduct &
@@ -749,11 +726,18 @@ export type LinkableFarmProduct = AvailableFarmProduct &
       }
   );
 
+export type FarmSupplyShortfall = {
+  required_units: number;
+  remaining_units: number;
+  shortfall_units: number;
+  sale_mode?: CommerceSaleMode;
+};
+
 export type FarmSourceBlocker = {
   code: string;
   context?:
     | { orders: Array<{ id: string; reference_code: string }>; has_more: boolean }
-    | { required_units: number; remaining_units: number; shortfall_units: number }
+    | FarmSupplyShortfall
     | { source_id: string; version: number };
 };
 
@@ -775,6 +759,7 @@ export const farmProductHistoryActions = [
 ] as const;
 
 export type FarmProductHistoryEntry = {
+  sale_mode?: CommerceSaleMode;
   id: string;
   action: (typeof farmProductHistoryActions)[number];
   created_at: string;
@@ -796,6 +781,10 @@ export const stockBatchStatuses = ["upcoming", "active", "expired", "cancelled"]
 export type StockBatchStatus = (typeof stockBatchStatuses)[number];
 
 export type FarmStockBatch = {
+  sale_mode: CommerceSaleMode;
+  unit_size: string;
+  unit_label_vi: string;
+  unit_label_en: string;
   id: string;
   farm_product_id: string;
   start_date: string;
@@ -813,7 +802,9 @@ export type FarmStockBatch = {
   updated_at: string;
 };
 
-export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "quantity_units">;
+export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "quantity_units"> & {
+  sale_mode?: CommerceSaleMode;
+};
 
 export type StoreOrderStatus =
   | "payment_pending"
@@ -829,6 +820,8 @@ export type StorePaymentStatus =
 export type StoreOrderSort = "created_desc" | "created_asc" | "deadline_asc" | "total_desc";
 
 export type StoreOrderLine = {
+  price_basis_quantity?: number;
+  sale_mode?: CommerceSaleMode;
   id: string;
   product_id: string;
   sku: string;
@@ -866,6 +859,7 @@ export type StoreSourceFarm = {
 };
 
 export type StoreSourceLine = {
+  sale_mode?: CommerceSaleMode;
   line_id: string;
   product_id: string;
   required_quantity: number;
@@ -881,6 +875,7 @@ export type StoreOrderAllocationDraft = {
 };
 
 export type StoreOrderAllocation = StoreOrderAllocationDraft & {
+  sale_mode?: CommerceSaleMode;
   id: string;
   product_id: string;
   farm_id: string;

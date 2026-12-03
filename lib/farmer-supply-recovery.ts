@@ -13,6 +13,7 @@ export function newCatalogScan(): CatalogScan {
 
 export function sameFarmerProduct(left: FarmerProduct, right: FarmerProduct) {
   return (
+    (left.sale_mode ?? "unit") === (right.sale_mode ?? "unit") &&
     left.source_id === right.source_id &&
     left.supply_generation === right.supply_generation &&
     left.product_identity === right.product_identity

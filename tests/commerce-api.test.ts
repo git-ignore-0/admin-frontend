@@ -22,6 +22,9 @@ const productId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
 const categoryId = "87703641-2dce-4cac-8fc4-91e55f03e95f";
 const productResponse = {
   version: 1,
+  sale_mode: "unit",
+  price_basis_quantity: 1,
+  min_order_quantity: 1,
   id: productId,
   category_id: categoryId,
   category_slug: "rau",
@@ -44,6 +47,92 @@ const productResponse = {
 const capability = { allowed: true, reasons: [] };
 const capabilities = { edit_identity: capability, edit_csa: capability, delete: capability };
 
+describe("Product sale mode contract", () => {
+  it("preserves the sale mode conflict code from the existing API envelope", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ errors: [{ code: "product_sale_mode_locked" }] }, { status: 409 }),
+    );
+    await expect(
+      saveStoreProduct(
+        { version: 3, sale_mode: "weight", retail_price_vnd: "120000", min_order_quantity: 200 },
+        productId,
+      ),
+    ).rejects.toMatchObject({ message: "product_sale_mode_locked", status: 409 });
+  });
+  it.each([
+    null,
+    { allowed: "true", reasons: [] },
+    { allowed: true, reasons: null },
+    { allowed: false, reasons: [{ code: "unknown" }] },
+    { allowed: false, reasons: [{ code: "csa_quota", id: 12 }] },
+  ])("rejects malformed edit_sale_mode capability %#", async (edit_sale_mode) => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: { ...productResponse, capabilities: { ...capabilities, edit_sale_mode } },
+      }),
+    );
+    await expect(getStoreProduct(productId)).rejects.toThrow("invalid_response");
+  });
+
+  it.each([
+    "stock_batch",
+    "legacy_supply",
+    "store_order",
+    "csa_hold",
+    "csa_history",
+    "csa_quota",
+    "pending_supply_request",
+  ])("accepts the %s sale mode reason", async (code) => {
+    const detail = {
+      ...productResponse,
+      capabilities: {
+        ...capabilities,
+        edit_sale_mode: { allowed: false, reasons: [{ code, id: categoryId, label: "Reference" }] },
+      },
+    };
+    fetchMock.mockResolvedValueOnce(Response.json({ data: detail }));
+    await expect(getStoreProduct(productId)).resolves.toEqual(detail);
+  });
+
+  it("keeps details readable when the new capability is missing", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ data: { ...productResponse, capabilities } }));
+    const detail = await getStoreProduct(productId);
+    expect(detail.capabilities).not.toHaveProperty("edit_sale_mode");
+  });
+
+  it.each(["unit", "weight"] as const)(
+    "sends the %s conversion through PATCH with contract v2",
+    async (mode) => {
+      const configuration =
+        mode === "weight"
+          ? { sale_mode: mode, min_order_quantity: 200 }
+          : { sale_mode: mode, unit_size: "500.000", unit_label_vi: "g", unit_label_en: "g" };
+      const payload = { ...configuration, retail_price_vnd: "120000", version: 3 };
+      const detail = {
+        ...productResponse,
+        ...configuration,
+        version: 4,
+        retail_price_vnd: "120000",
+        unit_size: mode === "weight" ? "1.000" : "500.000",
+        min_order_quantity: mode === "weight" ? 200 : 1,
+        price_basis_quantity: mode === "weight" ? 1000 : 1,
+        capabilities: { ...capabilities, edit_sale_mode: capability },
+      };
+      fetchMock.mockResolvedValueOnce(Response.json({ data: detail }));
+      await expect(saveStoreProduct(payload, productId)).resolves.toMatchObject({
+        version: 4,
+        sale_mode: mode,
+      });
+      expect(fetchMock.mock.calls[0][0]).toBe(`/api/backend/admin/store-products/${productId}`);
+      const init = fetchMock.mock.calls[0][1];
+      expect(init.method).toBe("PATCH");
+      expect(new Headers(init.headers).get("X-NFV-Commerce-Contract")).toBe("2");
+      expect(JSON.parse(init.body)).toEqual(payload);
+      if (mode === "unit") expect(JSON.parse(init.body)).not.toHaveProperty("min_order_quantity");
+    },
+  );
+});
+
 describe("Commerce API and compatibility adapter", () => {
   it("accepts an empty unpaginated category response", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ data: [] }));
@@ -58,6 +147,38 @@ describe("Commerce API and compatibility adapter", () => {
   it("rejects a malformed category record in an unpaginated response", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ data: [null] }));
     await expect(listStoreCategories()).rejects.toThrow("invalid_response");
+  });
+
+  it("rejects v2 products missing the sale mode or the current order bounds", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: {
+          ...productResponse,
+          capabilities,
+          unit_size: "1.000",
+          sale_mode: undefined,
+          price_basis_quantity: 1000,
+          min_order_quantity: 500,
+        },
+      }),
+    );
+    await expect(getStoreProduct(productId)).rejects.toThrow("invalid_response");
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: [
+          {
+            ...productResponse,
+            status: "active",
+            sale_mode: "unit",
+            price_basis_quantity: 1,
+            min_order_quantity: 1,
+          },
+        ],
+        meta: { page: 1, page_size: 30, total: 1 },
+      }),
+    );
+    await expect(listStoreProducts({ order_kind: "new" })).rejects.toThrow("invalid_response");
   });
 
   it("rejects a product save without an identifier", async () => {
@@ -112,7 +233,15 @@ describe("Commerce API and compatibility adapter", () => {
   it("verifies only the requested products against a complete order catalog response", async () => {
     const query = { order_kind: "new", product_ids: [productId, categoryId] } as const;
     const valid = {
-      data: [{ ...productResponse, status: "active", retail_price_vnd: "10000" }],
+      data: [
+        {
+          ...productResponse,
+          status: "active",
+          retail_price_vnd: "10000",
+          available_quantity: 0,
+          max_order_quantity: 0,
+        },
+      ],
       meta: { page: 1, page_size: 50, total: 1 },
     };
     fetchMock.mockResolvedValueOnce(Response.json(valid));

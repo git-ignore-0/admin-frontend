@@ -1,3 +1,8 @@
+import {
+  COMMERCE_CONTRACT_HEADER,
+  usesCommerceContract,
+  validCommerceContract,
+} from "@/lib/commerce-contract";
 import { NextRequest, NextResponse } from "next/server";
 
 import { buildBackendTarget, UUID_PATH_SEGMENT } from "@/lib/backend-target";
@@ -64,6 +69,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const query = allowedQuery(request.method, path);
   if (!query) return failure("backend_route_not_allowed", 404);
   if (!validSupplyQuery(request.nextUrl.searchParams, query)) return failure("invalid_query", 400);
+  const commerceContract = usesCommerceContract(["farmer", ...path])
+    ? request.headers.get(COMMERCE_CONTRACT_HEADER)
+    : null;
+  if (!validCommerceContract(commerceContract)) return failure("invalid_commerce_contract", 400);
   const token = request.headers.get("x-farm-token");
   if (!token || !FARM_TOKEN.test(token)) return failure("invalid_farm_token", 403);
   const isWrite = request.method === "POST";
@@ -90,6 +99,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       method: request.method,
       headers: {
         "X-Farm-Token": token,
+        ...(commerceContract ? { [COMMERCE_CONTRACT_HEADER]: commerceContract } : {}),
         Accept: "application/json",
         ...(isWrite ? { "Content-Type": "application/json" } : {}),
       },

@@ -15,13 +15,13 @@ import {
   csaOrderReopenUntil,
   formatCsaQuantity,
   type CSARound,
-  type CSASelection,
+  type AdminCSASelection,
 } from "@/lib/csa-rounds";
 import { csaRoundsCopy } from "@/lib/csa-rounds-copy";
 import { getStoreOrder } from "@/lib/store-orders";
 import type { AdminMembership } from "@/lib/types";
 
-export function CSAParticipantDeadline({ person }: { person: CSASelection }) {
+export function CSAParticipantDeadline({ person }: { person: AdminCSASelection }) {
   const { locale } = useAdminI18n();
   if (person.state !== "reselecting" || !person.reopen_until) return null;
 
@@ -42,13 +42,13 @@ export function CSARoundParticipantDrawer({
   onClose,
   onReopen,
 }: {
-  person: CSASelection;
+  person: AdminCSASelection;
   round: CSARound;
   disabled: boolean;
   refreshKey: number;
   reopenOpen: boolean;
   onClose: () => void;
-  onReopen: (person: CSASelection) => void;
+  onReopen: (person: AdminCSASelection) => void;
 }) {
   const { locale, t } = useAdminI18n();
   const c = csaRoundsCopy(locale);
@@ -75,7 +75,7 @@ export function CSARoundParticipantDrawer({
           <Stack {...recordDetailDrawer.identity}>
             <Group align="baseline" gap="xs">
               <Drawer.Title style={{ overflowWrap: "anywhere" }}>
-                {person.customer_name || c.customer}
+                {person.user_name || c.customer}
               </Drawer.Title>
               <Status domain="csa-selection" status={person.state} label={c.states[person.state]} />
             </Group>
@@ -159,11 +159,11 @@ function ReopenSelectionAction({
   onReopen,
   autoFocus,
 }: {
-  person: CSASelection;
+  person: AdminCSASelection;
   orderId: string;
   deliveryDate: string;
   disabled: boolean;
-  onReopen: (person: CSASelection) => void;
+  onReopen: (person: AdminCSASelection) => void;
   autoFocus: boolean;
 }) {
   const { locale, t } = useAdminI18n();
@@ -171,7 +171,7 @@ function ReopenSelectionAction({
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [retry, setRetry] = useState(0);
-  const { id, membership_id: membershipId } = person;
+  const { id, membership_id: membershipId, user_id: userId } = person;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -191,6 +191,7 @@ function ReopenSelectionAction({
       if (
         !signal.aborted &&
         membership.id === membershipId &&
+        membership.user_id === userId &&
         ["active", "scheduled", "frozen", "ended"].includes(membership.status) &&
         performance.now() < expiry
       ) {
@@ -201,7 +202,7 @@ function ReopenSelectionAction({
       if (!signal.aborted) setError(caught);
     });
     return () => controller.abort();
-  }, [deliveryDate, id, locale, membershipId, orderId, retry]);
+  }, [deliveryDate, id, locale, membershipId, orderId, retry, userId]);
 
   useEffect(() => {
     if (expiresAt === null) return;

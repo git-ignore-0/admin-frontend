@@ -1,3 +1,4 @@
+import { commerceLineSubtotalVnd } from "@/lib/commerce-quantity";
 import { Anchor, Box, Divider, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useId, type ReactNode } from "react";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
@@ -24,7 +25,11 @@ const paymentStatusColors = {
 
 function listedSubtotal(order: StoreOrder) {
   return order.lines
-    .reduce((total, line) => total + BigInt(line.unit_price_vnd) * BigInt(line.quantity), 0n)
+    .reduce(
+      (total, line) =>
+        total + commerceLineSubtotalVnd(line.sale_mode, line.quantity, BigInt(line.unit_price_vnd)),
+      0n,
+    )
     .toString();
 }
 

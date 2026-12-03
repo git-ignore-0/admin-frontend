@@ -256,21 +256,12 @@
 .payment-plan-type-row > .field-error {
   grid-column: 2;
 }
-.payment-plan-total-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 12px;
-}
 .payment-plan-total-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem);
   align-items: center;
   gap: 12px;
   min-width: 0;
-}
-.payment-plan-total-field .field-error {
-  grid-column: 2;
 }
 .payment-plan-type-choices {
   display: flex;
@@ -327,7 +318,6 @@
 .payment-plan-preview .detail-list {
   margin: 0;
 }
-.payment-plan-unit,
 .payment-plan-comparison {
   color: var(--text-muted);
 }
@@ -409,13 +399,8 @@
   }
 }
 @media (max-width: 600px) {
-  .payment-plan-total-row,
   .payment-plan-total-field {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .payment-plan-total-field .field-error {
-    grid-column: 1;
   }
 
   .payment-plan-schedule-row {
@@ -442,34 +427,6 @@
     flex-basis: 100%;
     width: 100%;
   }
-}
-.assignment-user-results {
-  display: grid;
-  gap: 8px;
-  margin-top: 16px;
-}
-.assignment-user {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  cursor: pointer;
-}
-.assignment-user.selected {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-}
-.assignment-user.disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-.assignment-user span,
-.assignment-user small {
-  display: block;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 @media (max-width: 680px) {
   .price-option-grid {

@@ -98,6 +98,7 @@ it.each([true, false, undefined, "true"])(
 );
 
 const farmProduct: FarmProduct = {
+  sale_mode: "unit" as const,
   id: linkId,
   farm_id: farmId,
   product_id: productId,
@@ -121,7 +122,20 @@ const farmProduct: FarmProduct = {
   has_supply_history: true,
   next_expiry_date: "2026-11-01",
 };
+it("rejects unversioned rows in the v2 Farm source list", async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...farmProduct, sale_mode: undefined }],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+  );
+  await expect(listFarmProducts(farmId)).rejects.toThrow("invalid_response");
+});
 const stockBatch: FarmStockBatch = {
+  sale_mode: "unit",
+  unit_size: farmProduct.unit_size,
+  unit_label_vi: farmProduct.unit_label_vi,
+  unit_label_en: farmProduct.unit_label_en,
   id: batchId,
   farm_product_id: linkId,
   start_date: "2026-10-26",
@@ -158,6 +172,7 @@ const sourceCapabilities = {
 };
 const sourceDetail = { ...farmProduct, capabilities: sourceCapabilities };
 const sourceHistoryEvent = {
+  sale_mode: "unit" as const,
   id: batchId,
   action: "farm.product.lifecycle_backfill",
   created_at: "2026-10-26T00:00:00Z",
@@ -743,6 +758,65 @@ it("accepts historical batches with active date status but keeps them out of cur
   ).rejects.toThrow("invalid_response");
 });
 
+it("parses mixed historical snapshots independently of current packaging", async () => {
+  const source = { ...farmProduct, supply_generation: 3, version: 5 };
+  const old = { ...stockBatch, is_historical: true, available_quantity: 0, source_version: 5 };
+  const envelope = {
+    data: [
+      { ...old, unit_size: "500.000", unit_label_vi: "g", unit_label_en: "g" },
+      { ...old, id: productId, sale_mode: "weight", supply_generation: 2, quantity_units: 1500 },
+      { ...stockBatch, id: linkId, supply_generation: 3, source_version: 5 },
+    ],
+    meta: { page: 1, page_size: 20, total: 3 },
+  };
+  fetchMock.mockResolvedValueOnce(Response.json(envelope));
+  await expect(listFarmStockBatches(farmId, productId, {}, { source })).resolves.toEqual(envelope);
+});
+
+it.each([
+  { sale_mode: undefined },
+  { unit_size: undefined },
+  { unit_size: "0.000" },
+  { unit_size: "1.0001" },
+  { unit_label_vi: " " },
+  { unit_label_en: undefined },
+  { sale_mode: "weight", unit_size: "0.500" },
+  { sale_mode: "weight", unit_label_en: "g" },
+])("rejects an invalid historical snapshot %o", async (fields) => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...stockBatch, is_historical: true, available_quantity: 0, ...fields }],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+  );
+  const source = { ...farmProduct, supply_generation: 2 };
+  await expect(listFarmStockBatches(farmId, productId, {}, { source })).rejects.toThrow(
+    "invalid_response",
+  );
+});
+
+it.each([
+  { unit_size: "0.500" },
+  { unit_label_vi: "gói" },
+  { unit_label_en: "pack" },
+  { sale_mode: "weight" },
+])("rejects current batch responses that differ from the source snapshot %o", async (fields) => {
+  const data = { ...stockBatch, ...fields };
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [data],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+  );
+  await expect(
+    listFarmStockBatches(farmId, productId, {}, { source: farmProduct }),
+  ).rejects.toThrow("invalid_response");
+  fetchMock.mockResolvedValueOnce(Response.json({ data }));
+  await expect(
+    updateFarmStockBatch(farmId, productId, batchId, { version: 2 }, farmProduct),
+  ).rejects.toThrow("invalid_response");
+});
+
 it("enables an existing Farm profile", async () => {
   fetchMock.mockResolvedValue(
     Response.json({
@@ -876,6 +950,7 @@ it("accepts only a bulk receipt matching the submitted farm, key and count", asy
   );
   await expect(postFarmBulkSupply(farmId, intent)).resolves.toMatchObject(result);
   expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(intent);
+  expect(new Headers(fetchMock.mock.calls[0][1].headers).get("X-NFV-Commerce-Contract")).toBe("1");
   fetchMock.mockResolvedValueOnce(
     Response.json({ data: result, meta: { idempotent_replay: true, action_receipt } }),
   );

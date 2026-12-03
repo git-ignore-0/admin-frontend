@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import type { ApiEnvelope } from "@/lib/client-api";
 import { isProtectedDataError, isRequestCanceled } from "@/lib/client-error";
 import {
@@ -13,39 +14,68 @@ import {
 } from "@/lib/store-orders";
 import type { PaginationMeta, StoreOrder, StoreOrderSort, StorePaymentStatus } from "@/lib/types";
 
-type OrderPage = ApiEnvelope<StoreOrder[], PaginationMeta> & { receivedAt: number };
+type OrderPage = ApiEnvelope<StoreOrder[], PaginationMeta> & {
+  receivedAt: number;
+  userId?: string;
+};
 const MAX_CACHED_PAGES = 24;
 
 /** Cache belongs to this mounted list; explicit reload invalidates every tab. */
 export function useStoreOrderList({
+  userId,
+  enabled,
+  retire,
+  page,
+  onPage,
+  isCurrentLocation,
   search,
   sort,
   status,
   paymentStatus,
   getErrorMessage,
 }: {
+  userId?: string;
+  enabled: boolean;
+  retire: boolean;
+  page: number;
+  onPage: (page: number) => void;
+  isCurrentLocation: () => boolean;
   search: string;
   sort: StoreOrderSort;
   status: StoreOrderDisplayStatus | "";
   paymentStatus: StorePaymentStatus | "";
   getErrorMessage: (error: unknown) => string;
 }) {
-  const [page, setPage] = useState(1);
+  const isSessionCurrent = useIsAdminQueryScopeCurrent();
   const [cache, setCache] = useState<Map<string, OrderPage>>(() => new Map());
   const [failure, setFailure] = useState<{ key?: string; message: string } | null>(null);
   const [refreshKey, setRefreshKey] = useState<string | null>(null);
   const requestId = useRef(0);
   const expiredReloads = useRef(new Set<string>());
   const denied = failure !== null && failure.key === undefined;
-  const key = JSON.stringify([search, sort, status, paymentStatus, page]);
+  const key = JSON.stringify([userId, search, sort, status, paymentStatus, page]);
+  const activeKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeKey.current = enabled ? key : null;
+    return () => {
+      activeKey.current = null;
+    };
+  }, [enabled, key]);
+  useEffect(() => {
+    if (!retire) return;
+    setCache(new Map());
+    setRefreshKey(null);
+    expiredReloads.current.clear();
+  }, [retire]);
   const failedCurrentPage = failure?.key === key;
-  const allKey = JSON.stringify([search, sort, "", "", 1]);
+  const allKey = JSON.stringify([userId, search, sort, "", "", 1]);
   const payload = useMemo(() => {
     const exact = cache.get(key);
     if (exact) return exact;
     const all = cache.get(allKey);
     // A partial server page must never be mistaken for the whole collection.
     if (
+      userId !== undefined ||
       (!status && !paymentStatus) ||
       !all?.meta ||
       all.meta.page !== 1 ||
@@ -64,33 +94,39 @@ export function useStoreOrderList({
       meta: { page, page_size: pageSize, total: filtered.length },
       receivedAt: all.receivedAt,
     };
-  }, [cache, key, allKey, status, paymentStatus, page]);
+  }, [cache, key, allKey, status, paymentStatus, page, userId]);
 
   useEffect(() => {
     const current = ++requestId.current;
     const controller = new AbortController();
+    const isCurrent = () =>
+      current === requestId.current &&
+      activeKey.current === key &&
+      isSessionCurrent() &&
+      isCurrentLocation();
     async function loadPage() {
       try {
         const next = await listStoreOrders(
-          { page, search, sort, paymentStatus, ...storeOrderStatusQuery(status) },
+          { userId, page, search, sort, paymentStatus, ...storeOrderStatusQuery(status) },
           controller.signal,
         );
-        if (current !== requestId.current) return;
+        if (!isCurrent()) return;
+        const pageResult = { ...next, receivedAt: performance.now(), userId };
         if (next.meta) {
           const lastPage = Math.max(1, Math.ceil(next.meta.total / next.meta.page_size));
           if (page > lastPage) {
             // Orders can leave a filtered list while another admin is viewing it.
             // Drop older pages too, then fetch the last remaining valid page.
-            setCache(new Map());
+            setCache(new Map([[key, pageResult]]));
             setFailure(null);
-            setPage(lastPage);
+            onPage(lastPage);
             return;
           }
         }
         setCache((previous) => {
           const pages = new Map(previous);
           pages.delete(key);
-          pages.set(key, { ...next, receivedAt: performance.now() });
+          pages.set(key, pageResult);
           if (pages.size > MAX_CACHED_PAGES) {
             const oldest = pages.keys().next().value;
             if (oldest !== undefined) pages.delete(oldest);
@@ -99,21 +135,27 @@ export function useStoreOrderList({
         });
         setFailure(null);
       } catch (error) {
-        if (current !== requestId.current || isRequestCanceled(error, controller.signal)) return;
+        if (!isCurrent() || isRequestCanceled(error, controller.signal)) return;
         const message = getErrorMessage(error);
         if (isProtectedDataError(error)) {
           setCache(new Map());
           expiredReloads.current.clear();
           setFailure({ message });
         } else {
-          setFailure({ key, message });
+          // A failed retry does not restore access denied by an earlier read.
+          setFailure({ key: denied ? undefined : key, message });
         }
       } finally {
-        // Publish the response and end its refresh in the same update.
-        if (current === requestId.current) setRefreshKey(null);
+        if (current === requestId.current && isSessionCurrent()) {
+          setRefreshKey((value) => (value === key ? null : value));
+        }
       }
     }
-    if (!denied && ((!payload && !failedCurrentPage) || refreshKey === key)) {
+    if (
+      enabled &&
+      isCurrentLocation() &&
+      (refreshKey === key || (!denied && !payload && !failedCurrentPage))
+    ) {
       void loadPage();
     }
     return () => {
@@ -122,40 +164,52 @@ export function useStoreOrderList({
     };
   }, [
     denied,
+    enabled,
     failedCurrentPage,
     getErrorMessage,
+    isCurrentLocation,
+    isSessionCurrent,
     key,
+    onPage,
     page,
     payload,
     search,
     sort,
     status,
     paymentStatus,
+    userId,
     refreshKey,
   ]);
 
   const reload = useCallback(() => {
+    if (!enabled || !isSessionCurrent() || !isCurrentLocation()) return;
     setCache(payload ? new Map([[key, payload]]) : new Map());
-    setFailure(null);
+    if (!denied) setFailure(null);
     setRefreshKey(key);
-  }, [key, payload]);
+  }, [denied, enabled, isCurrentLocation, isSessionCurrent, key, payload]);
   useEffect(() => {
+    if (!enabled) return;
     const now = performance.now();
     // Cached waiting orders may expire into the currently empty cancelled tab.
     // Observe every known page, not only its visible filtered projection.
-    const due = [...cache.values()].flatMap((cached) =>
-      cached.data
-        .filter(
-          (order) =>
-            storeOrderHasDeadline(order) &&
-            !expiredReloads.current.has(`${order.id}:${order.expires_at}`),
-        )
-        .map((order) => ({ order, delay: storeDeadlineRemainingMs(order, cached.receivedAt, now) }))
-        .filter(
-          (item): item is { order: StoreOrder; delay: number } =>
-            item.delay !== null && Number.isFinite(item.delay),
-        ),
-    );
+    const due = [...cache.values()]
+      .filter((cached) => cached.userId === userId)
+      .flatMap((cached) =>
+        cached.data
+          .filter(
+            (order) =>
+              storeOrderHasDeadline(order) &&
+              !expiredReloads.current.has(`${order.id}:${order.expires_at}`),
+          )
+          .map((order) => ({
+            order,
+            delay: storeDeadlineRemainingMs(order, cached.receivedAt, now),
+          }))
+          .filter(
+            (item): item is { order: StoreOrder; delay: number } =>
+              item.delay !== null && Number.isFinite(item.delay),
+          ),
+      );
     if (!due.length) return;
     const first = Math.min(...due.map((item) => item.delay));
     const timer = window.setTimeout(() => {
@@ -167,16 +221,15 @@ export function useStoreOrderList({
       reload();
     }, first);
     return () => window.clearTimeout(timer);
-  }, [cache, reload]);
+  }, [cache, enabled, reload, userId]);
 
   const error = denied || failure?.key === key ? (failure?.message ?? "") : "";
   return {
-    items: denied ? null : (payload?.data ?? null),
-    meta: denied ? null : (payload?.meta ?? null),
-    loading: refreshKey === key || (!payload && !error),
-    error,
-    page,
-    setPage,
+    items: !enabled || denied ? null : (payload?.data ?? null),
+    meta: !enabled || denied ? null : (payload?.meta ?? null),
+    loading: enabled && (refreshKey === key || (!payload && !error)),
+    error: enabled ? error : "",
+    accessDenied: denied,
     reload,
   };
 }

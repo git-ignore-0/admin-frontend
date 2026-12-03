@@ -17,7 +17,7 @@ import {
   Title,
 } from "@mantine/core";
 
-import { DataState, FormInput, Section } from "@/components/nfv-controls";
+import { DataState, Section } from "@/components/nfv-controls";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import styles from "./membership-catalog-editors.module.css";
 
@@ -25,6 +25,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import {
   MembershipPaymentPlanManager,
   paymentPlanDisplayName,
@@ -55,8 +57,6 @@ import {
   parsePositiveDecimal,
   parsePositiveBigInteger,
   parsePositiveInteger,
-  sanitizeDecimalInput,
-  sanitizeIntegerInput,
 } from "@/lib/numeric-input";
 import type { MembershipPackage, MembershipProduct, PaginationMeta } from "@/lib/types";
 
@@ -251,13 +251,13 @@ export function MembershipProductEditor({ productId }: { productId?: string }) {
         description={t.membershipCatalog.unitHelp}
       >
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-          <TextInput
+          <AdminQuantityInput
             disabled={busy}
             error={unitSizeError && <span role="alert">{unitSizeError}</span>}
-            inputMode="decimal"
+            decimalSeparator="."
             label={t.membershipCatalog.unitSize}
-            onChange={(event) => {
-              update("unitSize", sanitizeDecimalInput(event.currentTarget.value));
+            onValueChange={(value) => {
+              update("unitSize", value);
               setUnitSizeError("");
             }}
             required
@@ -368,7 +368,6 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [focusedPrice, setFocusedPrice] = useState<number | null>(null);
   const [inputErrors, setInputErrors] = useState<PackageInputErrors>({
     priceOptions: {},
     quotaUnits: {},
@@ -695,7 +694,7 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                   const durationError = inputErrors.priceOptions[index]?.duration;
                   const monthlyPriceError = inputErrors.priceOptions[index]?.monthlyPrice;
                   const durationErrorId = `price-option-${option.id ?? index}-duration-error`;
-                  const monthlyPriceErrorId = `price-option-${option.id ?? index}-monthly-price-error`;
+                  const monthlyPriceId = `price-option-${option.id ?? index}-monthly-price`;
                   const removePriceOptionLabel = t.membershipCatalog.removePriceOption.replace(
                     "{number}",
                     String(index + 1),
@@ -715,17 +714,17 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                       <div className={`price-option-grid ${styles.priceGrid}`}>
                         <label className="field price-option-duration-field">
                           <span>{t.membershipCatalog.duration} *</span>
-                          <FormInput
-                            aria-describedby={durationError ? durationErrorId : undefined}
-                            aria-invalid={Boolean(durationError)}
-                            className="price-option-duration-input"
-                            inputMode="numeric"
-                            onChange={(event) =>
-                              updatePriceOption(index, {
-                                durationMonths: sanitizeIntegerInput(event.target.value),
-                              })
+                          <AdminQuantityInput
+                            error={Boolean(durationError)}
+                            attributes={{
+                              input: {
+                                "aria-describedby": durationError ? durationErrorId : undefined,
+                              },
+                            }}
+                            classNames={{ input: "price-option-duration-input" }}
+                            onValueChange={(durationMonths) =>
+                              updatePriceOption(index, { durationMonths })
                             }
-                            type="text"
                             value={option.durationMonths}
                           />
                           {durationError && (
@@ -734,34 +733,22 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                             </small>
                           )}
                         </label>
-                        <label className="field price-option-monthly-price-field">
-                          <span>{t.membershipCatalog.monthlyPrice} *</span>
-                          <FormInput
-                            aria-describedby={monthlyPriceError ? monthlyPriceErrorId : undefined}
-                            aria-invalid={Boolean(monthlyPriceError)}
-                            className="price-option-monthly-price-input"
-                            inputMode="numeric"
+                        <div className="field price-option-monthly-price-field">
+                          <label htmlFor={monthlyPriceId}>
+                            {t.membershipCatalog.monthlyPrice} *
+                          </label>
+                          <AdminMoneyInput
+                            id={monthlyPriceId}
+                            error={monthlyPriceError}
+                            errorProps={{ role: "alert" }}
+                            classNames={{ input: "price-option-monthly-price-input" }}
                             maxLength={19}
-                            onBlur={() => setFocusedPrice(null)}
-                            onChange={(event) =>
-                              updatePriceOption(index, {
-                                monthlyPriceVnd: sanitizeIntegerInput(event.target.value),
-                              })
+                            onValueChange={(monthlyPriceVnd) =>
+                              updatePriceOption(index, { monthlyPriceVnd })
                             }
-                            onFocus={() => setFocusedPrice(index)}
-                            type="text"
-                            value={
-                              focusedPrice === index || !option.monthlyPriceVnd
-                                ? option.monthlyPriceVnd
-                                : formatMembershipMoney(option.monthlyPriceVnd, locale)
-                            }
+                            value={option.monthlyPriceVnd}
                           />
-                          {monthlyPriceError && (
-                            <small className="field-error" id={monthlyPriceErrorId} role="alert">
-                              {monthlyPriceError}
-                            </small>
-                          )}
-                        </label>
+                        </div>
                         <div className="field price-total-preview">
                           <span>{t.membershipCatalog.totalPreview}</span>
                           <output>
@@ -892,7 +879,7 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                   />
                 </Grid.Col>
                 <Grid.Col span={{ base: 12, sm: 4 }}>
-                  <TextInput
+                  <AdminQuantityInput
                     aria-label={`${t.membershipCatalog.quotaUnits} ${index + 1}`}
                     disabled={busy}
                     error={
@@ -900,12 +887,9 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                         <span role="alert">{inputErrors.quotaUnits[index]}</span>
                       )
                     }
-                    inputMode="numeric"
                     label={t.membershipCatalog.quotaUnits}
-                    onChange={(event) => {
-                      updateLine(index, {
-                        quotaUnits: sanitizeIntegerInput(event.currentTarget.value),
-                      });
+                    onValueChange={(quotaUnits) => {
+                      updateLine(index, { quotaUnits });
                       setInputErrors((current) => ({
                         ...current,
                         quotaUnits: { ...current.quotaUnits, [index]: "" },
