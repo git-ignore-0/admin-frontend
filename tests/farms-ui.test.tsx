@@ -838,7 +838,13 @@ it("selects a date from the Foundation calendar and closes an open calendar duri
     "farm-1",
     "product-1",
     "batch-1",
-    { start_date: "2026-10-26", end_date: "2026-11-04", quantity_units: 10, version: 1 },
+    {
+      start_date: "2026-10-26",
+      end_date: "2026-11-04",
+      quantity_units: 10,
+      sale_mode: "unit",
+      version: 1,
+    },
     expect.objectContaining({ id: "link-1", version: 2 }),
   );
   await act(async () => pending.resolve(liveBatch));

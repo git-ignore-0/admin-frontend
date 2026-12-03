@@ -615,7 +615,7 @@ describe("User-backed CSA operations", () => {
     expect(await screen.findByText(membership.package_name)).toBeVisible();
     const history = screen.getByRole("button", { name: "Membership history" });
     fireEvent.click(history);
-    expect(await screen.findByText("Earlier season")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("Earlier season")).toBeVisible());
 
     const read = envelope.getMockImplementation()!;
     envelope.mockImplementation(async (path, init) => {
@@ -1223,8 +1223,8 @@ describe("CSA package assignment", () => {
     const firstOption = screen.getByRole("radio", { name: /First active package.*3 months/ });
     const longerOption = screen.getByRole("radio", { name: /First active package.*6 months/ });
     const secondOption = screen.getByRole("radio", { name: /Second active package/ });
-    expect(firstOption).toHaveValue(firstActiveOption.id);
-    expect(secondOption).toHaveValue(secondActiveOption.id);
+    expect(firstOption).toHaveAttribute("value", firstActiveOption.id);
+    expect(secondOption).toHaveAttribute("value", secondActiveOption.id);
     expect(screen.getAllByRole("radio")).toHaveLength(3);
     fireEvent.click(firstOption);
     expect(firstOption).toBeChecked();
