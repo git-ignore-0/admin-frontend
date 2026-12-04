@@ -9,6 +9,7 @@ export const farmDetailTabs = ["products", "information"] as const;
 export type FarmDetailTab = (typeof farmDetailTabs)[number];
 export type FarmSupplyContext = {
   search: string;
+  categoryId?: string;
   status: FarmSupplyFilter;
   page: number;
 };
@@ -51,8 +52,10 @@ export function normalizeFarmSupplySearch(value: string) {
 
 export function readFarmSupplyContext(search: SearchReader | null): FarmSupplyContext {
   const status = search?.get("supply_status");
+  const category = search?.get("supply_category");
   return {
     search: normalizeFarmSupplySearch(search?.get("supply_search") ?? ""),
+    ...(category && UUID_PATH_SEGMENT.test(category) ? { categoryId: category.toLowerCase() } : {}),
     status: status === "removed" || status === "all" ? status : "supplying",
     page: readPage(search?.get("supply_page")),
   };
@@ -89,6 +92,8 @@ export function farmHref(search: SearchReader | null, destination: FarmDestinati
   if (id && mode !== "new") {
     const sourceFilters = supply ?? readFarmSupplyContext(search);
     if (sourceFilters.search) query.set("supply_search", sourceFilters.search);
+    if (sourceFilters.categoryId && UUID_PATH_SEGMENT.test(sourceFilters.categoryId))
+      query.set("supply_category", sourceFilters.categoryId.toLowerCase());
     if (sourceFilters.status !== "supplying") query.set("supply_status", sourceFilters.status);
     if (sourceFilters.page > 1) query.set("supply_page", String(sourceFilters.page));
     if (bulk && supplyProductId && UUID_PATH_SEGMENT.test(supplyProductId))

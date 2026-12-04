@@ -1,10 +1,18 @@
 import { notifyManager, queryOptions, type QueryClient } from "@tanstack/react-query";
+import { listStoreCategories } from "@/lib/commerce-api";
 import { invalidateFarmDetail } from "@/lib/farm-detail-snapshot";
 import { farmListKey, farmSupplyKey } from "@/lib/farm-query";
 import { getFarmProduct, listFarmStockBatches } from "@/lib/farms-api";
 import type { FarmBatchScope, FarmProduct, StockBatchStatus } from "@/lib/types";
 
 export type FarmBatchFilter = { scope: FarmBatchScope; status?: StockBatchStatus; page: number };
+
+export function farmProductCategoriesQuery(farmId: string) {
+  return queryOptions({
+    queryKey: [...farmSupplyKey(farmId), "product-categories"],
+    queryFn: ({ signal }) => listStoreCategories(undefined, signal),
+  });
+}
 
 export function farmSourceQuery(farmId: string, productId: string) {
   return queryOptions({

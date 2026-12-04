@@ -3,6 +3,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useEffect, useSyncExternalStore } from "react";
 import { deferred } from "@/tests/deferred";
+import { selectOption } from "@/tests/select-option";
 
 import { FarmList } from "@/components/farm-list";
 import { FarmEditor } from "@/components/farm-editor";
@@ -33,8 +34,11 @@ import type {
   Farm,
   FarmProduct,
   FarmProductDetail,
+  FarmProductListItem,
   FarmStockBatch,
+  LinkableFarmProduct,
   MediaAsset,
+  StoreCategory,
   TrackerFarm,
 } from "@/lib/types";
 
@@ -57,6 +61,7 @@ const mocks = vi.hoisted(() => ({
   updateBatch: vi.fn(),
   cancelBatch: vi.fn(),
   productDetail: vi.fn(),
+  categories: vi.fn(),
   available: vi.fn(),
   removeFarm: vi.fn(),
   tracker: vi.fn(),
@@ -73,7 +78,10 @@ vi.mock("@/lib/farm-supply-request-api", () => ({
   farmerLink: mocks.farmerLink,
 }));
 
-vi.mock("@/lib/commerce-api", () => ({ getStoreProduct: mocks.productDetail }));
+vi.mock("@/lib/commerce-api", () => ({
+  getStoreProduct: mocks.productDetail,
+  listStoreCategories: mocks.categories,
+}));
 vi.mock("@/lib/farms-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/farms-api")>()),
   listFarms: mocks.list,
@@ -163,17 +171,61 @@ const product: AvailableFarmProduct = {
   unit_label_vi: "g",
   unit_label_en: "g",
 };
-const unlinkedProduct = { ...product, link_state: "unlinked" as const, removed_source: null };
-const removedPickerProduct = {
+const greensCategoryId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const fruitCategoryId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const categoryRoot: StoreCategory = {
+  id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  parent_id: null,
+  slug: "produce",
+  sort_order: 0,
+  is_active: true,
+  depth: 1,
+  has_children: true,
+  product_count: 0,
+  translations: [
+    { locale: "vi", name: "Nông sản", description: "" },
+    { locale: "en", name: "Produce", description: "" },
+  ],
+  created_at: "2026-10-26T00:00:00Z",
+  updated_at: "2026-10-26T00:00:00Z",
+};
+const pickerCategories: StoreCategory[] = [
+  categoryRoot,
+  ...[
+    { id: greensCategoryId, slug: "greens", nameVi: "Rau lá", nameEn: "Greens" },
+    { id: fruitCategoryId, slug: "fruit", nameVi: "Trái cây", nameEn: "Fruit" },
+  ].map(({ id, slug, nameVi, nameEn }) => ({
+    ...categoryRoot,
+    id,
+    slug,
+    parent_id: categoryRoot.id,
+    depth: 2,
+    has_children: false,
+    product_count: 1,
+    translations: [
+      { locale: "vi" as const, name: nameVi, description: "" },
+      { locale: "en" as const, name: nameEn, description: "" },
+    ],
+  })),
+];
+const unlinkedProduct: LinkableFarmProduct = {
+  ...product,
+  link_state: "unlinked",
+  removed_source: null,
+  primary_image: null,
+};
+const removedPickerProduct: LinkableFarmProduct = {
   ...product,
   id: "product-2",
   sku: "RAU-02",
   name_vi: "Cải ngọt",
   name_en: "Choy sum",
-  link_state: "removed" as const,
+  link_state: "removed",
   removed_source: { id: "source-2", version: 4, supply_generation: 2 },
+  primary_image: null,
 };
-const linkedProduct: FarmProduct = {
+const linkedProduct: FarmProductListItem = {
+  primary_image: null,
   sale_mode: "unit",
   id: "link-1",
   farm_id: "farm-1",
@@ -291,6 +343,7 @@ beforeEach(() => {
     data: [unlinkedProduct],
     meta: { page: 1, page_size: 30, total: 1 },
   });
+  mocks.categories.mockResolvedValue(pickerCategories);
   mocks.batches.mockResolvedValue({ data: [], meta: { page: 1, page_size: 20, total: 0 } });
   mocks.productDetail.mockImplementation(async (id: string) => ({
     id,
@@ -991,11 +1044,153 @@ it("opens the shared supply flow from an eligible source without opening a separ
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
+it("shows the linked-product thumbnail and keeps category filters in source links", async () => {
+  const image: MediaAsset = {
+    id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    url: "http://localhost:3000/media/products/greens.webp",
+    width: 240,
+    height: 160,
+    variants: [],
+  };
+  setRoute("/farms/farm-1?search=Hue&page=2&supply_search=rau&supply_page=2");
+  mocks.linked.mockImplementation((_id, { page, category_id }) =>
+    Promise.resolve(
+      linkedResult([{ ...linkedProduct, primary_image: image }], page, category_id ? 1 : 21),
+    ),
+  );
+  view(<FarmProducts farm={farm} />);
+  const link = await screen.findByRole("link", { name: "Rau muống" });
+  expect(within(link.closest("tr")!).getByRole("presentation")).toHaveAttribute("src", image.url);
+  expect(mocks.categories).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  const control = await screen.findByRole("combobox", { name: "Danh mục" });
+  await waitFor(() => expect(control).toBeEnabled());
+  selectOption(control, greensCategoryId);
+  expect(await screen.findByText("1 kết quả")).toBeVisible();
+  expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  expect(mocks.linked).toHaveBeenLastCalledWith(
+    farm.id,
+    { page: 1, search: "rau", supplyStatus: "supplying", category_id: greensCategoryId },
+    expect.any(AbortSignal),
+  );
+  expect(screen.getByRole("link", { name: "Rau muống" })).toHaveAttribute(
+    "href",
+    `/farms/farm-1/products/product-1?search=Hue&page=2&supply_search=rau&supply_category=${greensCategoryId}`,
+  );
+  expect(screen.getByRole("button", { name: "Xóa tìm kiếm" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  await waitFor(() =>
+    expect(mocks.linked).toHaveBeenLastCalledWith(
+      farm.id,
+      { page: 1, search: "rau", supplyStatus: "supplying" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(screen.getByRole("searchbox")).toHaveValue("rau");
+  expect(mocks.productDetail).not.toHaveBeenCalled();
+});
+
+it("clears the removal selection when the linked-product category changes", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  view(<FarmProducts farm={farm} />);
+  const checkbox = await screen.findByRole("checkbox", { name: /Rau muống/ });
+  fireEvent.click(checkbox);
+  expect(screen.getByRole("button", { name: "Gỡ sản phẩm (1)" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  const control = await screen.findByRole("combobox", { name: "Danh mục" });
+  await waitFor(() => expect(control).toBeEnabled());
+  selectOption(control, greensCategoryId);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: /Rau muống/ })).toBeEnabled());
+  expect(screen.getByRole("checkbox", { name: /Rau muống/ })).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Gỡ sản phẩm" })).toBeDisabled();
+  expect(mocks.bulkRemove).not.toHaveBeenCalled();
+});
+
+it("shares an in-flight category read between the Farm list and Add picker", async () => {
+  const categories = deferred<StoreCategory[]>();
+  mocks.categories.mockReturnValueOnce(categories.promise);
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  view(<FarmDetail farmId={farm.id} />);
+  await screen.findByRole("link", { name: "Rau muống" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  await waitFor(() => expect(mocks.categories).toHaveBeenCalledOnce());
+  const control = await screen.findByRole("combobox", { name: "Danh mục" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  await waitFor(() => expect(control).not.toBeInTheDocument());
+  await openAdd();
+  await act(async () => categories.resolve(pickerCategories));
+  expect(await openProductCategoryFilter()).toBeEnabled();
+  expect(mocks.categories).toHaveBeenCalledOnce();
+});
+
+it("reuses completed category data when opening and reopening the Add picker", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  view(<FarmProducts farm={farm} />);
+  await screen.findByRole("link", { name: "Rau muống" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  const control = await screen.findByRole("combobox", { name: "Danh mục" });
+  await waitFor(() => expect(control).toBeEnabled());
+  expect(mocks.categories).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  await waitFor(() => expect(control).not.toBeInTheDocument());
+
+  const dialog = await openAdd();
+  const pickerControl = await openProductCategoryFilter();
+  fireEvent.click(pickerControl);
+  expect(await screen.findByRole("option", { name: "Nông sản → Rau lá" })).toBeVisible();
+  expect(mocks.categories).toHaveBeenCalledOnce();
+  fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Thêm sản phẩm" })).not.toBeInTheDocument(),
+  );
+  await openAdd();
+  expect(await openProductCategoryFilter()).toBeEnabled();
+  expect(mocks.categories).toHaveBeenCalledOnce();
+});
+
+it("keeps linked products visible while retrying a category read failure", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  mocks.categories.mockRejectedValueOnce(new Error("network_error"));
+  view(<FarmProducts farm={farm} />);
+  await screen.findByRole("link", { name: "Rau muống" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Danh mục:");
+  expect(screen.getByRole("link", { name: "Rau muống" })).toBeVisible();
+  const control = screen.getByRole("combobox", { name: "Danh mục" });
+  expect(control).toBeDisabled();
+  fireEvent.click(within(alert).getByRole("button", { name: "Thử lại" }));
+  await waitFor(() => expect(control).toBeEnabled());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("withdraws the Farm product list if the category request loses access", async () => {
+  const categories = deferred<StoreCategory[]>();
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  mocks.categories.mockReturnValueOnce(categories.promise);
+  view(<FarmDetail farmId={farm.id} />);
+  await screen.findByRole("link", { name: "Rau muống" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  await waitFor(() => expect(mocks.categories).toHaveBeenCalledOnce());
+  await act(async () => categories.reject(fail("forbidden", 403)));
+  await waitFor(() =>
+    expect(screen.queryByRole("link", { name: "Rau muống" })).not.toBeInTheDocument(),
+  );
+  expect(screen.queryByRole("button", { name: "Thêm sản phẩm" })).not.toBeInTheDocument();
+  expect(mocks.bulkRemove).not.toHaveBeenCalled();
+});
+
 it("searches linked Farm products on the server without fetching each Product detail", async () => {
   mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
   view(<FarmProducts farm={farm} />);
   expect(await screen.findByRole("link", { name: "Rau muống" })).toBeVisible();
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "rau" } });
+  const searchbox = screen.getByRole("searchbox");
+  fireEvent.change(searchbox, { target: { value: "rau" } });
+  fireEvent.click(screen.getByRole("button", { name: "Xóa tìm kiếm" }));
+  expect(searchbox).toHaveValue("");
+  expect(mocks.linked).toHaveBeenCalledOnce();
+  expect(mocks.push).not.toHaveBeenCalled();
+  fireEvent.change(searchbox, { target: { value: "rau" } });
   fireEvent.click(screen.getByRole("button", { name: "Tìm kiếm" }));
   await waitFor(() =>
     expect(mocks.linked).toHaveBeenCalledWith(
@@ -2193,7 +2388,7 @@ it("refreshes supply eligibility and the picker cache after removing the last el
     </>,
   );
   const supplyKey = farmSupplyKey(farm.id);
-  const pickerKey = [...supplyKey, "available", "", 1];
+  const pickerKey = [...supplyKey, "available", "", "", 1];
   const eligibleKey = [...supplyKey, "eligible", "supplying", "active", "", 1];
   client.setQueryData(pickerKey, linkedResult([]));
   client.setQueryData(eligibleKey, linkedResult([linkedProduct]));
@@ -2219,6 +2414,222 @@ async function openAdd() {
   await dialog.findByRole("checkbox", { name: /Rau muống/ });
   return dialog;
 }
+
+async function openProductCategoryFilter() {
+  const dialog = within(screen.getByRole("dialog", { name: "Thêm sản phẩm" }));
+  fireEvent.click(dialog.getByRole("button", { name: /^Bộ lọc/ }));
+  const control = await screen.findByRole("combobox", { name: "Danh mục" });
+  await waitFor(() => expect(control).toBeEnabled());
+  return control;
+}
+
+it("shows product thumbnails in the Farm catalog and selection review without fetching Product details", async () => {
+  const primaryImage: MediaAsset = {
+    id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    url: "http://localhost:3000/media/products/spinach.webp",
+    width: 600,
+    height: 400,
+    variants: [
+      { url: "http://localhost:3000/media/products/spinach-small.webp", width: 120, height: 80 },
+    ],
+  };
+  mocks.available.mockResolvedValue({
+    data: [{ ...unlinkedProduct, primary_image: primaryImage }, removedPickerProduct],
+    meta: { page: 1, page_size: 30, total: 2 },
+  });
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  expect(
+    within(dialog.getByRole("row", { name: /Rau muống/ })).getByRole("presentation"),
+  ).toHaveAttribute("src", "http://localhost:3000/media/products/spinach-small.webp");
+  expect(
+    within(dialog.getByRole("row", { name: /Cải ngọt/ })).queryByRole("presentation"),
+  ).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /trang hiện tại/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Đã chọn 2 sản phẩm" }));
+  expect(dialog.getByRole("presentation")).toHaveAttribute(
+    "src",
+    "http://localhost:3000/media/products/spinach-small.webp",
+  );
+  expect(dialog.getByRole("checkbox", { name: /Cải ngọt/ })).toBeChecked();
+  expect(mocks.productDetail).not.toHaveBeenCalled();
+});
+
+it("keeps chosen products and removed revisions when the category hides them", async () => {
+  mocks.available.mockImplementation((_id, { category_id }) =>
+    Promise.resolve({
+      data: category_id ? [removedPickerProduct] : [unlinkedProduct, removedPickerProduct],
+      meta: { page: 1, page_size: 30, total: category_id ? 1 : 2 },
+    }),
+  );
+  mocks.add.mockResolvedValue({ farm_id: farm.id, created_count: 2, idempotent_replay: false });
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Rau muống/ }));
+  selectOption(await openProductCategoryFilter(), greensCategoryId);
+  await dialog.findByRole("checkbox", { name: /Cải ngọt/ });
+  expect(dialog.queryByRole("checkbox", { name: /Rau muống/ })).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: /^Bộ lọc/ }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Cải ngọt/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Đã chọn 2 sản phẩm" }));
+  expect(dialog.getByRole("checkbox", { name: /Rau muống/ })).toBeChecked();
+  expect(dialog.getByRole("checkbox", { name: /Rau muống/ })).not.toHaveAttribute("aria-invalid");
+  expect(dialog.getByRole("checkbox", { name: /Cải ngọt/ })).toBeChecked();
+  expect(dialog.getByRole("button", { name: "Thêm sản phẩm" })).toBeEnabled();
+  fireEvent.click(dialog.getByRole("button", { name: "Quay lại danh sách sản phẩm" }));
+  expect(await openProductCategoryFilter()).toHaveValue("Nông sản → Rau lá");
+  fireEvent.click(dialog.getByRole("button", { name: /^Bộ lọc/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Thêm sản phẩm" }));
+  await waitFor(() =>
+    expect(mocks.add).toHaveBeenCalledExactlyOnceWith(farm.id, {
+      idempotency_key: expect.any(String),
+      items: [
+        { product_id: unlinkedProduct.id, expected_source: null },
+        {
+          product_id: removedPickerProduct.id,
+          expected_source: { id: "source-2", version: 4 },
+        },
+      ],
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("resets category changes to page one and clears only the category while preserving search", async () => {
+  mocks.available.mockImplementation((_id, { page, category_id }) =>
+    Promise.resolve({
+      data: category_id || page === 2 ? [removedPickerProduct] : [unlinkedProduct],
+      meta: { page, page_size: 30, total: category_id ? 1 : 31 },
+    }),
+  );
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  const searchInput = dialog.getByRole("searchbox");
+  fireEvent.change(searchInput, { target: { value: "rau" } });
+  fireEvent.submit(searchInput.closest("form")!);
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Sau" })).toBeEnabled());
+  fireEvent.click(dialog.getByRole("button", { name: "Sau" }));
+  await dialog.findByRole("checkbox", { name: /Cải ngọt/ });
+  selectOption(await openProductCategoryFilter(), greensCategoryId);
+  await waitFor(() =>
+    expect(mocks.available).toHaveBeenLastCalledWith(
+      farm.id,
+      { page: 1, search: "rau", category_id: greensCategoryId },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(await dialog.findByText("1 kết quả")).toBeVisible();
+  expect(dialog.queryByRole("navigation")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  await waitFor(() =>
+    expect(mocks.available).toHaveBeenLastCalledWith(
+      farm.id,
+      { page: 1, search: "rau", category_id: undefined },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(searchInput).toHaveValue("rau");
+  expect(screen.getByRole("combobox", { name: "Danh mục" })).toHaveValue("Tất cả");
+});
+
+it("ignores a late response from a superseded Farm category", async () => {
+  const stale = deferred<ReturnType<typeof linkedResult<LinkableFarmProduct>>>();
+  mocks.available.mockImplementation((_id, { category_id }) => {
+    if (category_id === greensCategoryId) return stale.promise;
+    const rows = category_id === fruitCategoryId ? [removedPickerProduct] : [unlinkedProduct];
+    return Promise.resolve({ data: rows, meta: { page: 1, page_size: 30, total: 1 } });
+  });
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  const control = await openProductCategoryFilter();
+  selectOption(control, greensCategoryId);
+  selectOption(control, fruitCategoryId);
+  await dialog.findByRole("checkbox", { name: /Cải ngọt/ });
+  await act(async () =>
+    stale.resolve({
+      data: [unlinkedProduct],
+      meta: { page: 1, page_size: 30, total: 1 },
+    }),
+  );
+  expect(control).toHaveValue("Nông sản → Trái cây");
+  expect(dialog.queryByRole("checkbox", { name: /Rau muống/ })).not.toBeInTheDocument();
+  expect(dialog.getByRole("checkbox", { name: /Cải ngọt/ })).toBeEnabled();
+});
+
+it("disables the category selector during its initial load without blocking product selection", async () => {
+  const pending = deferred<StoreCategory[]>();
+  mocks.categories.mockReturnValueOnce(pending.promise);
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  fireEvent.click(dialog.getByRole("button", { name: "Bộ lọc" }));
+  const control = await screen.findByRole("combobox", { name: "Danh mục" });
+  expect(control).toBeDisabled();
+  expect(dialog.getByRole("checkbox", { name: /Rau muống/ })).toBeEnabled();
+  await act(async () => pending.resolve(pickerCategories));
+  await waitFor(() => expect(control).toBeEnabled());
+  selectOption(control, categoryRoot.id);
+  expect(control).toHaveValue("Nông sản");
+});
+
+it("retries a transient category failure while keeping the verified Farm catalog", async () => {
+  mocks.categories.mockRejectedValueOnce(new Error("network_error"));
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  const alert = await dialog.findByRole("alert");
+  expect(alert).toHaveTextContent("Danh mục:");
+  expect(dialog.getByRole("checkbox", { name: /Rau muống/ })).toBeEnabled();
+  fireEvent.click(dialog.getByRole("button", { name: "Bộ lọc" }));
+  const control = await screen.findByRole("combobox", { name: "Danh mục" });
+  expect(control).toBeDisabled();
+  fireEvent.click(within(alert).getByRole("button", { name: "Thử lại" }));
+  await waitFor(() => expect(control).toBeEnabled());
+  expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+  expect(mocks.categories).toHaveBeenCalledTimes(2);
+});
+
+it("withdraws the picker after its category request loses website-admin access", async () => {
+  const pending = deferred<StoreCategory[]>();
+  mocks.categories.mockReturnValueOnce(pending.promise);
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Rau muống/ }));
+  await act(async () => pending.reject(fail("forbidden", 403)));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Thêm sản phẩm" })).not.toBeInTheDocument(),
+  );
+  expect(screen.queryByText("Rau muống")).not.toBeInTheDocument();
+  expect(mocks.add).not.toHaveBeenCalled();
+});
+
+it("shows a filtered empty state when a category has no available products", async () => {
+  mocks.available.mockImplementation((_id, { category_id }) =>
+    Promise.resolve({
+      data: category_id ? [] : [unlinkedProduct],
+      meta: { page: 1, page_size: 30, total: category_id ? 0 : 1 },
+    }),
+  );
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  selectOption(await openProductCategoryFilter(), greensCategoryId);
+  expect(await dialog.findByText("Không có sản phẩm phù hợp.")).toBeVisible();
+  expect(dialog.queryByText("Không có sản phẩm để thêm.")).not.toBeInTheDocument();
+  expect(dialog.getByRole("button", { name: "Thêm sản phẩm" })).toBeDisabled();
+});
+
+it("updates category paths when the Admin language changes", async () => {
+  view(
+    <>
+      <LanguageSwitcher />
+      <FarmDetail farmId={farm.id} />
+    </>,
+  );
+  await openAdd();
+  const control = await openProductCategoryFilter();
+  selectOption(control, greensCategoryId);
+  expect(control).toHaveValue("Nông sản → Rau lá");
+  fireEvent.click(screen.getByRole("radio", { name: "EN" }));
+  expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("Produce → Greens");
+});
 
 it("selects multiple products across search and pagination and submits only one bulk linking intent", async () => {
   prepareInventory();
@@ -2274,7 +2685,7 @@ it("selects multiple products across search and pagination and submits only one 
   expect(await dialog.findByRole("checkbox", { name: /Cải bẹ/ })).not.toBeChecked();
   expect(mocks.available).toHaveBeenLastCalledWith(
     farm.id,
-    { page: 1, search: "Cải - #" },
+    { page: 1, search: "Cải - #", category_id: undefined },
     expect.any(AbortSignal),
   );
   expect(dialog.getByText("Đã chọn 2 sản phẩm")).toBeVisible();
@@ -2308,6 +2719,7 @@ it("selects multiple products across search and pagination and submits only one 
   expect(mocks.push).not.toHaveBeenCalled();
   expect(mocks.replace).not.toHaveBeenCalled();
   await waitFor(() => expect(mocks.linked).toHaveBeenCalledTimes(2));
+  expect(mocks.categories).toHaveBeenCalledOnce();
   expect(mocks.source).not.toHaveBeenCalled();
   expect(mocks.batches).not.toHaveBeenCalled();
 });
@@ -2916,7 +3328,7 @@ it.each(["removed", "all"])(
       "href",
       `/farms/farm-1/products/product-1?search=Hue&page=2&supply_status=${status}`,
     );
-    expect(screen.queryByRole("button", { name: "Bộ lọc" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bộ lọc" })).toBeVisible();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(mocks.linked).toHaveBeenCalledExactlyOnceWith(
       farm.id,

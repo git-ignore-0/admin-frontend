@@ -705,6 +705,8 @@ export type FarmProduct = {
   next_expiry_date: string | null;
 };
 
+export type FarmProductListItem = FarmProduct & { primary_image: MediaAsset | null };
+
 export type AvailableFarmProduct = Pick<
   FarmProduct,
   | "id"
@@ -717,14 +719,15 @@ export type AvailableFarmProduct = Pick<
   | "sale_mode"
 >;
 
-export type LinkableFarmProduct = AvailableFarmProduct &
-  (
-    | { link_state: "unlinked"; removed_source: null }
-    | {
-        link_state: "removed";
-        removed_source: Pick<FarmProduct, "id" | "version" | "supply_generation">;
-      }
-  );
+export type LinkableFarmProduct = AvailableFarmProduct & {
+  primary_image: MediaAsset | null;
+} & (
+  | { link_state: "unlinked"; removed_source: null }
+  | {
+      link_state: "removed";
+      removed_source: Pick<FarmProduct, "id" | "version" | "supply_generation">;
+    }
+);
 
 export type FarmSupplyShortfall = {
   required_units: number;

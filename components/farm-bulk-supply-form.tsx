@@ -56,7 +56,6 @@ const labels = {
     summary: "Supply summary",
     period: "Supply period",
     search: "Search products",
-    clearSearch: "Clear search",
     empty: "This farm has no products eligible for additional supply.",
     noResults: "No eligible products match your search.",
     available: "Remaining",
@@ -79,7 +78,6 @@ const labels = {
     summary: "Tổng hợp nguồn cung",
     period: "Thời gian cung cấp",
     search: "Tìm sản phẩm",
-    clearSearch: "Xóa tìm kiếm",
     empty: "Trang trại chưa có sản phẩm đủ điều kiện bổ sung nguồn cung.",
     noResults: "Không tìm thấy sản phẩm đủ điều kiện khớp với tìm kiếm.",
     available: "Còn lại",
@@ -478,7 +476,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
                 formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
                 onChange: setSearchText,
                 onSubmit: onSearch,
-                clearLabel: c.clearSearch,
+                clearLabel: t.common.clearSearch,
                 onClear: clearSearch,
               }}
             />
@@ -500,7 +498,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
                   action={
                     search && products?.length === 0 ? (
                       <Button variant="default" onClick={clearSearch}>
-                        {c.clearSearch}
+                        {t.common.clearSearch}
                       </Button>
                     ) : undefined
                   }

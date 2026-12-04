@@ -26,6 +26,10 @@ vi.mock("@/lib/farms-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/farms-api")>()),
   ...api,
 }));
+vi.mock("@/lib/commerce-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/commerce-api")>()),
+  listStoreCategories: vi.fn(async () => []),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => search,
@@ -91,6 +95,7 @@ const pickerProduct = {
   unit_label_en: source.unit_label_en,
   link_state: "unlinked",
   removed_source: null,
+  primary_image: null,
 };
 let client: QueryClient;
 let search: URLSearchParams | null;

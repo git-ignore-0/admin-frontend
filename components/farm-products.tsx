@@ -2,7 +2,7 @@
 
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { Box, Button, Checkbox, Divider, Group, Stack, Table, Text } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -11,6 +11,7 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { FarmProductBulkRemoveDialog } from "@/components/farm-product-bulk-remove-dialog";
 import { FarmProductPicker } from "@/components/farm-product-picker";
+import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
@@ -18,10 +19,19 @@ import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { ProductLifecycleStatus } from "@/components/product-lifecycle-status";
+import { ProductThumbnail } from "@/components/product-thumbnail";
+import { RecoveryAlert } from "@/components/recovery-alert";
 import { useToast } from "@/components/toast-provider";
-import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
+import { requestErrorMessage } from "@/lib/client-error";
 import { farmHref, normalizeFarmSupplySearch, readFarmSupplyContext } from "@/lib/farm-navigation";
-import { farmListCanShowData, farmSupplyKey, useFarmAccess } from "@/lib/farm-query";
+import {
+  farmAccessDenied,
+  farmListCanShowData,
+  farmSupplyKey,
+  retireFarmAccess,
+  useFarmAccess,
+} from "@/lib/farm-query";
+import { farmProductCategoriesQuery } from "@/lib/farm-supply-query";
 import { listFarmProducts } from "@/lib/farms-api";
 import { farmsCopy } from "@/lib/farms-copy";
 import { formatDecimalInput } from "@/lib/numeric-input";
@@ -57,28 +67,51 @@ export function FarmProducts({
   const router = useRouter();
   const params = useSearchParams();
   const currentSession = useIsAdminQueryScopeCurrent();
+  const client = useQueryClient();
   const access = useFarmAccess();
   const context = readFarmSupplyContext(params);
-  const { search, page } = context;
+  const { search, page, categoryId = "" } = context;
   const [draft, setDraft] = useState(search);
+  const [categoriesRequested, setCategoriesRequested] = useState(false);
   const [addOpen, setAddOpen] = useState<boolean>();
   const [selection, setSelection] = useState<RemovalSelection>();
   const [confirmation, setConfirmation] = useState<RemovalSelection>();
   const [dismissedIntent, setDismissedIntent] = useState<string>();
   const addButton = useRef<HTMLButtonElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
+  const linkWrite = useFarmProductLinkWrite(farm.id, undefined, onAccessLost);
+  const pickerOpen = isTabActive && (addOpen ?? linkWrite.unresolved);
+  const readsEnabled = isTabActive && !access.error && currentSession();
   const query = useQuery({
-    queryKey: [...farmSupplyKey(farm.id), "list", "supplying", search, page],
-    enabled: isTabActive && !access.error,
+    queryKey: [...farmSupplyKey(farm.id), "list", "supplying", search, categoryId, page],
+    enabled: readsEnabled,
     queryFn: ({ signal }) =>
-      listFarmProducts(farm.id, { search, supplyStatus: "supplying", page }, signal),
+      listFarmProducts(
+        farm.id,
+        {
+          search,
+          supplyStatus: "supplying",
+          page,
+          ...(categoryId ? { category_id: categoryId } : {}),
+        },
+        signal,
+      ),
   });
-  const accessLost = isProtectedDataError(query.error);
+  const categoriesQuery = useQuery({
+    ...farmProductCategoriesQuery(farm.id),
+    enabled: readsEnabled && (categoriesRequested || Boolean(categoryId)),
+  });
+  const denial = farmAccessDenied(query.error)
+    ? query.error
+    : farmAccessDenied(categoriesQuery.error)
+      ? categoriesQuery.error
+      : null;
+  const accessLost = Boolean(denial);
+  const categories = farmListCanShowData(categoriesQuery.error) ? (categoriesQuery.data ?? []) : [];
   const data = !access.error && farmListCanShowData(query.error) ? query.data : undefined;
   const initialLoading = !data && (query.isPending || query.isFetching);
   const showingError = Boolean(query.error && !query.isFetching);
   const lastPage = data ? Math.max(1, Math.ceil(data.meta.total / data.meta.page_size)) : page;
-  const linkWrite = useFarmProductLinkWrite(farm.id, undefined, onAccessLost);
   const removeWrite = useFarmProductBulkRemove(farm.id, onAccessLost);
   const { confirmedId, acknowledgeSuccess } = removeWrite;
   const supplyHref = (supply: SupplyContext) =>
@@ -86,7 +119,7 @@ export function FarmProducts({
   const lastHref =
     isTabActive && page > lastPage ? supplyHref({ ...context, page: lastPage }) : null;
   const rows = data?.data ?? [];
-  const scope = JSON.stringify([farm.id, access.revision, search, page]);
+  const scope = JSON.stringify([farm.id, access.revision, search, categoryId, page]);
   const selected =
     selection?.scope === scope
       ? selection.products.filter((product) => rows.some((row) => sameSource(row, product)))
@@ -116,8 +149,11 @@ export function FarmProducts({
     if (lastHref) router.replace(lastHref, { scroll: false });
   }, [lastHref, router]);
   useEffect(() => {
-    if (accessLost) onAccessLost?.(query.error);
-  }, [accessLost, onAccessLost, query.error]);
+    if (denial && currentSession()) {
+      retireFarmAccess(client, denial);
+      onAccessLost?.(denial);
+    }
+  }, [client, currentSession, denial, onAccessLost]);
   useEffect(() => {
     if (!isTabActive || accessLost || !confirmedId) return;
     const count = acknowledgeSuccess(confirmedId);
@@ -187,7 +223,7 @@ export function FarmProducts({
         </Table.Thead>
         <Table.Tbody>
           {initialLoading ? (
-            <TableSkeletonRows columns={4} height={36} />
+            <TableSkeletonRows columns={4} height={48} />
           ) : (
             rows.map((row) => {
               const name = locale === "vi" ? row.name_vi : row.name_en;
@@ -209,20 +245,23 @@ export function FarmProducts({
                     />
                   </Table.Td>
                   <Table.Td>
-                    <Stack gap={4} style={{ overflowWrap: "anywhere" }}>
-                      <DataListRecordLink
-                        component={AdminNavigationLink}
-                        href={farmHref(params, { id: farm.id, productId: row.product_id })}
-                      >
-                        {name}
-                      </DataListRecordLink>
-                      <Text c="dimmed" size="sm">
-                        {row.sku}
-                      </Text>
-                      {row.product_status !== "active" && (
-                        <ProductLifecycleStatus status={row.product_status} />
-                      )}
-                    </Stack>
+                    <Group gap="sm" wrap="nowrap" miw={0}>
+                      <ProductThumbnail image={row.primary_image} />
+                      <Stack gap={4} miw={0} style={{ overflowWrap: "anywhere" }}>
+                        <DataListRecordLink
+                          component={AdminNavigationLink}
+                          href={farmHref(params, { id: farm.id, productId: row.product_id })}
+                        >
+                          {name}
+                        </DataListRecordLink>
+                        <Text c="dimmed" size="sm">
+                          {row.sku}
+                        </Text>
+                        {row.product_status !== "active" && (
+                          <ProductLifecycleStatus status={row.product_status} />
+                        )}
+                      </Stack>
+                    </Group>
                   </Table.Td>
                   <Table.Td>
                     {formatDecimalInput(row.unit_size)}{" "}
@@ -259,8 +298,29 @@ export function FarmProducts({
             if (page === 1 && trimmed === search) void query.refetch({ cancelRefetch: false });
             else change({ search: trimmed });
           },
+          clearLabel: t.common.clearSearch,
+          onClear: () => {
+            setDraft("");
+            if (search) change({ search: "" });
+          },
+        }}
+        filterPopover={{
+          label: t.users.filter,
+          activeCount: categoryId ? 1 : 0,
+          onOpen: () => setCategoriesRequested(true),
           clearLabel: t.common.clearFilters,
-          onClear: () => change({ search: "" }),
+          clearDisabled: !categoryId,
+          onClear: () => change({ categoryId: undefined }),
+          children: (
+            <FarmProductCategoryFilter
+              categories={categories}
+              value={categoryId}
+              onChange={(value) => change({ categoryId: value || undefined })}
+              pending={categoriesQuery.isPending}
+              fetching={categoriesQuery.isFetching}
+              disabled={!categoriesQuery.isSuccess || categoriesQuery.isFetching}
+            />
+          ),
         }}
         refresh={{
           label: c.refreshSupply,
@@ -276,7 +336,10 @@ export function FarmProducts({
             <Button
               ref={addButton}
               variant="default"
-              onClick={() => setAddOpen(true)}
+              onClick={() => {
+                setCategoriesRequested(true);
+                setAddOpen(true);
+              }}
               disabled={
                 removeWrite.unresolved ||
                 linkWrite.pending ||
@@ -314,6 +377,14 @@ export function FarmProducts({
           </Group>
         }
       />
+      {categoriesQuery.error && !pickerOpen && (
+        <RecoveryAlert
+          message={`${t.storeCatalog.category}: ${requestErrorMessage(categoriesQuery.error, t)}`}
+          retryLabel={t.common.retry}
+          onRetry={() => void categoriesQuery.refetch({ cancelRefetch: false })}
+          loading={categoriesQuery.isFetching}
+        />
+      )}
       <DataListPaper>
         {Boolean(data?.data.length) && table}
         <Box p={showingError ? "md" : undefined}>
@@ -321,7 +392,7 @@ export function FarmProducts({
             embedded
             loadingPlaceholder={table}
             empty={c.linkedEmpty}
-            noResults={search ? c.noLinkedMatch : undefined}
+            noResults={search || categoryId ? c.noLinkedMatch : undefined}
             loading={initialLoading}
             loadingLabel={c.loadingSupply}
             hasData={Boolean(data)}
@@ -351,10 +422,11 @@ export function FarmProducts({
           </>
         )}
       </DataListPaper>
-      {isTabActive && (addOpen ?? linkWrite.unresolved) && (
+      {pickerOpen && (
         <FarmProductPicker
           farmId={farm.id}
           write={linkWrite}
+          categoriesQuery={categoriesQuery}
           onAccessLost={onAccessLost}
           onClose={() => setAddOpen(false)}
           returnFocusRef={addButton}

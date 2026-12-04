@@ -17,6 +17,7 @@ import type {
   FarmProduct,
   FarmProductDetail,
   FarmProductHistoryEntry,
+  FarmProductListItem,
   FarmSourceBlocker,
   FarmStockBatch,
   FarmSupplyFilter,
@@ -147,7 +148,7 @@ function isImageSource(value: unknown): boolean {
   );
 }
 
-function isFarmImage(value: unknown): boolean {
+function isMediaAsset(value: unknown): boolean {
   return (
     isApiObject(value) &&
     uuid(value.id) &&
@@ -173,10 +174,10 @@ function requireFarm(data: Farm, id?: string): Farm {
     ![data.created_at, data.updated_at].every(
       (value) => typeof value === "string" && Number.isFinite(Date.parse(value)),
     ) ||
-    !(data.image === null || isFarmImage(data.image)) ||
+    !(data.image === null || isMediaAsset(data.image)) ||
     !Array.isArray(data.photos) ||
     data.photos.length > 12 ||
-    !data.photos.every(isFarmImage) ||
+    !data.photos.every(isMediaAsset) ||
     new Set(data.photos.map((photo) => photo.id.toLowerCase())).size !== data.photos.length
   ) {
     throw invalidApiResponse();
@@ -223,8 +224,15 @@ function requireAvailableFarmProduct(data: AvailableFarmProduct) {
   }
 }
 
+function requireProductImage(data: { primary_image: MediaAsset | null }) {
+  if (data.primary_image !== null && !isMediaAsset(data.primary_image)) {
+    throw invalidApiResponse();
+  }
+}
+
 function requireLinkableFarmProduct(data: LinkableFarmProduct) {
   requireAvailableFarmProduct(data);
+  requireProductImage(data);
   const source = data.removed_source;
   if (data.link_state === "unlinked" && source === null) return;
   if (
@@ -442,20 +450,24 @@ export function listFarmProducts(
     search,
     supplyStatus = "supplying",
     productStatus,
+    category_id,
   }: FarmPageQuery & {
     supplyStatus?: FarmSupplyFilter;
     productStatus?: ProductStatus;
+    category_id?: string;
   } = {},
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ page: String(page), supply_status: supplyStatus });
   if (search) params.set("search", search);
   if (productStatus) params.set("product_status", productStatus);
-  return apiEnvelope<FarmProduct[], PaginationMeta>(`${supplyPath(farmId)}?${params}`, {
+  if (category_id) params.set("category_id", category_id);
+  return apiEnvelope<FarmProductListItem[], PaginationMeta>(`${supplyPath(farmId)}?${params}`, {
     signal,
   }).then((payload) => {
     const result = requireFarmPage(payload, page, 20, (data) => {
       requireFarmProduct(data, farmId);
+      requireProductImage(data);
       if (supplyStatus !== "all" && data.supply_status !== supplyStatus) throw invalidApiResponse();
       if (productStatus && data.product_status !== productStatus) throw invalidApiResponse();
     });
@@ -478,11 +490,12 @@ export function listFarmProducts(
 
 export function listAvailableFarmProducts(
   farmId: string,
-  { page = 1, search }: FarmPageQuery = {},
+  { page = 1, search, category_id }: FarmPageQuery & { category_id?: string } = {},
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ page: String(page) });
   if (search) params.set("search", search);
+  if (category_id) params.set("category_id", category_id);
   return apiEnvelope<LinkableFarmProduct[], PaginationMeta>(
     `admin/farms/${farmId}/available-products?${params}`,
     { signal },

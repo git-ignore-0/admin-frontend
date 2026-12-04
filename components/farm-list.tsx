@@ -24,7 +24,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
@@ -250,16 +250,10 @@ export function FarmList() {
           onClear: clearFilters,
           children: (
             <Select
+              {...listFilterSelectProps}
               label={c.status}
               role="combobox"
               disabled={loading}
-              withScrollArea={false}
-              comboboxProps={{
-                withinPortal: false,
-                floatingStrategy: "fixed",
-                middlewares: { size: { padding: 8 } },
-                styles: { dropdown: { overflowY: "auto" } },
-              }}
               value={status}
               onChange={(value) =>
                 router.push(href({ is_active: value ?? "", page: "" }), { scroll: false })
