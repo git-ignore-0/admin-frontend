@@ -1,16 +1,6 @@
 "use client";
 
-import {
-  Alert,
-  Box,
-  Button,
-  Checkbox,
-  Divider,
-  Group,
-  Stack,
-  Table,
-  Text,
-} from "@mantine/core";
+import { Alert, Box, Button, Checkbox, Divider, Group, Stack, Table, Text } from "@mantine/core";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 

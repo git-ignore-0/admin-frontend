@@ -649,8 +649,8 @@ it("queries only available Farm products with server-side search and pagination"
 });
 
 it("combines the available product category with search and pagination and omits an empty category", async () => {
-  fetchMock.mockResolvedValue(
-    Response.json({ data: [], meta: { page: 2, page_size: 30, total: 31 } }),
+  fetchMock.mockImplementation(async () =>
+    Response.json({ data: [], meta: { page: 2, page_size: 30, total: 30 } }),
   );
   await listAvailableFarmProducts(farmId, { page: 2, search: "rau", category_id: batchId });
   expect(fetchMock.mock.calls[0][0]).toBe(
@@ -910,20 +910,26 @@ it("enables an existing Farm profile", async () => {
   expect(fetchMock.mock.calls[0][1].method).toBe("POST");
 });
 
-it.each([farmImage, null])("reads linked-product images and forwards the category (%j)", async (image) => {
-  const product = { ...farmProduct, primary_image: image };
-  const payload = { data: [product], meta: { page: 1, page_size: 20, total: 1 } };
-  fetchMock.mockResolvedValueOnce(Response.json(payload));
-  await expect(listFarmProducts(farmId, { category_id: batchId })).resolves.toEqual(payload);
-  expect(String(fetchMock.mock.calls[0][0])).toBe(
-    `/api/backend/admin/farms/${farmId}/products?page=1&supply_status=supplying&category_id=${batchId}`,
-  );
-});
+it.each([farmImage, null])(
+  "reads linked-product images and forwards the category (%j)",
+  async (image) => {
+    const product = { ...farmProduct, primary_image: image };
+    const payload = { data: [product], meta: { page: 1, page_size: 20, total: 1 } };
+    fetchMock.mockResolvedValueOnce(Response.json(payload));
+    await expect(listFarmProducts(farmId, { category_id: batchId })).resolves.toEqual(payload);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      `/api/backend/admin/farms/${farmId}/products?page=1&supply_status=supplying&category_id=${batchId}`,
+    );
+  },
+);
 
 it("rejects a linked-product list that omits its image contract", async () => {
-  fetchMock.mockResolvedValueOnce(Response.json({
-    data: [farmProduct], meta: { page: 1, page_size: 20, total: 1 },
-  }));
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [farmProduct],
+      meta: { page: 1, page_size: 20, total: 1 },
+    }),
+  );
   await expect(listFarmProducts(farmId)).rejects.toThrow("invalid_response");
 });
 

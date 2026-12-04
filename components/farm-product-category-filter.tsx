@@ -25,10 +25,7 @@ export function FarmProductCategoryFilter({
 }) {
   const { locale, t } = useAdminI18n();
   const options = useMemo(
-    () => [
-      { value: "", label: t.storeCatalog.all },
-      ...buildCategoryOptions(categories, locale),
-    ],
+    () => [{ value: "", label: t.storeCatalog.all }, ...buildCategoryOptions(categories, locale)],
     [categories, locale, t.storeCatalog.all],
   );
   return (

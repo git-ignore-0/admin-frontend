@@ -722,12 +722,12 @@ export type AvailableFarmProduct = Pick<
 export type LinkableFarmProduct = AvailableFarmProduct & {
   primary_image: MediaAsset | null;
 } & (
-  | { link_state: "unlinked"; removed_source: null }
-  | {
-      link_state: "removed";
-      removed_source: Pick<FarmProduct, "id" | "version" | "supply_generation">;
-    }
-);
+    | { link_state: "unlinked"; removed_source: null }
+    | {
+        link_state: "removed";
+        removed_source: Pick<FarmProduct, "id" | "version" | "supply_generation">;
+      }
+  );
 
 export type FarmSupplyShortfall = {
   required_units: number;

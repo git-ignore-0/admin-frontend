@@ -196,7 +196,7 @@ const unsavedDraft: FarmBulkSupplyDraft = {
 function draftJourney() {
   vi.mocked(getFarm).mockImplementation(async (farmId) => ({ ...farm, id: farmId }));
   vi.mocked(listFarmProducts).mockImplementation(async (_id, query) => ({
-    data: [{ ...product, id: "source-after-refresh", version: 8 }],
+    data: [{ ...product, id: "source-after-refresh", version: 8, primary_image: null }],
     meta: { page: query?.page ?? 1, page_size: 20, total: 1 },
   }));
   let client!: ReturnType<typeof useQueryClient>;
