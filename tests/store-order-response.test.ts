@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api, apiEnvelope } from "@/lib/client-api";
-import { getStoreOrder, mutateStoreOrder } from "@/lib/store-orders";
+import { getStoreOrder, getStoreOrderShareToken, mutateStoreOrder } from "@/lib/store-orders";
 import {
   historicalStoreOrderFixture,
   sourceLineFixture,
@@ -210,4 +210,47 @@ it("accepts an assigned Farm absent from the options, same-name Farms, and empty
   await expect(getStoreOrder(order.id)).resolves.toBe(data);
   vi.mocked(api).mockResolvedValueOnce({ ...data, lines: [data.lines[0], data.lines[0]] });
   await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
+});
+
+it("requests a Share token for the normalized order and preserves request guards", async () => {
+  const token = "a8".repeat(32);
+  const { signal } = new AbortController();
+  const options = { shouldRedirectToLogin: () => false };
+  vi.mocked(api).mockResolvedValueOnce({ share_token: token });
+
+  await expect(getStoreOrderShareToken(order.id.toUpperCase(), signal, options)).resolves.toBe(
+    token,
+  );
+  expect(api).toHaveBeenCalledExactlyOnceWith(
+    `admin/store-orders/${order.id}/share`,
+    { method: "POST", body: "{}", signal },
+    options,
+  );
+});
+
+it("rejects an invalid Share order UUID before issuing a request", async () => {
+  await expect(getStoreOrderShareToken("not-a-uuid")).rejects.toThrow("invalid_response");
+  expect(api).not.toHaveBeenCalled();
+});
+
+it.each([
+  null,
+  {},
+  { share_token: 123 },
+  { share_token: "a".repeat(63) },
+  {
+    share_token: "A".repeat(64),
+  },
+  { share_token: "g".repeat(64) },
+  { share_token: "a".repeat(63) + "\n" },
+  { share_token: "a".repeat(64) + "\n" },
+])("rejects malformed Share response %#", async (data) => {
+  vi.mocked(api).mockResolvedValueOnce(data);
+  await expect(getStoreOrderShareToken(order.id)).rejects.toThrow("invalid_response");
+});
+
+it("passes Share HTTP errors through the existing client contract", async () => {
+  const error = Object.assign(new Error("forbidden"), { status: 403 });
+  vi.mocked(api).mockRejectedValueOnce(error);
+  await expect(getStoreOrderShareToken(order.id)).rejects.toBe(error);
 });

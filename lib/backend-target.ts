@@ -208,6 +208,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
       path.length === 4 &&
       normalizedMethod === "POST" &&
       [
+        "share",
         "approve",
         "cancel",
         "record-payment",

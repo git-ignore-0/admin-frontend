@@ -703,6 +703,51 @@ describe("admin backend proxy", () => {
     );
   });
 
+  it("protects Share and forwards its credential response with no-store", async () => {
+    const path = ["admin", "store-orders", versionId, "share"];
+    const url = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const context = { params: Promise.resolve({ path }) };
+    const body = { data: { share_token: "a7".repeat(32) } };
+    const upstream = vi.fn().mockResolvedValue(Response.json(body));
+    vi.stubGlobal("fetch", upstream);
+    const headers = {
+      origin: "https://admin.example.test",
+      "x-nfv-admin-request": "1",
+      "content-type": "application/json",
+      "X-NFV-Commerce-Contract": "2",
+      authorization: "Bearer browser-token",
+    };
+    const send = (query = "", overrides: Record<string, string> = {}) =>
+      POST(
+        pageRequest(url + query, {
+          method: "POST",
+          headers: { ...headers, ...overrides },
+          body: "{}",
+        }),
+        context,
+      );
+    expect((await send("?debug=1")).status).toBe(404);
+    expect((await send("", { origin: "https://other.example.test" })).status).toBe(403);
+    expect((await send("", { "x-nfv-admin-request": "" })).status).toBe(403);
+    expect((await send("", { "x-nfv-admin-session": "stale" })).status).toBe(409);
+    expect((await send("", { "X-NFV-Commerce-Contract": "3" })).status).toBe(400);
+    vi.mocked(readSession).mockResolvedValueOnce(null);
+    expect((await send()).status).toBe(401);
+    expect(upstream).not.toHaveBeenCalled();
+
+    const response = await send();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(body);
+    expect(upstream).toHaveBeenCalledOnce();
+    const [target, request] = upstream.mock.calls[0];
+    expect(String(target)).toBe(`https://auth.example.test/api/v1/${path.join("/")}`);
+    expect(request.method).toBe("POST");
+    expect(new TextDecoder().decode(request.body)).toBe("{}");
+    expect(new Headers(request.headers).get("authorization")).toBe("Bearer access-token");
+    expect(new Headers(request.headers).get("X-NFV-Commerce-Contract")).toBe("2");
+  });
+
   it("forwards close-refund-request exact body server-side and rejects method/query/segments", async () => {
     const id = "24803641-2dce-4cac-8fc4-91e55f03e95f";
     const path = ["admin", "store-orders", id, "close-refund-request"];
