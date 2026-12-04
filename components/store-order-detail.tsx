@@ -42,6 +42,7 @@ import {
   isProtectedDataError,
   isUncertainMutationError,
   requestErrorMessage,
+  type ClientApiError,
 } from "@/lib/client-error";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
@@ -259,8 +260,16 @@ function StoreOrderDetailContent({
     setDraft((previous) => reconcileStoreFarmDraft(next, preserveDraft ? previous : undefined));
   }, []);
 
+  const discardPendingReads = useCallback(() => {
+    requestId.current += 1;
+    readController.current?.abort();
+    readController.current = null;
+    setLoading(false);
+  }, []);
+
   const retireOrder = useCallback(
     (discardIntent: boolean) => {
+      discardPendingReads();
       shareController.current?.abort();
       shareController.current = null;
       setSharing(false);
@@ -284,7 +293,7 @@ function StoreOrderDetailContent({
       }
       setReloadConflictGate(true);
     },
-    [controls],
+    [controls, discardPendingReads],
   );
 
   const load = useCallback(async () => {
@@ -537,7 +546,6 @@ function StoreOrderDetailContent({
     const assertCurrent = () => {
       if (!isCurrent()) throw new DOMException("Share canceled", "AbortError");
     };
-    let requestFailed = false;
     const link = getStoreOrderShareToken(orderId, controller.signal, {
       shouldRedirectToLogin: isCurrent,
     }).then(
@@ -546,9 +554,20 @@ function StoreOrderDetailContent({
         url.hash = `token=${token}`;
         return url.href;
       },
-      (error: unknown) => {
-        requestFailed = true;
-        throw error;
+      (caught: unknown) => {
+        if (isCurrent()) {
+          const feedback = requestErrorMessage(caught, latestCopy.current.t);
+          const error = caught as ClientApiError | null;
+          const orderMissing = error?.status === 404 && error.message === "store_order_not_found";
+          if (isProtectedDataError(caught) || orderMissing) {
+            retireOrder(true);
+            setError(feedback);
+          } else {
+            controller.abort();
+          }
+          toast(feedback, "error");
+        }
+        throw caught;
       },
     );
 
@@ -572,11 +591,8 @@ function StoreOrderDetailContent({
     try {
       await Promise.all([link, writeLink()]);
       if (isCurrent()) toast(latestCopy.current.c.shareCopied);
-    } catch (caught) {
-      if (isCurrent()) {
-        const { c, t } = latestCopy.current;
-        toast(requestFailed ? requestErrorMessage(caught, t) : c.shareClipboardError, "error");
-      }
+    } catch {
+      if (isCurrent()) toast(latestCopy.current.c.shareClipboardError, "error");
       controller.abort();
     } finally {
       if (shareController.current === controller) {
@@ -669,13 +685,6 @@ function StoreOrderDetailContent({
       ((action === "refund" || action === "deliver") && !confirmed) ||
       validateActionInput(),
     );
-  }
-
-  function discardPendingReads() {
-    // Mutation results (including conflicts) supersede every older GET response.
-    requestId.current += 1;
-    readController.current?.abort();
-    setLoading(false);
   }
 
   async function submitAction() {
@@ -795,12 +804,12 @@ function StoreOrderDetailContent({
         !isMounted()
       )
         return;
-      discardPendingReads();
       if (denied) {
         retireOrder(true);
         setError(requestErrorMessage(caught, latestCopy.current.t));
         return;
       }
+      discardPendingReads();
       if (!unknownResult && status === 409) {
         setReloadConflictGate(true);
         setActionConflict(true);
@@ -964,10 +973,7 @@ function StoreOrderDetailContent({
           void load();
         }}
         onAccessDenied={(caught) => {
-          requestId.current += 1;
-          readController.current?.abort();
           retireOrder(true);
-          setLoading(false);
           setError(requestErrorMessage(caught, t));
         }}
       />

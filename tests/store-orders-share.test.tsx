@@ -11,7 +11,10 @@ import { api } from "@/lib/client-api";
 import { historicalStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 import type { StoreOrder } from "@/lib/types";
 
-vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
+vi.mock("@/lib/client-api", async () => {
+  const { createStoreOrderApiMock } = await import("@/tests/store-orders-fixture");
+  return createStoreOrderApiMock();
+});
 vi.mock("@/components/toast-provider", () => ({ useToast: vi.fn() }));
 vi.mock("@/lib/use-administrative-unit-names", () => ({
   useAdministrativeUnitNames: () => ({ provinceName: null, wardName: null }),
@@ -87,15 +90,17 @@ function Detail({
   shown = order,
   origin = publicOrigin,
   scope,
+  session = "initial",
 }: {
   shown?: StoreOrder;
   origin?: string | null;
   scope?: Ref<() => void>;
+  session?: string;
 }) {
   return (
     <AdminI18nProvider initialLocale="en">
       <LocaleToggle />
-      <AdminQueryProvider ref={scope}>
+      <AdminQueryProvider key={session} ref={scope}>
         <StoreOrderDetail orderId={shown.id} publicOrigin={origin} />
       </AdminQueryProvider>
     </AdminI18nProvider>
@@ -239,6 +244,7 @@ it.each(["network", "malformed", "clipboard"] as const)(
     fireEvent.click(button);
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.any(String), "error"));
     expect(toast).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("heading", { name: order.reference_code })).toBeVisible();
     expect(button).toBeEnabled();
     expect(writeText).toHaveBeenCalledTimes(failure === "clipboard" ? 1 : 0);
 
@@ -313,6 +319,148 @@ class TestClipboardItem {
   constructor(readonly data: Record<string, Promise<Blob>>) {}
 }
 
+it.each([
+  { code: "forbidden", status: 403, useItem: false },
+  { code: "forbidden", status: 403, useItem: true },
+  { code: "store_order_not_found", status: 404, useItem: false },
+])(
+  "retires the order after Share returns $code (ClipboardItem=$useItem)",
+  async ({ code, status, useItem }) => {
+    const consume = vi.fn();
+    if (useItem) {
+      vi.stubGlobal("ClipboardItem", TestClipboardItem);
+      clipboard({
+        write: async ([item]: TestClipboardItem[]) => consume(await item.data["text/plain"]),
+        writeText,
+      });
+    }
+    render(<Detail />);
+    const button = await screen.findByRole("button", { name: "Share" });
+    vi.mocked(api).mockRejectedValueOnce(Object.assign(new Error(code), { status }));
+    fireEvent.click(button);
+
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByText(order.shipping_address.recipient_name)).not.toBeInTheDocument();
+    expect(screen.queryByText(order.reference_code)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(consume).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(expect.any(String), "error");
+    expect(api).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  ["request_failed", 404],
+  ["backend_route_not_allowed", 404],
+  ["csrf_rejected", 403],
+])("keeps the order when only the Share request fails with %s", async (code, status) => {
+  render(<Detail />);
+  const button = await screen.findByRole("button", { name: "Share" });
+  vi.mocked(api).mockRejectedValueOnce(Object.assign(new Error(code), { status }));
+  fireEvent.click(button);
+
+  await waitFor(() => expect(toast).toHaveBeenCalledExactlyOnceWith(expect.any(String), "error"));
+  expect(screen.getByText(order.shipping_address.recipient_name)).toBeVisible();
+  expect(button).toBeEnabled();
+  expect(writeText).not.toHaveBeenCalled();
+  expect(api).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(button);
+  await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(shareUrl));
+  expect(toast).toHaveBeenLastCalledWith("Order link copied");
+});
+
+it("discards a GET already in flight when Share retires the order", async () => {
+  const share = deferred<unknown>();
+  const stale = deferred<StoreOrder>();
+  const fresh = deferred<StoreOrder>();
+  render(<Detail />);
+  const button = await screen.findByRole("button", { name: "Share" });
+  vi.mocked(api).mockReturnValueOnce(share.promise).mockReturnValueOnce(stale.promise);
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  const staleSignal = vi.mocked(api).mock.lastCall?.[1]?.signal;
+  expect(staleSignal?.aborted).toBe(false);
+
+  await act(async () => share.reject(Object.assign(new Error("forbidden"), { status: 403 })));
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(staleSignal?.aborted).toBe(true);
+  vi.mocked(api).mockReturnValueOnce(fresh.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(vi.mocked(api).mock.lastCall?.[0]).toBe(`admin/store-orders/${order.id}`);
+  expect(api).toHaveBeenCalledTimes(4);
+
+  await act(async () => stale.resolve(order));
+  expect(screen.queryByText(order.shipping_address.recipient_name)).not.toBeInTheDocument();
+  await act(async () => fresh.resolve({ ...order, reference_code: "FRESH-ORDER" }));
+  expect(screen.getByRole("heading", { name: "FRESH-ORDER" })).toBeVisible();
+  expect(writeText).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledExactlyOnceWith(expect.any(String), "error");
+});
+
+it.each(["confirmed", "unknown"] as const)(
+  "keeps a pending business intent retired after its late %s result",
+  async (outcome) => {
+    const share = deferred<unknown>();
+    const mutation = deferred<StoreOrder>();
+    render(<Detail />);
+    const button = await screen.findByRole("button", { name: "Share" });
+    vi.mocked(api).mockReturnValueOnce(share.promise).mockReturnValueOnce(mutation.promise);
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel order" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Cancellation reason" }), {
+      target: { value: "Customer called" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel order" }));
+    expect(vi.mocked(api).mock.lastCall?.[0]).toBe(`admin/store-orders/${order.id}/cancel`);
+
+    await act(async () => share.reject(Object.assign(new Error("forbidden"), { status: 403 })));
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await act(async () => {
+      if (outcome === "confirmed") {
+        mutation.resolve({ ...order, status: "cancelled", cancelled_at: order.server_time });
+      } else {
+        mutation.reject(new Error("network_error"));
+      }
+    });
+    expect(screen.queryByText(order.shipping_address.recipient_name)).not.toBeInTheDocument();
+    expect(toast).toHaveBeenCalledExactlyOnceWith(expect.any(String), "error");
+    expect(writeText).not.toHaveBeenCalled();
+
+    const retry = screen.getByRole("button", { name: "Try again" });
+    expect(api).toHaveBeenCalledTimes(3);
+    fireEvent.click(retry);
+    expect(await screen.findByText(order.shipping_address.recipient_name)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel order" })).toBeDisabled();
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
+  },
+);
+
+it.each(["order", "session"] as const)(
+  "ignores Share authorization errors from the previous %s",
+  async (scope) => {
+    const obsolete = deferred<unknown>();
+    const view = render(<Detail />);
+    const button = await screen.findByRole("button", { name: "Share" });
+    vi.mocked(api).mockReturnValueOnce(obsolete.promise);
+    fireEvent.click(button);
+    const next = scope === "order" ? other : order;
+    view.rerender(<Detail shown={next} session={scope === "session" ? "next" : "initial"} />);
+    await screen.findByRole("heading", { name: next.reference_code });
+
+    await act(async () => obsolete.reject(Object.assign(new Error("forbidden"), { status: 403 })));
+    expect(screen.getByRole("heading", { name: next.reference_code })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+  },
+);
+
 function blobAsText(blob: Blob) {
   return new Promise<string>((resolve) => {
     const reader = new FileReader();
@@ -376,4 +524,5 @@ it("aborts a pending API call when the browser immediately rejects ClipboardItem
     "Couldn't copy the order link. Try again.",
     "error",
   );
+  expect(screen.getByRole("heading", { name: order.reference_code })).toBeVisible();
 });
