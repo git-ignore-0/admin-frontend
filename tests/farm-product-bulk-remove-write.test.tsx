@@ -204,6 +204,7 @@ it("blocks overlapping writers and survives route remounts within the same sessi
                 unit_label_en: "kg",
                 link_state: "unlinked",
                 removed_source: null,
+                primary_image: null,
               },
             ],
           },

@@ -10,7 +10,11 @@ import {
   saveStoreProduct,
 } from "@/lib/commerce-api";
 import { fromLegacyPackageItems, toLegacyPackageItems } from "@/lib/membership-catalog-adapter";
-import { categoryDescendantIds, categoryPath, categoryTreeRows } from "@/lib/store-categories";
+import {
+  buildCategoryOptions,
+  categoryDescendantIds,
+  categoryTreeRows,
+} from "@/lib/store-categories";
 import type { StoreCategory } from "@/lib/types";
 
 const fetchMock = vi.fn();
@@ -500,6 +504,68 @@ describe("category tree", () => {
       category("vegetables", "produce"),
       category("leafy", "vegetables"),
     ];
-    expect(categoryPath(categories[2], categories, "vi")).toBe("produce → vegetables → leafy");
+    expect(buildCategoryOptions(categories, "vi")).toEqual([
+      { value: "produce", label: "produce" },
+      { value: "vegetables", label: "produce → vegetables" },
+      { value: "leafy", label: "produce → vegetables → leafy" },
+    ]);
+  });
+
+  it("preserves option order and localizes ancestor labels with Vietnamese and slug fallbacks", () => {
+    const categories: StoreCategory[] = [
+      category("leafy", "vegetables"),
+      {
+        ...category("produce", null),
+        translations: [
+          { locale: "vi", name: "Nông sản", description: "" },
+          { locale: "en", name: "Produce", description: "" },
+        ],
+      },
+      {
+        ...category("vegetables", "produce"),
+        translations: [{ locale: "vi", name: "Rau", description: "" }],
+      },
+    ];
+    expect(buildCategoryOptions(categories, "en")).toEqual([
+      { value: "leafy", label: "Produce → Rau → leafy" },
+      { value: "produce", label: "Produce" },
+      { value: "vegetables", label: "Produce → Rau" },
+    ]);
+    expect(buildCategoryOptions(categories, "vi")[0].label).toBe("Nông sản → Rau → leafy");
+  });
+
+  it("stops at missing parents and cycles", () => {
+    expect(
+      buildCategoryOptions(
+        [
+          category("orphan", "missing"),
+          category("a", "b"),
+          category("b", "a"),
+          category("self", "self"),
+        ],
+        "vi",
+      ),
+    ).toEqual([
+      { value: "orphan", label: "orphan" },
+      { value: "a", label: "b → a" },
+      { value: "b", label: "a → b" },
+      { value: "self", label: "self" },
+    ]);
+  });
+
+  it("indexes the catalog once for options across the supported three category levels", () => {
+    let idReads = 0;
+    const categories = Array.from({ length: 300 }, (_, index): StoreCategory => {
+      const id = String(index);
+      return {
+        ...category(id, index % 3 === 0 ? null : String(index - 1)),
+        get id() {
+          idReads += 1;
+          return id;
+        },
+      };
+    });
+    expect(buildCategoryOptions(categories, "vi")).toHaveLength(categories.length);
+    expect(idReads).toBeLessThanOrEqual(categories.length * 8);
   });
 });

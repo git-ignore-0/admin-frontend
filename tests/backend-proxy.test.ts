@@ -1750,6 +1750,86 @@ describe("admin backend proxy", () => {
     });
   });
 
+  describe("Farm product category queries", () => {
+    const collection = ["admin", "farms", membershipId, "available-products"];
+
+    it("forwards the linked-product category with search, page and supply status", async () => {
+      const path = ["admin", "farms", membershipId, "products"];
+      const query = `page=2&supply_status=supplying&search=rau&category_id=${versionId}`;
+      const upstream = vi.fn<typeof fetch>(async () =>
+        Response.json({ data: [], meta: { page: 2, page_size: 20, total: 0 } }),
+      );
+      vi.stubGlobal("fetch", upstream);
+      const response = await GET(
+        pageRequest(`https://admin.example.test/api/backend/${path.join("/")}?${query}`),
+        { params: Promise.resolve({ path }) },
+      );
+      expect(response.status).toBe(200);
+      expect(upstream).toHaveBeenCalledOnce();
+      expect(String(upstream.mock.calls[0][0])).toBe(
+        `https://auth.example.test/api/v1/${path.join("/")}?${query}`,
+      );
+    });
+
+    it.each([
+      `category_id=${versionId}`,
+      `page=2&search=rau+mu%E1%BB%91ng&category_id=${versionId}`,
+    ])("forwards the category together with the existing query: %s", async (query) => {
+      const page = Number(new URLSearchParams(query).get("page") ?? 1);
+      const payload = { data: [], meta: { page, page_size: 30, total: 0 } };
+      const upstream = vi.fn<typeof fetch>(async () => Response.json(payload));
+      vi.stubGlobal("fetch", upstream);
+      const response = await GET(
+        pageRequest(`https://admin.example.test/api/backend/${collection.join("/")}?${query}`),
+        { params: Promise.resolve({ path: collection }) },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(payload);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(upstream).toHaveBeenCalledOnce();
+      const [target, init] = upstream.mock.calls[0];
+      expect(String(target)).toBe(
+        `https://auth.example.test/api/v1/${collection.join("/")}?${query}`,
+      );
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer access-token");
+    });
+
+    it.each([
+      "category_id=",
+      "category_id=not-a-uuid",
+      `category_id=${versionId}&category_id=${versionId}`,
+      `category_id=${versionId}&unexpected=1`,
+    ])("rejects an invalid category query before fetching: %s", async (query) => {
+      const upstream = vi.fn<typeof fetch>();
+      vi.stubGlobal("fetch", upstream);
+      const response = await GET(
+        pageRequest(`https://admin.example.test/api/backend/${collection.join("/")}?${query}`),
+        { params: Promise.resolve({ path: collection }) },
+      );
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "backend_route_not_allowed" });
+      expect(upstream).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { path: ["admin", "farms"] },
+      { path: ["admin", "farms", membershipId] },
+      { path: ["admin", "farms", membershipId, "products", versionId] },
+      { path: ["admin", "farms", membershipId, "products", versionId, "batches"] },
+    ])("keeps category_id outside other Farm routes: $path", async ({ path }) => {
+      const upstream = vi.fn<typeof fetch>();
+      vi.stubGlobal("fetch", upstream);
+      const response = await GET(
+        pageRequest(
+          `https://admin.example.test/api/backend/${path.join("/")}?category_id=${versionId}`,
+        ),
+        { params: Promise.resolve({ path }) },
+      );
+      expect(response.status).toBe(404);
+      expect(upstream).not.toHaveBeenCalled();
+    });
+  });
+
   describe("Farm bulk receipt query", () => {
     const farm = ["admin", "farms", membershipId];
     const bulk = [...farm, "stock-batches", "bulk"];

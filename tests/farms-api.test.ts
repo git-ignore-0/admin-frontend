@@ -127,7 +127,7 @@ const farmProduct: FarmProduct = {
 it("rejects unversioned rows in the v2 Farm source list", async () => {
   fetchMock.mockResolvedValueOnce(
     Response.json({
-      data: [{ ...farmProduct, sale_mode: undefined }],
+      data: [{ ...farmProduct, primary_image: null, sale_mode: undefined }],
       meta: { page: 1, page_size: 20, total: 1 },
     }),
   );
@@ -446,7 +446,18 @@ it("verifies the re-add receipt and projected identity without inferring the cur
 it("rejects absent picker units and wrong pagination", async () => {
   const page = { page: 1, page_size: 30, total: 1 };
   fetchMock.mockResolvedValueOnce(
-    Response.json({ data: [{ ...farmProduct, unit_label_en: undefined }], meta: page }),
+    Response.json({
+      data: [
+        {
+          ...farmProduct,
+          link_state: "unlinked",
+          removed_source: null,
+          primary_image: null,
+          unit_label_en: undefined,
+        },
+      ],
+      meta: page,
+    }),
   );
   await expect(listAvailableFarmProducts(farmId)).rejects.toThrow("invalid_response");
 
@@ -455,7 +466,13 @@ it("rejects absent picker units and wrong pagination", async () => {
 });
 
 it("validates available products and their removed-source revision together", async () => {
-  const unlinked = { ...farmProduct, id: productId, link_state: "unlinked", removed_source: null };
+  const unlinked = {
+    ...farmProduct,
+    id: productId,
+    link_state: "unlinked",
+    removed_source: null,
+    primary_image: farmImage,
+  };
   const source = { id: linkId, version: 4, supply_generation: 2 };
   const removed = { ...unlinked, id: batchId, link_state: "removed", removed_source: source };
   const meta = { page: 1, page_size: 30, total: 2 };
@@ -465,6 +482,12 @@ it("validates available products and their removed-source revision together", as
     meta,
   });
   for (const row of [
+    { ...removed, primary_image: undefined },
+    { ...removed, primary_image: { ...farmImage, id: "bad-id" } },
+    { ...removed, primary_image: { ...farmImage, url: "" } },
+    { ...removed, primary_image: { ...farmImage, width: 0 } },
+    { ...removed, primary_image: { ...farmImage, variants: null } },
+    { ...removed, primary_image: { ...farmImage, variants: [{ url: "/bad", width: 1 }] } },
     { ...removed, link_state: "supplying" },
     { ...unlinked, removed_source: source },
     { ...unlinked, removed_source: undefined },
@@ -477,6 +500,19 @@ it("validates available products and their removed-source revision together", as
     fetchMock.mockResolvedValueOnce(Response.json({ data: [unlinked, row], meta }));
     await expect(listAvailableFarmProducts(farmId)).rejects.toThrow("invalid_response");
   }
+});
+
+it("accepts available products without an image", async () => {
+  const product = {
+    ...farmProduct,
+    id: productId,
+    link_state: "unlinked",
+    removed_source: null,
+    primary_image: null,
+  };
+  const page = { data: [product], meta: { page: 1, page_size: 30, total: 1 } };
+  fetchMock.mockResolvedValueOnce(Response.json(page));
+  await expect(listAvailableFarmProducts(farmId)).resolves.toEqual(page);
 });
 
 it("keeps backend permission errors distinct from response validation", async () => {
@@ -497,7 +533,7 @@ it("rejects Farm product data for a different Farm or without a supported lifecy
   ]) {
     fetchMock.mockResolvedValueOnce(
       Response.json({
-        data: [data],
+        data: [{ ...data, primary_image: null }],
         meta: { page: 1, page_size: 20, total: 1 },
       }),
     );
@@ -609,6 +645,20 @@ it("queries only available Farm products with server-side search and pagination"
   await listAvailableFarmProducts("farm-1", { page: 2, search: "rau muống" });
   expect(fetchMock.mock.calls[0][0]).toBe(
     "/api/backend/admin/farms/farm-1/available-products?page=2&search=rau+mu%E1%BB%91ng",
+  );
+});
+
+it("combines the available product category with search and pagination and omits an empty category", async () => {
+  fetchMock.mockResolvedValue(
+    Response.json({ data: [], meta: { page: 2, page_size: 30, total: 31 } }),
+  );
+  await listAvailableFarmProducts(farmId, { page: 2, search: "rau", category_id: batchId });
+  expect(fetchMock.mock.calls[0][0]).toBe(
+    `/api/backend/admin/farms/${farmId}/available-products?page=2&search=rau&category_id=${batchId}`,
+  );
+  await listAvailableFarmProducts(farmId, { page: 2, search: "rau", category_id: "" });
+  expect(fetchMock.mock.calls[1][0]).toBe(
+    `/api/backend/admin/farms/${farmId}/available-products?page=2&search=rau`,
   );
 });
 
@@ -860,10 +910,27 @@ it("enables an existing Farm profile", async () => {
   expect(fetchMock.mock.calls[0][1].method).toBe("POST");
 });
 
+it.each([farmImage, null])("reads linked-product images and forwards the category (%j)", async (image) => {
+  const product = { ...farmProduct, primary_image: image };
+  const payload = { data: [product], meta: { page: 1, page_size: 20, total: 1 } };
+  fetchMock.mockResolvedValueOnce(Response.json(payload));
+  await expect(listFarmProducts(farmId, { category_id: batchId })).resolves.toEqual(payload);
+  expect(String(fetchMock.mock.calls[0][0])).toBe(
+    `/api/backend/admin/farms/${farmId}/products?page=1&supply_status=supplying&category_id=${batchId}`,
+  );
+});
+
+it("rejects a linked-product list that omits its image contract", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({
+    data: [farmProduct], meta: { page: 1, page_size: 20, total: 1 },
+  }));
+  await expect(listFarmProducts(farmId)).rejects.toThrow("invalid_response");
+});
+
 it("filters eligible supply without altering the existing products request", async () => {
   fetchMock.mockResolvedValueOnce(
     Response.json({
-      data: [{ ...farmProduct, available_quantity: 0 }],
+      data: [{ ...farmProduct, primary_image: null, available_quantity: 0 }],
       meta: { page: 2, page_size: 20, total: 21 },
     }),
   );

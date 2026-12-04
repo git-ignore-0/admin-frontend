@@ -5,7 +5,6 @@ import {
   Button,
   Divider,
   Group,
-  Image,
   Paper,
   Select,
   Skeleton,
@@ -13,25 +12,24 @@ import {
   Table,
   Text,
 } from "@mantine/core";
-import NextImage from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
 import { ProductLifecycleStatus } from "@/components/product-lifecycle-status";
+import { ProductThumbnail } from "@/components/product-thumbnail";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { formatAdminDate } from "@/lib/admin-date";
 import { listStoreCategories, listStoreProducts } from "@/lib/commerce-api";
 import { formatCommercePrice } from "@/lib/commerce-quantity";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
-import { mediaUrlForWidth } from "@/lib/media";
-import { categoryPath } from "@/lib/store-categories";
+import { buildCategoryOptions } from "@/lib/store-categories";
 import {
   DEFAULT_PRODUCT_LIST_STATUS,
   readStoreProductListContext,
@@ -40,17 +38,6 @@ import {
 } from "@/lib/store-product-navigation";
 import type { StoreCategory, StoreProduct } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
-
-const filterSelectProps = {
-  role: "combobox",
-  withScrollArea: false,
-  comboboxProps: {
-    withinPortal: false,
-    floatingStrategy: "fixed",
-    middlewares: { size: { padding: 8 } },
-    styles: { dropdown: { overflowY: "auto" } },
-  },
-} as const;
 
 function booleanFilter(value: string) {
   return value === "true" ? true : value === "false" ? false : undefined;
@@ -164,12 +151,13 @@ export function StoreProductList() {
     navigate({ search: "", category_id: "", status: "", csa_eligible: "", page: "" });
   }
 
-  const categories = categoryRows ?? [];
-  const categoryOptions = categories.map((item) => ({
-    value: item.id,
-    label: categoryPath(item, categories, locale),
-  }));
-  const labels = new Map(categoryOptions.map(({ value, label }) => [value, label]));
+  const { categoryOptions, labels } = useMemo(() => {
+    const options = buildCategoryOptions(categoryRows ?? [], locale);
+    return {
+      categoryOptions: [{ value: "", label: copy.all }, ...options],
+      labels: new Map(options.map(({ value, label }) => [value, label])),
+    };
+  }, [categoryRows, locale, copy.all]);
   const initialLoading = items === null && loading;
   const columns = [
     copy.productName,
@@ -219,20 +207,7 @@ export function StoreProductList() {
                   <Table.Tr key={item.id}>
                     <Table.Td>
                       <Group gap="sm" wrap="nowrap" miw={0}>
-                        {item.primary_image && (
-                          <Image
-                            component={NextImage}
-                            alt=""
-                            src={mediaUrlForWidth(item.primary_image, 96)}
-                            width={48}
-                            height={48}
-                            w={48}
-                            h={48}
-                            radius="md"
-                            flex="0 0 auto"
-                            unoptimized
-                          />
-                        )}
+                        <ProductThumbnail image={item.primary_image} />
                         <Stack
                           gap="calc(var(--mantine-spacing-xs) / 2)"
                           miw={0}
@@ -314,15 +289,17 @@ export function StoreProductList() {
           children: (
             <>
               <Select
-                {...filterSelectProps}
+                {...listFilterSelectProps}
+                role="combobox"
                 label={copy.category}
                 disabled={loading}
                 value={categoryId}
                 onChange={(selection) => navigate({ category_id: selection ?? "", page: "" })}
-                data={[{ value: "", label: copy.all }, ...categoryOptions]}
+                data={categoryOptions}
               />
               <Select
-                {...filterSelectProps}
+                {...listFilterSelectProps}
+                role="combobox"
                 label={copy.status}
                 disabled={loading}
                 value={status}
@@ -340,7 +317,8 @@ export function StoreProductList() {
                 ]}
               />
               <Select
-                {...filterSelectProps}
+                {...listFilterSelectProps}
+                role="combobox"
                 label={copy.saleType}
                 disabled={loading}
                 value={csa}

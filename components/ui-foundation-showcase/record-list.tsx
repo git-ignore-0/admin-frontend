@@ -22,7 +22,7 @@ import Link from "next/link";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { ListState } from "@/components/list-state";
 import { Pagination } from "@/components/pagination";
 import {
@@ -73,14 +73,6 @@ const previewDescription =
   "This preview changes the content width. Resize the browser to test the viewport.";
 
 const statusOptions = Object.entries(recordStatuses).map(([value, label]) => ({ value, label }));
-// Keep option clicks inside the filter dialog while positioning above the fieldset's scroll area.
-const nestedFilterSelect = {
-  withinPortal: false,
-  floatingStrategy: "fixed",
-  middlewares: { size: { padding: 8 } },
-  styles: { dropdown: { overflowY: "auto" } },
-} as const;
-
 function searchable(value: string) {
   return value
     .toLocaleLowerCase("vi")
@@ -503,6 +495,7 @@ export function SampleRecordList({
                       children: (
                         <>
                           <Select
+                            {...listFilterSelectProps}
                             label={vietnamese ? "Danh mục" : "Category"}
                             placeholder={vietnamese ? "Tất cả danh mục" : "All categories"}
                             data={recordCategories}
@@ -510,10 +503,9 @@ export function SampleRecordList({
                             value={draftFilters.category}
                             onChange={(value) => changeFilter("category", value)}
                             clearable
-                            withScrollArea={false}
-                            comboboxProps={nestedFilterSelect}
                           />
                           <Select
+                            {...listFilterSelectProps}
                             label={vietnamese ? "Trạng thái" : "Status"}
                             placeholder={vietnamese ? "Tất cả trạng thái" : "All statuses"}
                             data={statusOptions}
@@ -521,8 +513,6 @@ export function SampleRecordList({
                             value={draftFilters.status}
                             onChange={(value) => changeFilter("status", value)}
                             clearable
-                            withScrollArea={false}
-                            comboboxProps={nestedFilterSelect}
                           />
                         </>
                       ),

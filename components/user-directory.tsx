@@ -22,7 +22,7 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
@@ -298,6 +298,7 @@ export function UserDirectory() {
             },
             children: (
               <Select
+                {...listFilterSelectProps}
                 label={t.users.status}
                 placeholder={t.users.status}
                 value={draftStatus || null}
@@ -305,14 +306,7 @@ export function UserDirectory() {
                   setDraftStatus(adminUserStatuses.find((option) => option === value) ?? "")
                 }
                 data={adminUserStatuses.map((value) => ({ value, label: t.users.statuses[value] }))}
-                comboboxProps={{
-                  withinPortal: false,
-                  floatingStrategy: "fixed",
-                  middlewares: { size: { padding: 8 } },
-                  styles: { dropdown: { overflowY: "auto" } },
-                }}
                 clearable
-                withScrollArea={false}
                 disabled={loading}
               />
             ),

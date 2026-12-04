@@ -20,6 +20,17 @@ import styles from "./list-toolbar.module.css";
 
 export { ListResultSummary } from "./pagination";
 
+// Keep option clicks inside the filter popover and constrain the dropdown to the viewport.
+export const listFilterSelectProps = {
+  withScrollArea: false,
+  comboboxProps: {
+    withinPortal: false,
+    floatingStrategy: "fixed",
+    middlewares: { size: { padding: 8 } },
+    styles: { dropdown: { overflowY: "auto" } },
+  },
+} as const;
+
 type SearchOptions = {
   label: string;
   placeholder?: string;

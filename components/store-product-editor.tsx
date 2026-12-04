@@ -85,7 +85,7 @@ import {
   parsePositiveDecimal,
   parsePositiveQuotaUnits,
 } from "@/lib/numeric-input";
-import { categoryPath } from "@/lib/store-categories";
+import { buildCategoryOptions } from "@/lib/store-categories";
 import { storeProductHref } from "@/lib/store-product-navigation";
 import type {
   MediaAsset,
@@ -567,12 +567,19 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     }
   }
 
-  function isSelectableCategory(item: StoreCategory) {
-    return (
+  const isSelectableCategory = useCallback(
+    (item: StoreCategory) =>
       !item.has_children &&
-      (item.is_active || (Boolean(productId) && !selling && item.id === savedProduct?.category_id))
-    );
-  }
+      (item.is_active || (Boolean(productId) && !selling && item.id === savedProduct?.category_id)),
+    [productId, selling, savedProduct?.category_id],
+  );
+  const categoryOptions = useMemo(() => {
+    const selectableIds = new Set(categories.filter(isSelectableCategory).map((item) => item.id));
+    return [
+      { value: "", label: copy.selectLeaf },
+      ...buildCategoryOptions(categories, locale).filter(({ value }) => selectableIds.has(value)),
+    ];
+  }, [categories, locale, isSelectableCategory, copy.selectLeaf]);
 
   function changeSaleMode(value: string) {
     if (!isCommerceSaleMode(value) || value === saleMode || conversionRecoveryPending) return;
@@ -865,7 +872,6 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       </>
     );
 
-  const leafCategories = categories.filter(isSelectableCategory);
   const groupOptions = (
     assignedGroup && !groups.some((group) => group.id === assignedGroup.id)
       ? [assignedGroup, ...groups]
@@ -976,13 +982,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                   name="category_id"
                   value={categoryId}
                   onChange={(selection) => setCategoryId(selection ?? "")}
-                  data={[
-                    { value: "", label: copy.selectLeaf },
-                    ...leafCategories.map((category) => ({
-                      value: category.id,
-                      label: categoryPath(category, categories, locale),
-                    })),
-                  ]}
+                  data={categoryOptions}
                 />
                 <TextInput
                   label={copy.sku}

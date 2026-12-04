@@ -16,7 +16,7 @@ import {
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -41,13 +41,6 @@ import {
 import { farmSupplyRequestCopy } from "@/lib/farm-supply-request-copy";
 import { readSupplyRequestContext, supplyRequestHref } from "@/lib/farm-supply-request-navigation";
 import { getFarm, listFarms } from "@/lib/farms-api";
-
-const nestedSelect = {
-  withinPortal: false,
-  floatingStrategy: "fixed",
-  middlewares: { size: { padding: 8 } },
-  styles: { dropdown: { overflowY: "auto" } },
-} as const;
 
 export function AdminSupplyRequestList() {
   const { locale, t } = useAdminI18n();
@@ -271,6 +264,7 @@ export function AdminSupplyRequestList() {
                   />
                 )}
                 <Select
+                  {...listFilterSelectProps}
                   label={copy.status}
                   placeholder={copy.allStatuses}
                   value={filters.status ?? null}
@@ -286,9 +280,7 @@ export function AdminSupplyRequestList() {
                     value,
                     label: copy.statuses[value],
                   }))}
-                  comboboxProps={nestedSelect}
                   clearable
-                  withScrollArea={false}
                 />
               </>
             ),
@@ -392,6 +384,7 @@ function SupplyRequestFarmFilter({
   if (selection && !found) options.unshift(selection);
   return (
     <Select
+      {...listFilterSelectProps}
       label={copy.farm}
       placeholder={copy.farmSearch}
       value={value ?? null}
@@ -407,11 +400,9 @@ function SupplyRequestFarmFilter({
       filter={({ options }) => options}
       searchable
       clearable
-      withScrollArea={false}
       maxDropdownHeight={240}
       nothingFoundMessage={results.isFetching ? copy.loading : copy.noFarms}
       error={results.error ? requestErrorMessage(results.error, t) : undefined}
-      comboboxProps={nestedSelect}
     />
   );
 }

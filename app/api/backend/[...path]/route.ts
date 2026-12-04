@@ -62,9 +62,9 @@ function invalidFarmQuery(method: string, path: string[], params: URLSearchParam
   if (farm === undefined) {
     allowed = ["page", "search", "is_active"];
   } else if (collection === "available-products") {
-    allowed = ["page", "search"];
+    allowed = ["page", "search", "category_id"];
   } else if (collection === "products" && product === undefined) {
-    allowed = ["page", "search", "supply_status", "product_status"];
+    allowed = ["page", "search", "supply_status", "product_status", "category_id"];
   } else if (sourceAction === "batches" && path.length === 6) {
     allowed = ["page", "scope", "status"];
   } else if (sourceAction === "history") {
@@ -72,6 +72,7 @@ function invalidFarmQuery(method: string, path: string[], params: URLSearchParam
   }
 
   const page = params.get("page");
+  const categoryId = params.get("category_id");
   const supplyStatus = params.get("supply_status");
   const productStatus = params.get("product_status");
   const scope = params.get("scope");
@@ -81,6 +82,7 @@ function invalidFarmQuery(method: string, path: string[], params: URLSearchParam
     [...params.keys()].some((key) => !allowed.includes(key) || params.getAll(key).length !== 1) ||
     (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) ||
     Array.from(params.get("search") ?? "").length > 200 ||
+    (categoryId !== null && !UUID_PATH_SEGMENT.test(categoryId)) ||
     (activity !== null && activity !== "true" && activity !== "false") ||
     (supplyStatus !== null && !farmSupplyFilters.some((value) => value === supplyStatus)) ||
     (productStatus !== null && !["draft", "active", "discontinued"].includes(productStatus)) ||

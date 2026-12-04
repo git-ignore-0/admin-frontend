@@ -1,7 +1,17 @@
 "use client";
 
-import { Alert, Box, Button, Checkbox, Divider, Stack, Table, Text } from "@mantine/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Divider,
+  Group,
+  Stack,
+  Table,
+  Text,
+} from "@mantine/core";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
@@ -9,9 +19,12 @@ import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { DataListPaper } from "@/components/data-list-paper";
 import { FarmProductLinkRecovery } from "@/components/farm-product-link-recovery";
+import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { ListState } from "@/components/list-state";
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
+import { ProductThumbnail } from "@/components/product-thumbnail";
+import { RecoveryAlert } from "@/components/recovery-alert";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { useToast } from "@/components/toast-provider";
 import { requestErrorMessage } from "@/lib/client-error";
@@ -21,11 +34,12 @@ import {
   farmListCanShowData,
   farmSupplyKey,
   retireFarmAccess,
+  useFarmAccess,
 } from "@/lib/farm-query";
 import { listAvailableFarmProducts, MAX_FARM_PRODUCT_LINKS } from "@/lib/farms-api";
 import { farmsCopy } from "@/lib/farms-copy";
 import { formatDecimalInput } from "@/lib/numeric-input";
-import type { AvailableFarmProduct, LinkableFarmProduct } from "@/lib/types";
+import type { AvailableFarmProduct, LinkableFarmProduct, StoreCategory } from "@/lib/types";
 import type { FarmProductLinkWrite } from "@/lib/use-farm-product-link-write";
 import styles from "./farm-product-picker.module.css";
 
@@ -60,12 +74,14 @@ function catalogConflict(
 export function FarmProductPicker({
   farmId,
   write,
+  categoriesQuery,
   onClose,
   onAccessLost,
   returnFocusRef,
 }: {
   farmId: string;
   write: FarmProductLinkWrite;
+  categoriesQuery: UseQueryResult<StoreCategory[]>;
   onClose: () => void;
   onAccessLost?: (cause: unknown) => void;
   returnFocusRef: RefObject<HTMLButtonElement | null>;
@@ -77,6 +93,7 @@ export function FarmProductPicker({
   const pickerId = useId();
   const reviewButton = useRef<HTMLButtonElement>(null);
   const currentSession = useIsAdminQueryScopeCurrent();
+  const access = useFarmAccess();
   const submittedRows = write.intent?.kind === "link" ? write.intent.products : [];
   const [selection, setSelection] = useState(
     () =>
@@ -87,20 +104,27 @@ export function FarmProductPicker({
   const [reviewing, setReviewing] = useState(false);
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
+  const [categoryId, setCategoryId] = useState("");
   const [page, setPage] = useState(1);
   const [catalogIssues, setCatalogIssues] = useState(() => new Map<string, string>());
-  const key = [...farmSupplyKey(farmId), "available", search, page];
+  const readsEnabled = !write.unresolved && !access.error && currentSession();
+  const key = [...farmSupplyKey(farmId), "available", search, categoryId, page];
   const query = useQuery({
     queryKey: key,
-    enabled: !write.unresolved,
-    queryFn: ({ signal }) => listAvailableFarmProducts(farmId, { search, page }, signal),
+    enabled: readsEnabled,
+    queryFn: ({ signal }) =>
+      listAvailableFarmProducts(
+        farmId,
+        { search, page, category_id: categoryId || undefined },
+        signal,
+      ),
   });
   const denial = farmAccessDenied(query.error) ? query.error : null;
   const data = farmListCanShowData(query.error) ? query.data : undefined;
   const lastPage = data ? Math.max(1, Math.ceil(data.meta.total / data.meta.page_size)) : page;
   const querySafe = query.isSuccess && !query.isFetching && page <= lastPage;
   const catalogComplete =
-    !search && page === 1 && Boolean(data && data.meta.total === data.data.length);
+    !search && !categoryId && page === 1 && Boolean(data && data.meta.total === data.data.length);
   useEffect(() => {
     if (!querySafe || !data || write.unresolved) return;
     setCatalogIssues((previous) => {
@@ -123,10 +147,11 @@ export function FarmProductPicker({
     }
   }, [client, currentSession, denial, onAccessLost]);
 
-  if (!currentSession() || denial) return null;
+  if (!currentSession() || access.error || denial) return null;
 
   const failure = write.failure;
   const locked = write.unresolved || write.blocked;
+  const categories = farmListCanShowData(categoriesQuery.error) ? (categoriesQuery.data ?? []) : [];
   const rows = data?.data ?? [];
   const issueFor = (id: string) => {
     const item = selection.get(id);
@@ -162,6 +187,11 @@ export function FarmProductPicker({
       setSearch(normalized);
       setPage(1);
     }
+  }
+
+  function applyCategory(value: string | null) {
+    setCategoryId(value ?? "");
+    setPage(1);
   }
 
   function select(products: LinkableFarmProduct[], checked: boolean) {
@@ -235,7 +265,7 @@ export function FarmProductPicker({
         </Table.Thead>
         <Table.Tbody>
           {loading ? (
-            <TableSkeletonRows columns={3} height={36} />
+            <TableSkeletonRows columns={3} height={48} />
           ) : (
             displayedRows.map((row) => {
               const name = locale === "vi" ? row.name_vi : row.name_en;
@@ -256,18 +286,21 @@ export function FarmProductPicker({
                     />
                   </Table.Td>
                   <Table.Td>
-                    <Stack gap={4} style={{ overflowWrap: "anywhere" }}>
-                      <Text fw={600}>{name}</Text>
-                      <Text c="dimmed" size="sm">
-                        {row.sku}
-                        {row.link_state === "removed" && ` · ${c.previouslySupplied}`}
-                      </Text>
-                      {issue && (
-                        <Text id={describedBy} c="danger" size="sm">
-                          {reviewMessage(issue)}
+                    <Group gap="sm" wrap="nowrap" miw={0}>
+                      <ProductThumbnail image={row.primary_image} />
+                      <Stack gap={4} miw={0} style={{ overflowWrap: "anywhere" }}>
+                        <Text fw={600}>{name}</Text>
+                        <Text c="dimmed" size="sm">
+                          {row.sku}
+                          {row.link_state === "removed" && ` · ${c.previouslySupplied}`}
                         </Text>
-                      )}
-                    </Stack>
+                        {issue && (
+                          <Text id={describedBy} c="danger" size="sm">
+                            {reviewMessage(issue)}
+                          </Text>
+                        )}
+                      </Stack>
+                    </Group>
                   </Table.Td>
                   <Table.Td style={{ overflowWrap: "anywhere" }}>
                     {formatDecimalInput(row.unit_size)}{" "}
@@ -364,6 +397,7 @@ export function FarmProductPicker({
             </Box>
           ) : (
             <ListToolbar
+              busy={locked}
               growSearch
               search={{
                 label: c.productSearch,
@@ -373,11 +407,36 @@ export function FarmProductPicker({
                 onSubmit: applySearch,
                 submitLabel: c.searchButton,
               }}
+              filterPopover={{
+                label: t.users.filter,
+                activeCount: categoryId ? 1 : 0,
+                clearLabel: t.common.clearFilters,
+                clearDisabled: !categoryId,
+                onClear: () => applyCategory(""),
+                children: (
+                  <FarmProductCategoryFilter
+                    categories={categories}
+                    pending={categoriesQuery.isPending}
+                    fetching={categoriesQuery.isFetching}
+                    disabled={locked || !categoriesQuery.isSuccess || categoriesQuery.isFetching}
+                    value={categoryId}
+                    onChange={applyCategory}
+                  />
+                ),
+              }}
               refresh={{
                 label: c.refreshAvailable,
                 onRefresh: refetch,
                 loading: query.isFetching && Boolean(data),
               }}
+            />
+          )}
+          {!reviewing && categoriesQuery.error && (
+            <RecoveryAlert
+              message={`${t.storeCatalog.category}: ${requestErrorMessage(categoriesQuery.error, t)}`}
+              retryLabel={t.common.retry}
+              onRetry={() => void categoriesQuery.refetch({ cancelRefetch: false })}
+              loading={categoriesQuery.isFetching}
             />
           )}
           <DataListPaper id={pickerId}>
@@ -386,7 +445,7 @@ export function FarmProductPicker({
               <ListState
                 embedded
                 empty={reviewing ? c.noSelectedProducts : c.availableProductsEmpty}
-                noResults={!reviewing && search ? c.noCatalogMatch : undefined}
+                noResults={!reviewing && (search || categoryId) ? c.noCatalogMatch : undefined}
                 hasData={reviewing || Boolean(data)}
                 isEmpty={(reviewing || Boolean(data)) && !displayedRows.length}
                 loading={loading}

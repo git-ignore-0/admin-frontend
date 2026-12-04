@@ -147,6 +147,41 @@ it("keeps supply browsing separate from Farm list browsing", () => {
   );
 });
 
+it("keeps the product category across Farm tabs, source details and the bulk return path", () => {
+  const category = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const params = new URLSearchParams(
+    `search=Hue&supply_search=rau&supply_page=2&supply_category=${category.toUpperCase()}`,
+  );
+  expect(readFarmSupplyContext(params)).toEqual({
+    search: "rau",
+    categoryId: category,
+    status: "supplying",
+    page: 2,
+  });
+  const query = `search=Hue&supply_search=rau&supply_category=${category}&supply_page=2`;
+  expect(farmHref(params, { id: "farm-1", tab: "information" })).toBe(
+    `/farms/farm-1?${query}&tab=information`,
+  );
+  expect(farmHref(params, { id: "farm-1", productId: "product-1" })).toBe(
+    `/farms/farm-1/products/product-1?${query}`,
+  );
+  expect(farmHref(params, { id: "farm-1", bulk: true })).toBe(
+    `/farms/farm-1/stock-batches/new?${query}`,
+  );
+  expect(
+    farmHref(params, {
+      id: "farm-1",
+      supply: { ...readFarmSupplyContext(params), categoryId: undefined, page: 1 },
+    }),
+  ).toBe("/farms/farm-1?search=Hue&supply_search=rau");
+});
+
+it.each(["", "invalid", "123"])("drops an invalid supply category %j", (category) => {
+  const params = new URLSearchParams({ supply_category: category });
+  expect(readFarmSupplyContext(params)).toEqual({ search: "", status: "supplying", page: 1 });
+  expect(farmHref(params, { id: "farm-1" })).toBe("/farms/farm-1");
+});
+
 it("normalizes unsupported supply filters and resets their page independently", () => {
   const context = new URLSearchParams(
     "search=hue&page=4&supply_search=%20rau%20&supply_page=10001&supply_status=pause&next=//bad.example",
