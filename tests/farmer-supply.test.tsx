@@ -81,6 +81,10 @@ function quantity(n: number) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+  });
   vi.resetAllMocks();
   vi.mocked(farmerFarm).mockImplementation(async (token) =>
     farm(token === farmA ? "Farm A" : "Farm B"),
@@ -96,9 +100,18 @@ beforeEach(() => {
     meta: { idempotent_replay: false },
   });
 });
-afterEach(() => {
-  cleanup();
-  fragment("");
+afterEach(async () => {
+  try {
+    cleanup();
+    // Finish transition callbacks while jsdom is still available.
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    fragment("");
+  }
 });
 
 describe("Farmer access and scope retirement", () => {

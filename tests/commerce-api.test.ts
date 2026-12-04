@@ -189,23 +189,26 @@ describe("Product sale mode contract", () => {
         min_order_quantity: 350,
       },
     ],
-  ] as const)("rejects a weight conversion response with a different %s", async (_field, response) => {
-    fetchMock.mockResolvedValueOnce(
-      Response.json({ data: { ...response, version: 4, capabilities } }),
-    );
-    await expect(
-      saveStoreProduct(
-        {
-          version: 3,
-          sale_mode: "weight",
-          retail_price_vnd: productResponse.retail_price_vnd,
-          min_order_quantity: 200,
-        },
-        productId,
-      ),
-    ).rejects.toThrow("invalid_response");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
+  ] as const)(
+    "rejects a weight conversion response with a different %s",
+    async (_field, response) => {
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ data: { ...response, version: 4, capabilities } }),
+      );
+      await expect(
+        saveStoreProduct(
+          {
+            version: 3,
+            sale_mode: "weight",
+            retail_price_vnd: productResponse.retail_price_vnd,
+            min_order_quantity: 200,
+          },
+          productId,
+        ),
+      ).rejects.toThrow("invalid_response");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("Commerce API and compatibility adapter", () => {
