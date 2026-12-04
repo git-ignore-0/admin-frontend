@@ -162,6 +162,17 @@ describe("backend API target", () => {
     expect(isAllowedBackendRequest("GET", [...base, "not-a-uuid"])).toBe(false);
   });
 
+  it("allowlists only POST on the exact admin Store order Share path", () => {
+    const id = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+    const share = ["admin", "store-orders", id, "share"];
+    expect(isAllowedBackendRequest("POST", share)).toBe(true);
+    for (const method of ["GET", "PATCH", "PUT", "DELETE"])
+      expect(isAllowedBackendRequest(method, share)).toBe(false);
+    expect(isAllowedBackendRequest("POST", ["admin", "store-orders", "bad", "share"])).toBe(false);
+    expect(isAllowedBackendRequest("POST", [...share, "extra"])).toBe(false);
+    expect(isAllowedBackendRequest("POST", ["public", "store-order-shares", "lookup"])).toBe(false);
+  });
+
   it("allowlists exact Farm, media, product and stock-batch methods", () => {
     const farm = "24803641-2dce-4cac-8fc4-91e55f03e95f";
     const product = "11111111-1111-4111-8111-111111111111";

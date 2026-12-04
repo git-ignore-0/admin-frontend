@@ -481,6 +481,24 @@ export async function getStoreOrder(
   return requireStoreOrderDetail(order, orderId);
 }
 
+export async function getStoreOrderShareToken(
+  id: string,
+  signal?: AbortSignal,
+  options?: StoreOrderRequestOptions,
+) {
+  if (!isUuid(id)) throw invalidApiResponse();
+  const data = await api<unknown>(
+    `admin/store-orders/${id.toLowerCase()}/share`,
+    { method: "POST", body: "{}", signal },
+    options,
+  );
+  const token = isApiObject(data) ? data.share_token : undefined;
+  if (typeof token !== "string" || token.length !== 64 || !/^[a-f0-9]{64}$/.test(token)) {
+    throw invalidApiResponse();
+  }
+  return token;
+}
+
 export async function mutateStoreOrder(
   id: string,
   action: StoreOrderAction,

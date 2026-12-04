@@ -18,7 +18,7 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { IconRefresh } from "@tabler/icons-react";
+import { IconRefresh, IconShare } from "@tabler/icons-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
@@ -56,6 +56,7 @@ import {
   getStoreOrder,
   getStoreOrderActions,
   getStoreOrderPrimaryAction,
+  getStoreOrderShareToken,
   IdempotencyKeyStore,
   inspectStoreFarmDraft,
   MAX_STORE_QUANTITY,
@@ -156,9 +157,11 @@ type RestockDraft = Record<string, { raw: string; locale: AdminLocale; rejected?
 export function StoreOrderDetail({
   orderId,
   listSearch = "",
+  publicOrigin = null,
 }: {
   orderId: string;
   listSearch?: string;
+  publicOrigin?: string | null;
 }) {
   const routeId = orderId.toLowerCase();
   return (
@@ -167,6 +170,7 @@ export function StoreOrderDetail({
       orderId={routeId}
       pathname={`/store-orders/${encodeURIComponent(orderId)}`}
       listSearch={listSearch}
+      publicOrigin={publicOrigin}
     />
   );
 }
@@ -175,10 +179,12 @@ function StoreOrderDetailContent({
   orderId,
   pathname,
   listSearch,
+  publicOrigin,
 }: {
   orderId: string;
   pathname: string;
   listSearch: string;
+  publicOrigin: string | null;
 }) {
   const { locale, t } = useAdminI18n();
   const toast = useToast();
@@ -218,6 +224,8 @@ function StoreOrderDetailContent({
   const receivedAt = useRef(performance.now());
   const requestId = useRef(0);
   const readController = useRef<AbortController | null>(null);
+  const shareController = useRef<AbortController | null>(null);
+  const [sharing, setSharing] = useState(false);
   const refreshControl = useRef<HTMLButtonElement>(null);
   const initialRead = useRef(false);
   const expiryReloaded = useRef<string | null>(null);
@@ -253,6 +261,9 @@ function StoreOrderDetailContent({
 
   const retireOrder = useCallback(
     (discardIntent: boolean) => {
+      shareController.current?.abort();
+      shareController.current = null;
+      setSharing(false);
       setOrder(null);
       setDraft(new Map());
       csaRevision.current = null;
@@ -318,6 +329,8 @@ function StoreOrderDetailContent({
       mounted.current = false;
       requestId.current += 1;
       readController.current?.abort();
+      shareController.current?.abort();
+      shareController.current = null;
       initialRead.current = false;
     };
   }, []);
@@ -498,6 +511,80 @@ function StoreOrderDetailContent({
   ]
     .filter((event) => event.value)
     .sort((a, b) => Date.parse(a.value!) - Date.parse(b.value!));
+
+  async function shareOrder() {
+    if (!isMounted() || currentOrder.id.toLowerCase() !== orderId || shareController.current) {
+      return;
+    }
+    if (!publicOrigin) {
+      toast(c.shareOriginUnavailable, "error");
+      return;
+    }
+    const url = new URL("/store/orders/share/vi", publicOrigin);
+    const clipboard = navigator.clipboard;
+    const canWriteItem =
+      typeof ClipboardItem === "function" && typeof clipboard?.write === "function";
+    if (!canWriteItem && typeof clipboard?.writeText !== "function") {
+      toast(c.shareClipboardError, "error");
+      return;
+    }
+
+    const controller = new AbortController();
+    shareController.current = controller;
+    setSharing(true);
+    const isCurrent = () =>
+      isMounted() && shareController.current === controller && !controller.signal.aborted;
+    const assertCurrent = () => {
+      if (!isCurrent()) throw new DOMException("Share canceled", "AbortError");
+    };
+    let requestFailed = false;
+    const link = getStoreOrderShareToken(orderId, controller.signal, {
+      shouldRedirectToLogin: isCurrent,
+    }).then(
+      (token) => {
+        assertCurrent();
+        url.hash = `token=${token}`;
+        return url.href;
+      },
+      (error: unknown) => {
+        requestFailed = true;
+        throw error;
+      },
+    );
+
+    async function writeLink() {
+      if (canWriteItem) {
+        // Dispatch from the click. The browser receives the text only after the token is validated.
+        const text = link.then((href) => {
+          assertCurrent();
+          return new Blob([href], { type: "text/plain" });
+        });
+        // A denied write may leave the browser with no consumer for the deferred data.
+        void text.catch(() => {});
+        await clipboard.write([new ClipboardItem({ "text/plain": text })]);
+      } else {
+        const href = await link;
+        assertCurrent();
+        await clipboard.writeText(href);
+      }
+    }
+
+    try {
+      await Promise.all([link, writeLink()]);
+      if (isCurrent()) toast(latestCopy.current.c.shareCopied);
+    } catch (caught) {
+      if (isCurrent()) {
+        const { c, t } = latestCopy.current;
+        toast(requestFailed ? requestErrorMessage(caught, t) : c.shareClipboardError, "error");
+      }
+      controller.abort();
+    } finally {
+      if (shareController.current === controller) {
+        shareController.current = null;
+        if (isMounted()) setSharing(false);
+      }
+    }
+  }
 
   function openAction(next: StoreOrderAction) {
     if (
@@ -792,6 +879,16 @@ function StoreOrderDetailContent({
               <IconRefresh size={17} aria-hidden />
             </ActionIcon>
           </Tooltip>
+          <Button
+            variant="default"
+            type="button"
+            leftSection={<IconShare size={17} aria-hidden />}
+            loading={sharing}
+            aria-busy={sharing}
+            onClick={shareOrder}
+          >
+            {c.share}
+          </Button>
           {recoveryAction && (
             <Button
               variant="default"
