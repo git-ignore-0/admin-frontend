@@ -96,6 +96,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
   if (path[0] === "public" && path[1] === "shipping-areas") {
     return invalidLocale(params, true) || [...params.keys()].some((key) => key !== "locale");
   }
+  if (path[0] === "public" && path[1] === "shipping-quotes") return params.size > 0;
   if (path[0] === "administrative-units" && path[1] === "wards") {
     const codes = params.getAll("province");
     return codes.length !== 1 || !PROVINCE_CODE.test(codes[0]);
@@ -178,6 +179,9 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
     );
   }
   if (resource === "store-orders") {
+    if (request.method === "GET" && id !== undefined && action === undefined) {
+      return params.size > 0 && (params.size !== 1 || params.get("prefill") !== "1");
+    }
     if (request.method !== "GET" || id !== undefined) return params.size > 0;
     const allowed = new Set([
       "page",

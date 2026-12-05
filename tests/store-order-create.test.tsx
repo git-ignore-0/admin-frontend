@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AdminI18nProvider, useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderCreate } from "@/components/store-order-create";
+import { StoreOrderDuplicate } from "@/components/store-order-duplicate";
 import { ToastProvider } from "@/components/toast-provider";
 import { adminTodayIso, isoDateToAdminInput } from "@/lib/admin-date";
 import type {
@@ -18,6 +19,7 @@ import type { StoreProduct } from "@/lib/types";
 import { useAcknowledgeStoreOrderCreation } from "@/lib/use-store-order-creation";
 import { deferred } from "./deferred";
 import { selectOption } from "./select-option";
+import { adminDeliveredStoreOrderFixture, storeOrderFixture } from "./store-orders-fixture";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -28,9 +30,10 @@ vi.mock("@/components/store-order-create-buyer", async (importOriginal) => {
   const { StoreOrderBuyerFields } =
     await importOriginal<typeof import("@/components/store-order-create-buyer")>();
   return {
-    useStoreOrderBuyer: (userId: string | null) => ({
-      eligible: Boolean(userId),
-      address: userId ? { ...address, is_supported: true } : null,
+    useStoreOrderBuyer: (selectedUserId: string | null) => ({
+      eligible: selectedUserId === userId,
+      address: selectedUserId === userId ? { ...savedUserAddress, is_supported: true } : null,
+      refetch: refetchSavedAddress,
     }),
     StoreOrderBuyerFields: (props: Parameters<typeof StoreOrderBuyerFields>[0]) =>
       props.buyerType === "guest" ? (
@@ -76,6 +79,8 @@ const address = {
   ward_code: "22015",
   address: "12 Nguyen Hue",
 };
+let savedUserAddress = address;
+const refetchSavedAddress = vi.fn();
 const product: StoreProduct = {
   id: "11111111-1111-4111-8111-111111111111",
   category_id: "33333333-3333-4333-8333-333333333333",
@@ -106,10 +111,22 @@ const discontinuedProduct: StoreProduct = {
   status: "discontinued",
   translations: [{ locale: "en", name: "Basil", description: "", short_description: "" }],
 };
+function catalogProduct(item: StoreProduct, available: number) {
+  return {
+    ...item,
+    sale_mode: "unit",
+    price_basis_quantity: 1,
+    min_order_quantity: 1,
+    available_quantity: available,
+    max_order_quantity: available,
+  };
+}
 const confirmation = "c".repeat(64);
 const collection = "/api/backend/admin/store-orders";
 const quotePath = `${collection}/quote`;
+const duplicateReadPath = `${collection}/${orderId}?prefill=1`;
 const shippingAreasPath = "/api/backend/public/shipping-areas?locale=";
+const shippingQuotePath = "/api/backend/public/shipping-quotes";
 const recoverySlot = "nfv-admin-store-order-recovery:v1:test-one";
 const supportedShippingAreas = [
   {
@@ -136,13 +153,21 @@ function stubOrderFetch(
   orderFetch: (path: string, init: RequestInit) => Promise<Response>,
   getAreas = async () => Response.json({ data: supportedShippingAreas }),
 ) {
-  vi.stubGlobal("fetch", (path: string, init: RequestInit) =>
-    path.startsWith(shippingAreasPath)
-      ? getAreas()
-      : isSuggestion(path, init)
-        ? makeQuote(readBody(init) as StoreOrderQuoteInput)
-        : orderFetch(path, init),
-  );
+  vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
+    if (path.startsWith(shippingAreasPath)) return getAreas();
+    if (path === shippingQuotePath) {
+      const { ward_code } = readBody(init) as typeof address;
+      return Response.json({
+        data: {
+          supported: true,
+          shipping_fee_vnd: ward_code === "00004" ? "15000" : "30000",
+        },
+      });
+    }
+    return isSuggestion(path, init)
+      ? makeQuote(readBody(init) as StoreOrderQuoteInput)
+      : orderFetch(path, init);
+  });
 }
 
 function readBody(init: RequestInit | undefined): unknown {
@@ -155,6 +180,7 @@ function makeQuote(
   input: StoreOrderQuoteInput,
   recipient = input.guest ?? address,
   suggestedPrice = 45000,
+  suggestedShippingFee = "30000",
 ) {
   const delivered = input.initial_status === "delivered";
   const lines = input.lines.map((line) => {
@@ -181,7 +207,7 @@ function makeQuote(
     };
   });
   const subtotal = lines.reduce((sum, line) => sum + Number(line.subtotal_vnd), 0);
-  const shipping = input.shipping_fee_vnd === undefined ? 30000 : Number(input.shipping_fee_vnd);
+  const shipping = Number(input.shipping_fee_vnd ?? suggestedShippingFee);
   return Response.json({
     data: {
       initial_status: input.initial_status,
@@ -194,7 +220,7 @@ function makeQuote(
       shipping_discount_reason: null,
       subtotal_vnd: String(subtotal),
       shipping_fee_vnd: String(shipping),
-      suggested_shipping_fee_vnd: "30000",
+      suggested_shipping_fee_vnd: suggestedShippingFee,
       total_vnd: String(subtotal + shipping),
       lines,
       confirmation,
@@ -253,6 +279,7 @@ function tree(
   session = "one",
   scope?: RefObject<(() => void) | null>,
   loadedOrderId?: string,
+  sourceOrderId?: string,
 ) {
   return (
     <div data-admin-order-recovery={`test-${session}`}>
@@ -262,13 +289,125 @@ function tree(
             <SwitchLocale />
             <RefreshShippingAreas />
             <AcknowledgeDetail id={loadedOrderId} />
-            {show && <StoreOrderCreate />}
+            {show &&
+              (sourceOrderId ? (
+                <StoreOrderDuplicate key={sourceOrderId} sourceOrderId={sourceOrderId} />
+              ) : (
+                <StoreOrderCreate />
+              ))}
           </AdminQueryProvider>
         </ToastProvider>
       </AdminI18nProvider>
     </div>
   );
 }
+
+it("loads a fresh delivery fee as soon as the guest chooses a ward", async () => {
+  const quote = deferred<Response>();
+  vi.stubGlobal("fetch", (path: string) => {
+    if (path.startsWith(shippingAreasPath))
+      return Promise.resolve(Response.json({ data: supportedShippingAreas }));
+    if (path === shippingQuotePath) return quote.promise;
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(tree());
+  fireEvent.click(screen.getByRole("button", { name: "Choose guest" }));
+  const province = screen.getByRole("combobox", { name: "Province/City" });
+  await waitFor(() => expect(province).toBeEnabled());
+  selectOption(province, "66");
+  selectOption(screen.getByRole("combobox", { name: "Ward/Commune" }), "22015");
+  await act(async () =>
+    quote.resolve(Response.json({ data: { supported: true, shipping_fee_vnd: "42000" } })),
+  );
+  const fee = screen.getByRole("textbox", { name: /Delivery fee/i });
+  await waitFor(() => expect(fee).toHaveValue("42.000"));
+  expect(screen.queryByText(/Suggested delivery fee:/i)).not.toBeInTheDocument();
+  fireEvent.change(fee, { target: { value: "10000" } });
+  expect(fee).toHaveValue("10.000");
+  expect(screen.getByRole("textbox", { name: "Delivery date" })).toHaveValue("");
+});
+
+it.each([null, userId])(
+  "prefills eligible products and the buyer %s from an order",
+  async (buyer) => {
+    const oldLine = {
+      ...storeOrderFixture().lines[0],
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      product_id: product.id,
+      quantity: 5,
+      unit_price_vnd: "10000",
+      cash_quantity: 5,
+      cash_subtotal_vnd: "50000",
+    };
+    const soldOut = {
+      ...product,
+      id: "66666666-6666-4666-8666-666666666666",
+      sku: "CARROT",
+      translations: [{ ...product.translations[0], name: "Carrot" }],
+    };
+    const order = adminDeliveredStoreOrderFixture({
+      id: orderId,
+      buyer_user_id: buyer,
+      shipping_address: { ...address, recipient_name: "Original recipient" },
+      lines: [
+        oldLine,
+        { ...oldLine, id: userId, product_id: discontinuedProduct.id, name: "Basil" },
+        { ...oldLine, id: farmId, product_id: soldOut.id, name: "Carrot" },
+      ],
+    });
+    vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
+      if (path === duplicateReadPath) return Promise.resolve(Response.json({ data: order }));
+      if (path.startsWith("/api/backend/admin/store-products?")) {
+        return Promise.resolve(
+          Response.json({
+            data: [catalogProduct(product, 2), catalogProduct(soldOut, 0)],
+            meta: { page: 1, page_size: 50, total: 2 },
+          }),
+        );
+      }
+      if (path.startsWith(shippingAreasPath))
+        return Promise.resolve(Response.json({ data: supportedShippingAreas }));
+      if (path === shippingQuotePath && (readBody(init) as typeof address).ward_code === "22015")
+        return Promise.resolve(
+          Response.json({ data: { supported: true, shipping_fee_vnd: "30000" } }),
+        );
+      if (buyer && path === quotePath)
+        return Promise.resolve(makeQuote(readBody(init) as StoreOrderQuoteInput));
+      if (buyer && path === collection) {
+        const input = readBody(init) as StoreOrderCreateInput;
+        expect(input.buyer_user_id).toBe(buyer);
+        return Promise.resolve(created(input, { id: orderId }));
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    render(tree(true, "one", undefined, undefined, orderId));
+    expect(await screen.findByRole("textbox", { name: /Quantity · Tomato/ })).toHaveValue("1");
+    expect(screen.getByRole("textbox", { name: "Unit price (VND) · Tomato" })).toHaveValue(
+      "45.000",
+    );
+    expect(screen.queryByRole("textbox", { name: /Quantity · (Basil|Carrot)/ })).toBeNull();
+    expect(screen.getByRole("note")).toHaveTextContent("Basil");
+    expect(screen.getByRole("note")).toHaveTextContent("Carrot");
+    expect(statusSelect()).toHaveValue("Awaiting payment");
+    expect(screen.getByRole("textbox", { name: "Delivery date" })).toHaveValue("");
+    if (buyer === null)
+      expect(screen.getByRole("textbox", { name: /recipient name/i })).toHaveValue(
+        "Original recipient",
+      );
+    else expect(screen.queryByDisplayValue("Original recipient")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("30.000"),
+    );
+    if (buyer) {
+      selectOption(statusSelect(), "delivered");
+      submitDraft();
+      await approveQuote();
+      fireEvent.click(await screen.findByRole("button", { name: "Create another order" }));
+      await waitFor(() => expect(router.replace).toHaveBeenLastCalledWith("/store-orders/new"));
+    }
+  },
+);
 
 const statusSelect = () => screen.getByRole("combobox", { name: /Starting status/ });
 
@@ -306,7 +445,7 @@ async function setupDraft(
     },
   );
   if (buyer === "user") {
-    // The Backend's proposal fills in the Farm of a waiting order and the delivery fee.
+    // The Backend supplies the fee and suggests a Farm for a waiting order.
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("30.000"),
     );
@@ -315,7 +454,7 @@ async function setupDraft(
         expect(screen.getByRole("combobox", { name: /Farm · / })).toHaveValue("Farm A · 10 left"),
       );
     }
-  }
+  } else await fillGuestAddress();
   fireEvent.change(screen.getByRole("textbox", { name: /Delivery fee/i }), {
     target: { value: "7000" },
   });
@@ -374,7 +513,6 @@ it.each(["payment_pending", "delivered"] as const)(
     render(tree());
     expect(getAreas).not.toHaveBeenCalled();
     await setupDraft(kind, "guest");
-    await fillGuestAddress();
     expect(getAreas).toHaveBeenCalledTimes(1);
     const province = screen.getByRole("combobox", { name: "Province/City" });
     const refresh = () =>
@@ -419,7 +557,6 @@ it("rechecks a historical guest area without cache invalidation before both quot
   stubOrderFetch(orderFetch, getAreas);
   render(tree());
   await setupDraft("delivered", "guest");
-  await fillGuestAddress();
   expect(getAreas).toHaveBeenCalledTimes(1);
 
   areas = supportedShippingAreas.slice(1);
@@ -432,6 +569,9 @@ it("rechecks a historical guest area without cache invalidation before both quot
 
   selectOption(province, "01");
   selectOption(screen.getByRole("combobox", { name: "Ward/Commune" }), "00004");
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("15.000"),
+  );
   orderFetch.mockImplementationOnce(async (_path, init) =>
     makeQuote(
       readBody(init) as StoreOrderQuoteInput,
@@ -454,6 +594,35 @@ it("rechecks a historical guest area without cache invalidation before both quot
   expect(screen.getByRole("textbox", { name: /Unit price/ })).toHaveValue("34.000");
 });
 
+it("prefills available products beyond the first catalog-lookup batch", async () => {
+  const oldLine = storeOrderFixture().lines[0];
+  const lines = Array.from({ length: 51 }, (_, index) => {
+    const suffix = String(index).padStart(12, "0");
+    return {
+      ...oldLine,
+      id: `10000000-0000-4000-8000-${suffix}`,
+      product_id: `20000000-0000-4000-8000-${suffix}`,
+    };
+  });
+  const order = adminDeliveredStoreOrderFixture({
+    id: orderId,
+    buyer_user_id: userId,
+    lines,
+  });
+  const lastProduct = { ...product, id: lines[50].product_id };
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path === duplicateReadPath) return Response.json({ data: order });
+    if (path === shippingQuotePath)
+      return Response.json({ data: { supported: true, shipping_fee_vnd: "30000" } });
+    const ids = new URL(path, "http://localhost").searchParams.get("product_ids")?.split(",") ?? [];
+    if (ids.length > 50) return businessError("validation_error", 400);
+    const data = ids.includes(lastProduct.id) ? [catalogProduct(lastProduct, 2)] : [];
+    return Response.json({ data, meta: { page: 1, page_size: 50, total: data.length } });
+  });
+  render(tree(true, "one", undefined, undefined, orderId));
+  expect(await screen.findByRole("textbox", { name: "Quantity · Tomato" })).toHaveValue("1");
+});
+
 it.each(["quote", "confirmation"] as const)(
   "fails closed when an area refresh fails before %s and preserves the draft",
   async (boundary) => {
@@ -464,7 +633,6 @@ it.each(["quote", "confirmation"] as const)(
     stubOrderFetch(orderFetch, getAreas);
     render(tree());
     await setupDraft("delivered", "guest");
-    await fillGuestAddress();
     if (boundary === "confirmation") {
       submitDraft();
       await screen.findByRole("dialog", { name: "Review order details" });
@@ -493,7 +661,6 @@ it("shares an in-flight area read and retires the quote when the draft changes",
   stubOrderFetch(orderFetch, getAreas);
   render(tree());
   await setupDraft("delivered", "guest");
-  await fillGuestAddress();
   getAreas.mockReturnValueOnce(pending.promise);
   fireEvent.click(screen.getByRole("button", { name: "Refresh shipping areas" }));
   submitDraft();
@@ -515,7 +682,6 @@ it.each(["payment_pending", "delivered"] as const)(
     stubOrderFetch(orderFetch, getAreas);
     render(tree());
     await setupDraft(kind, "guest");
-    await fillGuestAddress();
     const input = guestPhone();
     fireEvent.change(input, { target: { value: "0612345678" } });
     fireEvent.submit(input.form!);
@@ -534,7 +700,6 @@ it("retires an active guest quote after a valid phone change or a rejected repla
   stubOrderFetch(orderFetch);
   render(tree());
   await setupDraft("delivered", "guest");
-  await fillGuestAddress();
   submitDraft();
   const initialReview = await screen.findByRole("dialog", { name: "Review order details" });
   const input = guestPhone();
@@ -579,7 +744,6 @@ it.each([
     stubOrderFetch(orderFetch, getAreas);
     render(tree());
     await setupDraft("delivered", "guest");
-    await fillGuestAddress();
     if (boundary === "confirmation") {
       submitDraft();
       await screen.findByRole("dialog", { name: "Review order details" });
@@ -616,7 +780,6 @@ it("focuses the required phone on submit and preserves a Backend guest phone err
   stubOrderFetch(orderFetch);
   render(tree());
   await setupDraft("payment_pending", "guest");
-  await fillGuestAddress();
   const input = guestPhone();
   fireEvent.change(input, { target: { value: "" } });
   fireEvent.submit(input.form!);
@@ -645,7 +808,6 @@ it("revalidates once on repeated confirmation and replays an uncertain guest req
   stubOrderFetch(orderFetch, getAreas);
   render(tree());
   await setupDraft("delivered", "guest");
-  await fillGuestAddress();
   submitDraft();
   await screen.findByRole("dialog", { name: "Review order details" });
   getAreas.mockReturnValueOnce(pending.promise);
@@ -675,7 +837,6 @@ it.each(["quote", "create"] as const)(
     stubOrderFetch(orderFetch, getAreas);
     render(tree());
     await setupDraft("delivered", "guest");
-    await fillGuestAddress();
     submitDraft();
     if (boundary === "create") await approveQuote();
 
@@ -691,6 +852,9 @@ it.each(["quote", "create"] as const)(
     if (boundary === "quote") expect(screen.queryByRole("option", { name: "Đắk Lắk" })).toBeNull();
     fireEvent.click(replacement);
     selectOption(ward, "00004");
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("15.000"),
+    );
     orderFetch.mockImplementationOnce(async (_path, init) =>
       makeQuote(
         readBody(init) as StoreOrderQuoteInput,
@@ -713,7 +877,6 @@ it("rechecks the same historical guest address after a rejection without discard
   stubOrderFetch(orderFetch, getAreas);
   render(tree());
   await setupDraft("delivered", "guest");
-  await fillGuestAddress();
   const ward = screen.getByRole("combobox", { name: "Ward/Commune" });
   submitDraft();
   await waitFor(() => expect(ward).toBeInvalid());
@@ -757,6 +920,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-05T05:00:00Z"));
   pickedProduct = product;
+  savedUserAddress = address;
+  refetchSavedAddress.mockReset();
   let pending = Promise.resolve<unknown>(undefined);
   Object.defineProperty(navigator, "locks", {
     configurable: true,
@@ -797,7 +962,6 @@ it("recovers a committed order after full reload with only scoped transaction me
   stubOrderFetch(fetcher);
   const first = render(tree());
   await setupDraft("delivered", "guest");
-  await fillGuestAddress();
   submitDraft();
   await approveQuote();
   await screen.findByRole("button", { name: "Check result" });
@@ -874,7 +1038,7 @@ it("refuses to send from an already reviewed tab when another tab reserves a key
   localStorage.setItem(recoverySlot, JSON.stringify({ key }));
   await approveQuote();
   expect(await screen.findByRole("button", { name: "Check result" })).toBeVisible();
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual([quotePath, quotePath]);
   expect(localStorage.getItem(recoverySlot)).toBe(JSON.stringify({ key }));
 });
 
@@ -921,7 +1085,7 @@ it("does not send a create when the browser cannot write its recovery key", asyn
   try {
     await approveQuote();
     expect(await screen.findByText(/storage is unavailable/)).toBeVisible();
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([quotePath, quotePath]);
     expect(screen.getByRole("textbox", { name: /Quantity/ })).toHaveValue("2");
   } finally {
     write.mockRestore();
@@ -966,10 +1130,7 @@ it.each([
     submitDraft();
     expect(requests).toEqual([]);
     await setupDraft(status, buyer);
-    if (buyer === "guest") {
-      await fillGuestAddress();
-      replaceGuestPhoneByPaste("(090) 123-4567");
-    }
+    if (buyer === "guest") replaceGuestPhoneByPaste("(090) 123-4567");
     submitDraft();
     const dialog = await screen.findByRole("dialog", { name: "Review order details" });
     expect(within(dialog).getByText("12 Nguyen Hue, Ward, Đắk Lắk")).toBeVisible();
@@ -978,7 +1139,10 @@ it.each([
     expect(requests).toHaveLength(1);
     await approveQuote();
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/store-orders/${orderId}`));
-    expect(requests.map(({ path }) => path)).toEqual([quotePath, collection]);
+    expect(requests.map(({ path }) => path)).toEqual(
+      buyer === "user" ? [quotePath, quotePath, collection] : [quotePath, collection],
+    );
+    if (buyer === "user") expect(requests[1].body).toEqual(requests[0].body);
     const delivered = status === "delivered";
     expect(requests[0].body).toEqual({
       kind: "recorded",
@@ -1000,7 +1164,7 @@ it.each([
         },
       ],
     });
-    expect(requests[1].body).toEqual({
+    expect(requests.at(-1)?.body).toEqual({
       ...(requests[0].body as object),
       confirmation,
       idempotency_key: expect.any(String),
@@ -1048,7 +1212,7 @@ it.each([
     );
     expect(label.nextElementSibling).toHaveTextContent(formatStoreMoney(total, "en"));
   };
-  expect(feeInput()).toHaveValue("");
+  await waitFor(() => expect(feeInput()).toHaveValue("30.000"));
   fireEvent.change(feeInput(), { target: { value: expectedFee } });
   addProduct();
   expect(screen.getByRole("textbox", { name: "Quantity · Tomato" })).toHaveValue("1");
@@ -1128,16 +1292,14 @@ it("abandons an in-flight quote when the draft changes and keeps the draft acros
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it("requires a second confirmation after a price or address conflict", async () => {
+it("requires a second confirmation after a price conflict", async () => {
   let writes = 0;
-  let quotes = 0;
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {
     if (path === quotePath) {
-      quotes++;
       return makeQuote(
         readBody(init) as StoreOrderQuoteInput,
-        quotes === 1 ? address : { ...address, address: "Updated street" },
-        quotes === 1 ? 45000 : 47000,
+        address,
+        writes === 0 ? 45000 : 47000,
       );
     }
     writes++;
@@ -1154,12 +1316,11 @@ it("requires a second confirmation after a price or address conflict", async () 
   expect(writes).toBe(1);
   expect(screen.getByRole("textbox", { name: /Quantity/ })).toHaveValue("2");
   submitDraft();
-  const dialog = await screen.findByRole("dialog", { name: "Review order details" });
-  expect(within(dialog).getByText(/Updated street/)).toBeVisible();
-  expect(within(dialog).getByText(/recipient information changed/)).toBeVisible();
+  await screen.findByRole("dialog", { name: "Review order details" });
   expect(writes).toBe(1);
   await approveQuote();
   await waitFor(() => expect(router.replace).toHaveBeenCalledOnce());
+  expect(writes).toBe(2);
 });
 
 it.each([499, 502, 504])(
@@ -1197,8 +1358,7 @@ it.each([499, 502, 504])(
 it("keeps the receipt across route remount and suppresses completion after a session change", async () => {
   let finish!: (response: Response) => void;
   let request: StoreOrderCreateInput | undefined;
-  vi.stubGlobal(
-    "fetch",
+  stubOrderFetch(
     vi.fn((path: string, init: RequestInit) => {
       if (path === quotePath)
         return Promise.resolve(makeQuote(readBody(init) as StoreOrderQuoteInput));
@@ -1254,7 +1414,6 @@ it.each([false, true])(
     );
     const view = render(tree());
     await setupDraft("delivered", "guest");
-    await fillGuestAddress();
     submitDraft();
     await approveQuote();
     await waitFor(() => expect(finish).toBeTypeOf("function"));
@@ -1297,6 +1456,7 @@ it("recovers the matching receipt after an unreadable create response", async ()
   await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/store-orders/${orderId}`));
   expect(fetcher.mock.calls.map(([path]) => path.split("?")[0])).toEqual([
     quotePath,
+    quotePath,
     collection,
     collection,
   ]);
@@ -1327,7 +1487,12 @@ it("checks a conflicting key without treating the other order as this intent", a
   expect(router.replace).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Create another order" }));
   expect(await screen.findByRole("button", { name: "Create order" })).toBeEnabled();
-  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls.map(([path]) => path.split("?")[0])).toEqual([
+    quotePath,
+    quotePath,
+    collection,
+    collection,
+  ]);
 });
 
 it("keeps the draft and original key after a remounted retry gets a requote conflict", async () => {
@@ -1392,7 +1557,6 @@ it.each([
     stubOrderFetch(fetcher);
     render(tree());
     await setupDraft("delivered", "guest");
-    await fillGuestAddress();
     const input = screen.getByRole<HTMLInputElement>("textbox", { name });
     fireEvent.focus(input);
     input.select();
@@ -1421,8 +1585,7 @@ it.each([
 );
 
 it("restores focus after closing the confirmation and moves it to recovery when needed", async () => {
-  vi.stubGlobal(
-    "fetch",
+  stubOrderFetch(
     vi.fn(async (path: string, init: RequestInit) =>
       path === quotePath
         ? makeQuote(readBody(init) as StoreOrderQuoteInput)
@@ -1471,7 +1634,6 @@ it("maps a changed product to its row and keeps the row error until the line is 
   stubOrderFetch(fetcher);
   render(tree());
   await setupDraft("delivered", "guest");
-  await fillGuestAddress();
   submitDraft();
   const message = /cannot be used for the selected status/i;
   expect((await screen.findAllByText(message)).length).toBeGreaterThan(0);
@@ -1491,7 +1653,9 @@ it("fills in the Backend's Farm and delivery fee, then clears Farms when the ord
   await waitFor(() =>
     expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("30.000"),
   );
-  expect(screen.getByRole("combobox", { name: /Farm · / })).toHaveValue("Farm A · 10 left");
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: /Farm · / })).toHaveValue("Farm A · 10 left"),
+  );
   expect(statusSelect()).toHaveValue("Awaiting delivery");
   fireEvent.change(screen.getByRole("textbox", { name: /Quantity/ }), { target: { value: "4" } });
   selectOption(statusSelect(), "delivered");
@@ -1516,47 +1680,122 @@ it("drops the suggested delivery fee of the previous buyer instead of sending it
 });
 
 it("ignores a delivery fee proposed for an address the Admin has already left", async () => {
-  const pending: Array<{ ward: string; finish: () => Promise<void> }> = [];
+  const first = deferred<Response>();
+  const second = deferred<Response>();
   vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
     if (path.startsWith(shippingAreasPath))
       return Promise.resolve(Response.json({ data: supportedShippingAreas }));
-    const body = readBody(init) as StoreOrderQuoteInput;
-    return new Promise<Response>((resolve) =>
-      pending.push({
-        ward: body.guest?.ward_code ?? "",
-        finish: async () => {
-          const quote = (await makeQuote(body).json()) as { data: Record<string, unknown> };
-          const fee = body.guest?.ward_code === "00004" ? "15000" : "30000";
-          const total = Number(quote.data.total_vnd) - 30000 + Number(fee);
-          resolve(
-            Response.json({
-              data: {
-                ...quote.data,
-                shipping_fee_vnd: fee,
-                suggested_shipping_fee_vnd: fee,
-                total_vnd: String(total),
-              },
-            }),
-          );
-        },
-      }),
-    );
+    if (path !== shippingQuotePath) throw new Error(`Unexpected request: ${path}`);
+    const { ward_code } = readBody(init) as typeof address;
+    return ward_code === "00004" ? second.promise : first.promise;
   });
   render(tree());
   selectOrder("delivered", "guest");
   await fillGuestAddress();
-  addProduct();
-  await waitFor(() => expect(pending).toHaveLength(1));
   // The first proposal is still on its way when the Admin moves to another ward.
   selectOption(screen.getByRole("combobox", { name: "Province/City" }), "01");
   selectOption(screen.getByRole("combobox", { name: "Ward/Commune" }), "00004");
-  await act(async () => pending[0].finish());
+  await act(async () =>
+    first.resolve(Response.json({ data: { supported: true, shipping_fee_vnd: "30000" } })),
+  );
   const fee = screen.getByRole("textbox", { name: /Delivery fee/i });
   expect(fee).toHaveValue("");
-  await waitFor(() => expect(pending).toHaveLength(2));
-  await act(async () => pending[1].finish());
+  await act(async () =>
+    second.resolve(Response.json({ data: { supported: true, shipping_fee_vnd: "15000" } })),
+  );
   await waitFor(() => expect(fee).toHaveValue("15.000"));
 });
+
+it.each([false, true])(
+  "refreshes the fee and closes a review when the selected user's saved ward changes (manual=%s)",
+  async (manual) => {
+    stubOrderFetch(async (path, init) => {
+      if (path !== quotePath) throw new Error(`Unexpected request: ${path}`);
+      return makeQuote(readBody(init) as StoreOrderQuoteInput, savedUserAddress);
+    });
+    const view = render(tree());
+    selectOrder("delivered", "user");
+    addProduct();
+    const fee = () => screen.getByRole("textbox", { name: /Delivery fee/i });
+    await waitFor(() => expect(fee()).toHaveValue("30.000"));
+    if (manual) fireEvent.change(fee(), { target: { value: "7000" } });
+    submitDraft();
+    await screen.findByRole("dialog", { name: "Review order details" });
+
+    savedUserAddress = { ...address, province_code: "01", ward_code: "00004" };
+    view.rerender(tree());
+
+    await waitFor(() => expect(fee()).toHaveValue("15.000"));
+    expect(screen.queryByRole("dialog", { name: "Review order details" })).not.toBeInTheDocument();
+    submitDraft();
+    expect(await screen.findByRole("dialog", { name: "Review order details" })).toBeVisible();
+  },
+);
+
+it.each(["address before review", "address", "fee", "guest fee", "manual fee"])(
+  "checks for changes at final confirmation with a changed %s",
+  async (kind) => {
+    let coreAddress = address;
+    let coreFee = "30000";
+    const newAddress = {
+      ...address,
+      province_code: "01",
+      ward_code: "00004",
+      address: "New street",
+    };
+    const guest = kind === "guest fee";
+    const write = vi.fn((input: StoreOrderCreateInput) => created(input, { id: orderId }));
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (path.startsWith(shippingAreasPath))
+        return Response.json({ data: supportedShippingAreas });
+      if (path === shippingQuotePath)
+        return Response.json({ data: { supported: true, shipping_fee_vnd: coreFee } });
+      if (path === quotePath)
+        return makeQuote(readBody(init) as StoreOrderQuoteInput, coreAddress, 45000, coreFee);
+      if (path === collection) return write(readBody(init) as StoreOrderCreateInput);
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    const view = render(tree());
+    refetchSavedAddress.mockImplementation(async () => {
+      savedUserAddress = coreAddress;
+      view.rerender(tree());
+    });
+    selectOrder("delivered", guest ? "guest" : "user");
+    if (guest) await fillGuestAddress();
+    addProduct();
+    const fee = () => screen.getByRole("textbox", { name: /Delivery fee/i });
+    await waitFor(() => expect(fee()).toHaveValue("30.000"));
+    if (kind === "manual fee") fireEvent.change(fee(), { target: { value: "7000" } });
+    if (kind === "address before review") {
+      coreAddress = newAddress;
+      coreFee = "15000";
+    }
+    submitDraft();
+    await screen.findByRole("dialog", { name: "Review order details" });
+
+    if (kind === "address") coreAddress = newAddress;
+    coreFee = "15000";
+    await approveQuote();
+
+    if (kind === "manual fee") {
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      expect(write.mock.calls[0][0].shipping_fee_vnd).toBe("7000");
+      return;
+    }
+    const notice = await screen.findByRole("dialog", {
+      name: kind.startsWith("address") ? "Delivery address changed" : "Delivery fee changed",
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(refetchSavedAddress).not.toHaveBeenCalled();
+    fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(fee()).toHaveValue("15.000"));
+    expect(refetchSavedAddress).toHaveBeenCalledTimes(guest ? 0 : 1);
+    submitDraft();
+    await approveQuote();
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect(write.mock.calls[0][0].shipping_fee_vnd).toBe("15000");
+  },
+);
 
 it("sends the internal note and blocks an awaiting-payment order with nothing to pay", async () => {
   const fetcher = vi.fn(async (_path: string, init: RequestInit) =>

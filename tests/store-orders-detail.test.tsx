@@ -95,6 +95,9 @@ it("uses the loaded code and allowlisted list context in the Store detail breadc
   );
   const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
   expect(await within(breadcrumb).findByText(order.reference_code)).toBeVisible();
+  const duplicate = screen.getByRole("link", { name: "Duplicate order" });
+  expect(duplicate).toHaveAttribute("href", `/store-orders/new?duplicate=${order.id}`);
+  expect(duplicate).not.toHaveTextContent("Duplicate order");
   const href = within(breadcrumb).getByRole("link", { name: "Orders" }).getAttribute("href")!;
   const back = new URL(href, "https://admin.example.test");
   expect(back.pathname).toBe("/store-orders");

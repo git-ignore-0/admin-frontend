@@ -1,5 +1,6 @@
 "use client";
 import {
+  ActionIcon,
   Alert,
   Box,
   Button,
@@ -10,10 +11,11 @@ import {
   Stack,
   Table,
   Text,
+  Tooltip,
   VisuallyHidden,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { IconPlus, IconUser, IconX } from "@tabler/icons-react";
+import { IconCopy, IconPlus, IconUser, IconX } from "@tabler/icons-react";
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
@@ -29,12 +31,14 @@ import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
+import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { formatAdminDateTime } from "@/lib/admin-date";
 import { userAccountPhone } from "@/lib/admin-users";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import {
+  duplicateStoreOrderHref,
   formatStoreMoney,
   storeOrderHasDeadline,
   formatStoreDeliveryDate,
@@ -55,7 +59,7 @@ type StoreOrderOpener = { listHref: string; orderId: string; x: number; y: numbe
 // A breadcrumb opens a new history entry. Keep its opener in the current admin session only.
 const breadcrumbOpeners = new WeakMap<QueryClient, StoreOrderOpener>();
 
-export function StoreOrderList() {
+export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }) {
   const client = useQueryClient();
   const { ref: contentRef, width: contentWidth } = useElementSize();
   const { locale, t } = useAdminI18n();
@@ -122,6 +126,7 @@ export function StoreOrderList() {
     getErrorMessage: errorMessage,
   });
   const { items, meta } = list;
+  const { shareOrder, sharingOrderId } = useStoreOrderShare(publicOrigin, items ? listHref : "");
   const loading = list.loading || (scoped && !owner && !ownerError);
   const error = list.error || ownerError;
   const ownerLabel =
@@ -237,26 +242,30 @@ export function StoreOrderList() {
               {c.total}
             </Table.Th>
             <Table.Th scope="col">{c.orderStatus}</Table.Th>
+            <Table.Th scope="col" w="1%">
+              <VisuallyHidden>{c.actions}</VisuallyHidden>
+            </Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {initialLoading ? (
             <TableSkeletonRows
-              columns={6}
+              columns={7}
               height={36}
-              alignments={[undefined, undefined, undefined, undefined, "right"]}
+              alignments={[undefined, undefined, undefined, undefined, "right", undefined, "right"]}
             />
           ) : (
             items?.map((item) => {
               const deliveryDate = storeDeliveryDate(item);
               const formattedDeliveryDate = formatStoreDeliveryDate(item);
+              const orderLinkId = `store-order-${item.id}`;
               return (
                 <Table.Tr style={{ cursor: "pointer" }} key={item.id} onClick={openRecordFromRow}>
                   <Table.Td>
                     <Stack gap={4}>
                       <DataListRecordLink
                         component={AdminNavigationLink}
-                        id={`store-order-${item.id}`}
+                        id={orderLinkId}
                         data-record-link
                         aria-label={`${item.reference_code}: ${item.shipping_address.recipient_name}`}
                         href={storeOrderListHref(context, item.id)}
@@ -306,6 +315,38 @@ export function StoreOrderList() {
                         </Text>
                       ) : null}
                     </Stack>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap={4} justify="flex-end" wrap="nowrap">
+                      <Tooltip label={c.duplicateOrder}>
+                        <ActionIcon
+                          component={AdminNavigationLink}
+                          href={duplicateStoreOrderHref(item.id)}
+                          prefetch={false}
+                          aria-label={c.duplicateOrder}
+                          aria-describedby={orderLinkId}
+                          variant="subtle"
+                        >
+                          <IconCopy size={17} aria-hidden />
+                        </ActionIcon>
+                      </Tooltip>
+                      <StoreOrderShareButton
+                        variant="subtle"
+                        describedBy={orderLinkId}
+                        loading={sharingOrderId === item.id}
+                        disabled={sharingOrderId !== null && sharingOrderId !== item.id}
+                        onClick={() =>
+                          void shareOrder(
+                            item.id,
+                            (reason, message) => {
+                              if (reason === "access") list.retireAccess(message);
+                              else list.reload();
+                            },
+                            isCurrentLocation,
+                          )
+                        }
+                      />
+                    </Group>
                   </Table.Td>
                 </Table.Tr>
               );

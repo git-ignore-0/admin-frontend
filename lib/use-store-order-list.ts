@@ -70,6 +70,13 @@ export function useStoreOrderList({
     setRefreshKey(null);
     expiredReloads.current.clear();
   }, [retire]);
+  const retireAccess = useCallback((message: string) => {
+    requestId.current += 1;
+    setCache(new Map());
+    setRefreshKey(null);
+    expiredReloads.current.clear();
+    setFailure({ message });
+  }, []);
   const failedCurrentPage = failure?.key === key;
   const allKey = JSON.stringify([userId, search, sort, "", "", "", 1]);
   const payload = useMemo(() => {
@@ -150,9 +157,7 @@ export function useStoreOrderList({
         if (!isCurrent() || isRequestCanceled(error, controller.signal)) return;
         const message = getErrorMessage(error);
         if (isProtectedDataError(error)) {
-          setCache(new Map());
-          expiredReloads.current.clear();
-          setFailure({ message });
+          retireAccess(message);
         } else {
           // A failed retry does not restore access denied by an earlier read.
           setFailure({ key: denied ? undefined : key, message });
@@ -192,6 +197,7 @@ export function useStoreOrderList({
     createdBy,
     userId,
     refreshKey,
+    retireAccess,
   ]);
 
   const reload = useCallback(() => {
@@ -243,6 +249,7 @@ export function useStoreOrderList({
     loading: enabled && (refreshKey === key || (!payload && !error)),
     error: enabled ? error : "",
     accessDenied: denied,
+    retireAccess,
     reload,
   };
 }

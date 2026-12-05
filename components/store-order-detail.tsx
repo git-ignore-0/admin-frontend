@@ -18,11 +18,12 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { IconRefresh, IconShare } from "@tabler/icons-react";
+import { IconCopy, IconRefresh } from "@tabler/icons-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { CSAOrderPanel } from "@/components/csa-order-panel";
@@ -31,6 +32,7 @@ import { FormSelect } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { StoreOrderProducts } from "@/components/store-order-products";
+import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { StoreOrderSummary } from "@/components/store-order-summary";
 import { useToast } from "@/components/toast-provider";
@@ -42,7 +44,6 @@ import {
   isProtectedDataError,
   isUncertainMutationError,
   requestErrorMessage,
-  type ClientApiError,
 } from "@/lib/client-error";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
@@ -53,11 +54,11 @@ import {
 } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
+  duplicateStoreOrderHref,
   formatStoreMoney,
   getStoreOrder,
   getStoreOrderActions,
   getStoreOrderPrimaryAction,
-  getStoreOrderShareToken,
   IdempotencyKeyStore,
   inspectStoreFarmDraft,
   MAX_STORE_QUANTITY,
@@ -225,8 +226,7 @@ function StoreOrderDetailContent({
   const receivedAt = useRef(performance.now());
   const requestId = useRef(0);
   const readController = useRef<AbortController | null>(null);
-  const shareController = useRef<AbortController | null>(null);
-  const [sharing, setSharing] = useState(false);
+  const { shareOrder, sharingOrderId, cancelShare } = useStoreOrderShare(publicOrigin, orderId);
   const refreshControl = useRef<HTMLButtonElement>(null);
   const initialRead = useRef(false);
   const expiryReloaded = useRef<string | null>(null);
@@ -270,9 +270,7 @@ function StoreOrderDetailContent({
   const retireOrder = useCallback(
     (discardIntent: boolean) => {
       discardPendingReads();
-      shareController.current?.abort();
-      shareController.current = null;
-      setSharing(false);
+      cancelShare();
       setOrder(null);
       setDraft(new Map());
       csaRevision.current = null;
@@ -293,7 +291,7 @@ function StoreOrderDetailContent({
       }
       setReloadConflictGate(true);
     },
-    [controls, discardPendingReads],
+    [cancelShare, controls, discardPendingReads],
   );
 
   const load = useCallback(async () => {
@@ -338,8 +336,6 @@ function StoreOrderDetailContent({
       mounted.current = false;
       requestId.current += 1;
       readController.current?.abort();
-      shareController.current?.abort();
-      shareController.current = null;
       initialRead.current = false;
     };
   }, []);
@@ -516,87 +512,6 @@ function StoreOrderDetailContent({
   ]
     .filter((event) => event.value)
     .sort((a, b) => Date.parse(a.value!) - Date.parse(b.value!));
-
-  async function shareOrder() {
-    if (!isMounted() || currentOrder.id.toLowerCase() !== orderId || shareController.current) {
-      return;
-    }
-    if (!publicOrigin) {
-      toast(c.shareOriginUnavailable, "error");
-      return;
-    }
-    const url = new URL("/store/orders/share/vi", publicOrigin);
-    const clipboard = navigator.clipboard;
-    const canWriteItem =
-      typeof ClipboardItem === "function" && typeof clipboard?.write === "function";
-    if (!canWriteItem && typeof clipboard?.writeText !== "function") {
-      toast(c.shareClipboardError, "error");
-      return;
-    }
-
-    const controller = new AbortController();
-    shareController.current = controller;
-    setSharing(true);
-    const isCurrent = () =>
-      isMounted() && shareController.current === controller && !controller.signal.aborted;
-    const assertCurrent = () => {
-      if (!isCurrent()) throw new DOMException("Share canceled", "AbortError");
-    };
-    const link = getStoreOrderShareToken(orderId, controller.signal, {
-      shouldRedirectToLogin: isCurrent,
-    }).then(
-      (token) => {
-        assertCurrent();
-        url.hash = `token=${token}`;
-        return url.href;
-      },
-      (caught: unknown) => {
-        if (isCurrent()) {
-          const feedback = requestErrorMessage(caught, latestCopy.current.t);
-          const error = caught as ClientApiError | null;
-          const orderMissing = error?.status === 404 && error.message === "store_order_not_found";
-          if (isProtectedDataError(caught) || orderMissing) {
-            retireOrder(true);
-            setError(feedback);
-          } else {
-            controller.abort();
-          }
-          toast(feedback, "error");
-        }
-        throw caught;
-      },
-    );
-
-    async function writeLink() {
-      if (canWriteItem) {
-        // Dispatch from the click. The browser receives the text only after the token is validated.
-        const text = link.then((href) => {
-          assertCurrent();
-          return new Blob([href], { type: "text/plain" });
-        });
-        // A denied write may leave the browser with no consumer for the deferred data.
-        void text.catch(() => {});
-        await clipboard.write([new ClipboardItem({ "text/plain": text })]);
-      } else {
-        const href = await link;
-        assertCurrent();
-        await clipboard.writeText(href);
-      }
-    }
-
-    try {
-      await Promise.all([link, writeLink()]);
-      if (isCurrent()) toast(latestCopy.current.c.shareCopied);
-    } catch {
-      if (isCurrent()) toast(latestCopy.current.c.shareClipboardError, "error");
-      controller.abort();
-    } finally {
-      if (shareController.current === controller) {
-        shareController.current = null;
-        if (isMounted()) setSharing(false);
-      }
-    }
-  }
 
   function openAction(next: StoreOrderAction) {
     if (
@@ -882,16 +797,29 @@ function StoreOrderDetailContent({
               <IconRefresh size={17} aria-hidden />
             </ActionIcon>
           </Tooltip>
-          <Button
-            variant="default"
-            type="button"
-            leftSection={<IconShare size={17} aria-hidden />}
-            loading={sharing}
-            aria-busy={sharing}
-            onClick={shareOrder}
-          >
-            {c.share}
-          </Button>
+          <Tooltip label={c.duplicateOrder}>
+            <ActionIcon
+              component={AdminNavigationLink}
+              href={duplicateStoreOrderHref(order.id)}
+              variant="default"
+              aria-label={c.duplicateOrder}
+            >
+              <IconCopy size={17} aria-hidden />
+            </ActionIcon>
+          </Tooltip>
+          <StoreOrderShareButton
+            loading={sharingOrderId === orderId}
+            onClick={() =>
+              void shareOrder(
+                orderId,
+                (_reason, message) => {
+                  retireOrder(true);
+                  setError(message);
+                },
+                isMounted,
+              )
+            }
+          />
           {recoveryAction && (
             <Button
               variant="default"

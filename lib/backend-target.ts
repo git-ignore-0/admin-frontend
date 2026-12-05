@@ -53,7 +53,11 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     );
   }
   if (path[0] === "public") {
-    return normalizedMethod === "GET" && path.length === 2 && path[1] === "shipping-areas";
+    return (
+      path.length === 2 &&
+      ((normalizedMethod === "GET" && path[1] === "shipping-areas") ||
+        (normalizedMethod === "POST" && path[1] === "shipping-quotes"))
+    );
   }
   if (path[0] !== "admin") return false;
 

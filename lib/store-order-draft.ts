@@ -1,5 +1,9 @@
 import { withCommerceLineModes } from "@/lib/commerce-contract";
-import { commerceLineSubtotalVnd, parseCommerceQuantity } from "@/lib/commerce-quantity";
+import {
+  commerceLineSubtotalVnd,
+  formatWeightKg,
+  parseCommerceQuantity,
+} from "@/lib/commerce-quantity";
 import { adminDateInputToIso, adminTodayIso } from "@/lib/admin-date";
 import {
   adminDateTimeToIso,
@@ -60,8 +64,8 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   }[];
   shippingFee: string;
   shippingFeeRejected?: boolean;
-  /** Until the Admin edits the fee, it follows the Backend's suggestion for the address. */
-  shippingFeeEdited?: boolean;
+  /** Recipient and delivery area for which the Admin edited the fee. */
+  shippingFeeAreaKey?: string;
 };
 
 /** Today at 09:00 Vietnam time, or the current minute when that is still ahead. */
@@ -87,6 +91,24 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
     guestPhoneEntry: "ready",
     lines: [],
     shippingFee: "",
+  };
+}
+
+export function newStoreOrderProductLine<P extends DraftProduct>(
+  product: P,
+  status: StoreOrderInitialStatus,
+  locale: AdminLocale,
+): StoreOrderDraft<P>["lines"][number] {
+  const byWeight = product.sale_mode === "weight";
+  return {
+    product,
+    quantity:
+      byWeight && status !== "delivered"
+        ? formatWeightKg(product.min_order_quantity ?? 100, locale, false)
+        : "1",
+    ...(byWeight && { quantityLocale: locale }),
+    unitPrice: product.status === "active" ? product.retail_price_vnd : "",
+    farmId: "",
   };
 }
 

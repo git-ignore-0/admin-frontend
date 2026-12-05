@@ -157,6 +157,7 @@ it("shares once per click sequence and toasts only after clipboard completion", 
     </StrictMode>,
   );
   const button = await screen.findByRole("button", { name: "Share" });
+  expect(button).not.toHaveTextContent("Share");
   expect(shareCalls()).toHaveLength(0);
   const originalReads = vi.mocked(api).mock.calls.length;
   vi.mocked(api).mockReturnValueOnce(request.promise);

@@ -1,12 +1,20 @@
 "use client";
 
-import { formatWeightKg } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import { Alert, Box, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
@@ -40,13 +48,18 @@ import {
   type ClientApiError,
 } from "@/lib/client-error";
 import { formatVietnamPhone } from "@/lib/phone-number";
-import { findSupportedShippingLocation, supportedShippingAreasOptions } from "@/lib/shipping-areas";
+import {
+  findSupportedShippingLocation,
+  quoteShippingFee,
+  supportedShippingAreasOptions,
+} from "@/lib/shipping-areas";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { keepUnchangedOrderErrors, storeOrderCreateErrors } from "@/lib/store-order-create-errors";
 import {
   blankStoreOrderDraft,
   changeStoreOrderStatus,
   MAX_ORDER_LINES,
+  newStoreOrderProductLine,
   storeOrderDeliveryMinimum,
   storeOrderSameDayCutoffApplies,
   validateStoreOrderDraft,
@@ -76,11 +89,32 @@ function isUnsupportedAreaRejection(error: unknown) {
     !isUncertainMutationError(error)
   );
 }
-type OrderReview = {
+type OrderReviewRequest = {
   input: StoreOrderQuoteInput;
+  shippingAreaKey: string;
+};
+
+type OrderReview = OrderReviewRequest & {
   quote: StoreOrderQuote;
   addressChanged: boolean;
 };
+
+type DeliveryChange = {
+  kind: "address" | "fee";
+  area: Pick<StoreOrderGuest, "province_code" | "ward_code">;
+};
+
+function matchesReviewRequest(
+  request: OrderReviewRequest,
+  input: StoreOrderQuoteInput | null,
+  shippingAreaKey: string,
+) {
+  return (
+    request.shippingAreaKey === shippingAreaKey &&
+    input !== null &&
+    JSON.stringify(input) === JSON.stringify(request.input)
+  );
+}
 
 function useVietnamDay() {
   const [today, setToday] = useState(() => adminTodayIso());
@@ -105,20 +139,6 @@ function useVietnamDay() {
   return today;
 }
 
-/**
- * A delivery fee that still follows the Backend's suggestion belongs to the address it was
- * suggested for. When the buyer or the area changes, drop it so a stale fee is never sent as
- * the confirmed one; the next suggestion fills it in again.
- */
-function withFreshShippingFee(previous: OrderDraft, next: OrderDraft): OrderDraft {
-  if (next.shippingFeeEdited || next.shippingFee === "") return next;
-  const area = (draft: OrderDraft) =>
-    draft.buyerType === "user" ? `user:${draft.userId}` : `guest:${guestAreaKey(draft.guest)}`;
-  return area(previous) === area(next)
-    ? next
-    : { ...next, shippingFee: "", shippingFeeRejected: false };
-}
-
 function quoteChangedAddress(previous: StoreOrderGuest | null, next: StoreOrderGuest) {
   return (
     previous !== null &&
@@ -130,7 +150,22 @@ function quoteChangedAddress(previous: StoreOrderGuest | null, next: StoreOrderG
   );
 }
 
-export function StoreOrderCreate() {
+function withSuggestedShippingFee(draft: OrderDraft, fee = ""): OrderDraft {
+  return {
+    ...draft,
+    shippingFee: fee,
+    shippingFeeRejected: false,
+    shippingFeeAreaKey: undefined,
+  };
+}
+
+export function StoreOrderCreate({
+  initialDraft,
+  prefillNotice,
+}: {
+  initialDraft?: OrderDraft;
+  prefillNotice?: ReactNode;
+}) {
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
@@ -138,7 +173,10 @@ export function StoreOrderCreate() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const scope = useAdminRecordScope(routePath);
-  const [editableDraft, setDraft] = useState(() => blankStoreOrderDraft<StoreProduct>());
+  const [editableDraft, setDraft] = useState(
+    () => initialDraft ?? blankStoreOrderDraft<StoreProduct>(),
+  );
+  const [showPrefillNotice, setShowPrefillNotice] = useState(Boolean(prefillNotice));
   const [showErrors, setShowErrors] = useState(false);
   const [picker, setPicker] = useState(false);
   const [quoting, setQuoting] = useState(false);
@@ -148,6 +186,7 @@ export function StoreOrderCreate() {
     draft: OrderDraft;
   }>();
   const [review, setReview] = useState<OrderReview | null>(null);
+  const [deliveryChange, setDeliveryChange] = useState<DeliveryChange | null>(null);
   const [rejectedGuestArea, setRejectedGuestArea] = useState<string>();
   const quotingRef = useRef(false);
   const submit = useRef<HTMLButtonElement>(null);
@@ -161,7 +200,9 @@ export function StoreOrderCreate() {
     quotingRef.current = false;
     setQuoting(false);
     setDraft(blankStoreOrderDraft<StoreProduct>());
+    setShowPrefillNotice(false);
     setReview(null);
+    setDeliveryChange(null);
     setShowErrors(false);
     setPicker(false);
     setPreviousError(undefined);
@@ -184,11 +225,46 @@ export function StoreOrderCreate() {
 
   const intent = creation.intent;
   const recovery = creation.unresolved;
-  const draft = creation.draft ?? editableDraft;
-  const currentDraft = useRef({ draft, locale });
+  const baseDraft = creation.draft ?? editableDraft;
+  const busy = intent?.phase === "pending";
+  const protectedError = quoteError && isProtectedDataError(quoteError);
+  const locked = Boolean(intent || recovery || protectedError);
+  const buyer = useStoreOrderBuyer(baseDraft.buyerType === "user" ? baseDraft.userId : null);
+  const guestAddress = useAddressFields(
+    baseDraft.guest,
+    baseDraft.buyerType === "guest" && !locked,
+  );
+  const shippingAddress = baseDraft.buyerType === "user" ? buyer.address : baseDraft.guest;
+  const provinceCode = shippingAddress?.province_code ?? "";
+  const wardCode = shippingAddress?.ward_code ?? "";
+  const shippingAreaKey = `${baseDraft.buyerType}:${baseDraft.userId ?? ""}:${provinceCode}:${wardCode}`;
+  const hasManualFee = baseDraft.shippingFeeAreaKey === shippingAreaKey;
+  const feeQuery = useQuery({
+    queryKey: ["store-order-create", "shipping-fee", provinceCode, wardCode],
+    enabled: Boolean(provinceCode && wardCode && !locked),
+    gcTime: 0,
+    queryFn: ({ signal }) => quoteShippingFee(provinceCode, wardCode, signal),
+  });
+  const suggestedFee = feeQuery.isSuccess ? feeQuery.data : undefined;
+  const useStoredFee = Boolean(creation.draft) || hasManualFee;
+  const draft = useMemo(
+    () => (useStoredFee ? baseDraft : withSuggestedShippingFee(baseDraft, suggestedFee ?? "")),
+    [baseDraft, suggestedFee, useStoredFee],
+  );
+  useEffect(() => {
+    setReview((current) =>
+      current && current.shippingAreaKey !== shippingAreaKey ? null : current,
+    );
+    setDraft((current) =>
+      current.shippingFeeAreaKey === undefined || current.shippingFeeAreaKey === shippingAreaKey
+        ? current
+        : withSuggestedShippingFee(current),
+    );
+  }, [shippingAreaKey, editableDraft.shippingFeeAreaKey]);
+  const currentDraft = useRef({ draft, locale, shippingAreaKey });
   useLayoutEffect(() => {
-    currentDraft.current = { draft, locale };
-  }, [draft, locale]);
+    currentDraft.current = { draft, locale, shippingAreaKey };
+  }, [draft, locale, shippingAreaKey]);
   const today = useVietnamDay();
   // Dates and times are compared with the real clock; `today` only re-renders at midnight.
   const now = new Date();
@@ -196,20 +272,13 @@ export function StoreOrderCreate() {
   const deliveryMinimum = storeOrderDeliveryMinimum(draft, now);
   const cutoffNote = storeOrderSameDayCutoffApplies(draft.status, now);
   const submitLabel = c.createOrder;
-  const buyer = useStoreOrderBuyer(draft.buyerType === "user" ? draft.userId : null);
   const activeReview =
-    review && preview.input && JSON.stringify(preview.input) === JSON.stringify(review.input)
-      ? review
-      : null;
-  const busy = intent?.phase === "pending";
-  const protectedError = quoteError && isProtectedDataError(quoteError);
-  const locked = Boolean(intent || recovery || protectedError);
-  const guestAddress = useAddressFields(draft.guest, draft.buyerType === "guest" && !locked);
-  // The Backend proposes Farms, their stock and the delivery fee once the order is specific enough.
+    review && matchesReviewRequest(review, preview.input, shippingAreaKey) ? review : null;
+  // Farm suggestions depend on the full draft and its requested quantities.
   const [suggestionKey] = useDebouncedValue(JSON.stringify(preview.suggestionInput), 400);
   const suggestionQuery = useQuery({
     queryKey: ["store-order-create", "suggestion", suggestionKey],
-    enabled: preview.suggestionInput !== null && !locked && !review,
+    enabled: preview.suggestionInput !== null && !locked && !activeReview,
     retry: false,
     gcTime: 0,
     placeholderData: keepPreviousData,
@@ -218,14 +287,6 @@ export function StoreOrderCreate() {
   const suggestion =
     suggestionQuery.data && suggestionQuery.isSuccess && preview.suggestionInput
       ? suggestionQuery.data
-      : undefined;
-  // The fee depends on the address. Only a proposal made for exactly the draft on screen may fill
-  // it in: not a kept previous one, nor an earlier request that finishes after the buyer changed.
-  const suggestedFee =
-    suggestion &&
-    !suggestionQuery.isPlaceholderData &&
-    suggestionKey === JSON.stringify(preview.suggestionInput)
-      ? suggestion.suggested_shipping_fee_vnd
       : undefined;
   useEffect(() => {
     if (!suggestion || locked) return;
@@ -240,16 +301,9 @@ export function StoreOrderCreate() {
         changed = true;
         return { ...line, farmId };
       });
-      const fee = suggestedFee;
-      const followFee =
-        !current.shippingFeeEdited &&
-        fee !== undefined &&
-        fee !== null &&
-        current.shippingFee !== fee;
-      if (!changed && !followFee) return current;
-      return { ...current, lines, ...(followFee && { shippingFee: fee }) };
+      return changed ? { ...current, lines } : current;
     });
-  }, [suggestion, suggestedFee, locked]);
+  }, [suggestion, locked]);
   const guestAreaRejected =
     draft.buyerType === "guest" && rejectedGuestArea === guestAreaKey(draft.guest);
   const storageError = creation.storage.status === "blocked" ? creation.storage.issue : undefined;
@@ -281,11 +335,12 @@ export function StoreOrderCreate() {
     }
   }
 
-  function matchesCurrentInput(input: StoreOrderQuoteInput) {
+  function matchesCurrentInput(request: OrderReviewRequest) {
     const latest = currentDraft.current;
-    return (
-      JSON.stringify(validateStoreOrderDraft(latest.draft, latest.locale).input) ===
-      JSON.stringify(input)
+    return matchesReviewRequest(
+      request,
+      validateStoreOrderDraft(latest.draft, latest.locale).input,
+      latest.shippingAreaKey,
     );
   }
 
@@ -298,12 +353,22 @@ export function StoreOrderCreate() {
     if (problem) setPreviousError({ error: problem, draft });
     setQuoteError(undefined);
     creation.clearIssue();
-    setDraft((previous) => withFreshShippingFee(previous, change(previous)));
+    setDraft(change);
   }
 
   function changeStatus(status: StoreOrderInitialStatus) {
     if (!creation.canEdit() || protectedError || status === draft.status) return;
     update((previous) => changeStoreOrderStatus(previous, status));
+  }
+
+  function showQuoteError(error: unknown) {
+    setQuoteError(error);
+    setValidationAttempt((version) => version + 1);
+    if (isUnsupportedAreaRejection(error)) refreshRejectedArea(draft);
+    if (isProtectedDataError(error)) {
+      setDraft(blankStoreOrderDraft<StoreProduct>());
+      setPicker(false);
+    }
   }
 
   async function reviewOrder(event: FormEvent<HTMLFormElement>) {
@@ -324,13 +389,14 @@ export function StoreOrderCreate() {
       setValidationAttempt((version) => version + 1);
       return;
     }
+    const request = { input, shippingAreaKey };
     const read = scope.beginRead();
     quotingRef.current = true;
     setQuoting(true);
     try {
       if (input.guest) {
         const supported = await revalidateGuestArea(input.guest);
-        if (!read.current() || !matchesCurrentInput(input) || !creation.canSubmit()) return;
+        if (!read.current() || !matchesCurrentInput(request) || !creation.canSubmit()) return;
         if (!supported) {
           setValidationAttempt((version) => version + 1);
           return;
@@ -338,23 +404,15 @@ export function StoreOrderCreate() {
         if (guestAreaRejected) setRejectedGuestArea(undefined);
       }
       const quote = await quoteAdminStoreOrder(input, read.signal);
-      if (read.current() && matchesCurrentInput(input)) {
+      if (read.current() && matchesCurrentInput(request)) {
         setReview({
-          input,
+          ...request,
           quote,
           addressChanged: quoteChangedAddress(buyer.address, quote.shipping_address),
         });
       }
     } catch (error) {
-      if (read.current()) {
-        setQuoteError(error);
-        setValidationAttempt((version) => version + 1);
-        if (isUnsupportedAreaRejection(error)) refreshRejectedArea(draft);
-        if (isProtectedDataError(error)) {
-          setDraft(blankStoreOrderDraft<StoreProduct>());
-          setPicker(false);
-        }
-      }
+      if (read.current()) showQuoteError(error);
     } finally {
       if (read.current()) {
         quotingRef.current = false;
@@ -372,33 +430,77 @@ export function StoreOrderCreate() {
   async function create() {
     if (!activeReview || quotingRef.current || !creation.canSubmit()) return;
     const { input, quote } = activeReview;
-    if (guestAreaRejected || !matchesCurrentInput(input)) {
+    if (guestAreaRejected || !matchesCurrentInput(activeReview)) {
       discardReview();
       return;
     }
-    if (input.guest) {
-      const current = scope.capture();
-      quotingRef.current = true;
-      setQuoting(true);
-      try {
+    const read = scope.beginRead();
+    quotingRef.current = true;
+    setQuoting(true);
+    try {
+      if (input.guest) {
         const supported = await revalidateGuestArea(input.guest);
-        if (!current()) return;
-        if (!supported || !matchesCurrentInput(input) || !creation.canSubmit()) {
+        if (!read.current()) return;
+        if (!supported || !matchesCurrentInput(activeReview) || !creation.canSubmit()) {
           discardReview();
           return;
         }
-      } finally {
-        if (current()) {
-          quotingRef.current = false;
-          setQuoting(false);
+      }
+      // A guest address is entered in this draft. A registered user's saved address may change elsewhere.
+      if (!hasManualFee || !input.guest) {
+        const latest = await quoteAdminStoreOrder(input, read.signal);
+        if (!read.current() || !matchesCurrentInput(activeReview) || !creation.canSubmit()) return;
+        const addressChanged =
+          quoteChangedAddress(shippingAddress, latest.shipping_address) ||
+          quoteChangedAddress(quote.shipping_address, latest.shipping_address);
+        const feeChanged =
+          !hasManualFee && latest.suggested_shipping_fee_vnd !== quote.shipping_fee_vnd;
+        if (addressChanged || feeChanged) {
+          setReview(null);
+          setDeliveryChange({
+            kind: addressChanged ? "address" : "fee",
+            area: latest.shipping_address,
+          });
+          return;
         }
       }
+      setReview(null);
+      // The original confirmation still protects all the other details the Admin reviewed.
+      void creation.create(
+        { ...input, confirmation: quote.confirmation, idempotency_key: crypto.randomUUID() },
+        draft,
+      );
+    } catch (error) {
+      if (read.current()) {
+        setReview(null);
+        showQuoteError(error);
+      }
+    } finally {
+      if (read.current()) {
+        quotingRef.current = false;
+        setQuoting(false);
+      }
     }
-    setReview(null);
-    void creation.create(
-      { ...input, confirmation: quote.confirmation, idempotency_key: crypto.randomUUID() },
-      draft,
-    );
+  }
+
+  async function reloadDeliveryDetails() {
+    if (!deliveryChange || quotingRef.current) return;
+    const { area } = deliveryChange;
+    const current = scope.capture();
+    quotingRef.current = true;
+    setQuoting(true);
+    setDeliveryChange(null);
+    await Promise.allSettled([
+      draft.buyerType === "user" ? buyer.refetch() : undefined,
+      !hasManualFee && area.province_code === provinceCode && area.ward_code === wardCode
+        ? feeQuery.refetch()
+        : undefined,
+    ]);
+    // A different ward gets a fresh fee when the saved address query updates the selected area.
+    if (current()) {
+      quotingRef.current = false;
+      setQuoting(false);
+    }
   }
 
   const issue = creation.issue ?? quoteError;
@@ -504,6 +606,7 @@ export function StoreOrderCreate() {
         items={[{ label: t.common.storeOrders, href: listPath }, { label: c.createOrder }]}
       />
       <PageHeading title={c.createOrder} visuallyHiddenTitle />
+      {showPrefillNotice && !locked && prefillNotice}
       {storageError !== undefined && (
         <RecoveryAlert
           message={
@@ -537,7 +640,9 @@ export function StoreOrderCreate() {
                 type="button"
                 variant="default"
                 onClick={async () => {
-                  if (await creation.startAnother()) resetDraft();
+                  if (!(await creation.startAnother())) return;
+                  resetDraft();
+                  if (initialDraft) router.replace(routePath);
                 }}
               >
                 {copy.startAnother}
@@ -713,26 +818,35 @@ export function StoreOrderCreate() {
                   }
                 />
               </div>
-              <StoreOrderCreatePricing
-                status={draft.status}
-                suggestedFee={suggestedFee}
-                zeroTotalRejected={backendErrors.zeroTotal}
-                rawShipping={draft.shippingFee}
-                shippingRejected={draft.shippingFeeRejected}
-                shippingError={backendErrors.shipping}
-                disabled={locked}
-                showErrors={showErrors}
-                preview={preview}
-                quote={activeReview?.quote}
-                onShippingChange={(shippingFee, shippingFeeRejected = false) =>
-                  update((previous) => ({
-                    ...previous,
-                    shippingFee,
-                    shippingFeeRejected,
-                    shippingFeeEdited: true,
-                  }))
-                }
-              />
+              <Stack gap="sm">
+                <StoreOrderCreatePricing
+                  status={draft.status}
+                  zeroTotalRejected={backendErrors.zeroTotal}
+                  rawShipping={draft.shippingFee}
+                  shippingRejected={draft.shippingFeeRejected}
+                  shippingError={backendErrors.shipping}
+                  disabled={locked}
+                  showErrors={showErrors}
+                  preview={preview}
+                  quote={activeReview?.quote}
+                  onShippingChange={(shippingFee, shippingFeeRejected = false) =>
+                    update((previous) => ({
+                      ...previous,
+                      shippingFee,
+                      shippingFeeRejected,
+                      shippingFeeAreaKey: shippingAreaKey,
+                    }))
+                  }
+                />
+                {feeQuery.error && !locked && !hasManualFee && (
+                  <RecoveryAlert
+                    message={copy.shippingFeeLoadError}
+                    retryLabel={t.common.retry}
+                    loading={feeQuery.isFetching}
+                    onRetry={() => void feeQuery.refetch()}
+                  />
+                )}
+              </Stack>
             </div>
             <Group component="footer" justify="flex-end" gap="xs">
               <Button component={AdminNavigationLink} href={listPath} variant="default">
@@ -774,17 +888,9 @@ export function StoreOrderCreate() {
               ...previous,
               lines: [
                 ...previous.lines,
-                ...added.map((product) => ({
-                  product,
-                  quantity:
-                    product.sale_mode === "weight" && previous.status !== "delivered"
-                      ? formatWeightKg(product.min_order_quantity ?? 100, locale, false)
-                      : "1",
-                  ...(product.sale_mode === "weight" && { quantityLocale: locale }),
-                  // A discontinued product has no price to suggest.
-                  unitPrice: product.status === "active" ? product.retail_price_vnd : "",
-                  farmId: "",
-                })),
+                ...added.map((product) =>
+                  newStoreOrderProductLine(product, previous.status, locale),
+                ),
               ],
             };
           });
@@ -804,6 +910,22 @@ export function StoreOrderCreate() {
           onConfirm={create}
         >
           <OrderReviewFields review={activeReview} />
+        </ConfirmationDialog>
+      )}
+      {deliveryChange && !locked && (
+        <ConfirmationDialog
+          title={
+            deliveryChange.kind === "address"
+              ? copy.deliveryAddressChanged
+              : copy.deliveryFeeChanged
+          }
+          cancelLabel={t.common.close}
+          busy={false}
+          returnFocusRef={submit}
+          fallbackFocusRef={feedback}
+          onCancel={() => void reloadDeliveryDetails()}
+        >
+          <Text size="sm">{copy.reloadDeliveryDetails}</Text>
         </ConfirmationDialog>
       )}
     </Stack>

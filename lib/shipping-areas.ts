@@ -2,6 +2,8 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { administrativeUnitComparators } from "@/lib/administrative-units";
 import { api } from "@/lib/client-api";
+import { invalidApiResponse, isApiObject } from "@/lib/client-error";
+import { parseNonNegativeBigInteger } from "@/lib/numeric-input";
 import type { Locale, ShippingSettings, SupportedShippingProvince } from "@/lib/types";
 
 type SupportedShippingAreaPayload = {
@@ -43,6 +45,24 @@ export function findSupportedShippingLocation(
   const province = areas?.find(({ code }) => code === address.province_code);
   const ward = province?.wards.find(({ code }) => code === address.ward_code);
   return { province, ward };
+}
+
+export async function quoteShippingFee(
+  provinceCode: string,
+  wardCode: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const quote = await api<unknown>("public/shipping-quotes", {
+    method: "POST",
+    body: JSON.stringify({ province_code: provinceCode, ward_code: wardCode }),
+    signal,
+  });
+  if (!isApiObject(quote)) throw invalidApiResponse();
+  const fee = quote.shipping_fee_vnd;
+  if (quote.supported === false && fee === null) return null;
+  if (quote.supported !== true || typeof fee !== "string" || parseNonNegativeBigInteger(fee).error)
+    throw invalidApiResponse();
+  return fee;
 }
 
 export async function getSupportedShippingAreas(

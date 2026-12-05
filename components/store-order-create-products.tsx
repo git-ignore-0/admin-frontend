@@ -300,7 +300,6 @@ export function StoreOrderCreatePricing({
   showErrors,
   preview,
   quote,
-  suggestedFee,
   shippingError,
   zeroTotalRejected,
   onShippingChange,
@@ -312,8 +311,6 @@ export function StoreOrderCreatePricing({
   showErrors: boolean;
   preview: Preview;
   quote?: StoreOrderQuote;
-  /** The delivery fee the Backend proposes for this address. */
-  suggestedFee?: string | null;
   shippingError?: string;
   zeroTotalRejected?: boolean;
   onShippingChange: (value: string, rejected?: boolean) => void;
@@ -347,11 +344,6 @@ export function StoreOrderCreatePricing({
                 value={rawShipping}
                 disabled={disabled}
                 rejected={shippingRejected}
-                description={
-                  suggestedFee != null
-                    ? copy.suggestedFee.replace("{fee}", money(suggestedFee, locale))
-                    : undefined
-                }
                 onRejectedEdit={() => onShippingChange(rawShipping, true)}
                 onValueChange={(value) => onShippingChange(value)}
                 error={

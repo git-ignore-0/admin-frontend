@@ -904,6 +904,7 @@ export type StoreOrderCouponSnapshot = {
 };
 
 export type StoreOrder = {
+  buyer_user_id?: string | null;
   creation?: {
     origin: "admin";
     actor_id: string | null;

@@ -9,15 +9,17 @@ import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminNavigationProvider } from "@/components/admin-navigation-link";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderList } from "@/components/store-order-list";
+import { ToastProvider } from "@/components/toast-provider";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation";
-import { apiEnvelope } from "@/lib/client-api";
+import { api, apiEnvelope } from "@/lib/client-api";
 import type { AdminUserDetail } from "@/lib/types";
 import { adminDeliveredStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 let contentWidth = 1024;
 let publishLocation = true;
+const publicOrigin = "https://store.example.test";
 
 vi.mock("@/lib/client-api", () => ({ apiEnvelope: vi.fn(), api: vi.fn() }));
 vi.mock("@mantine/hooks", async (original) => ({
@@ -63,9 +65,11 @@ function scene(locale: "vi" | "en" = "vi", showList = true) {
     <RouterContext.Provider value={navigation as unknown as NextRouter}>
       <AdminI18nProvider initialLocale={locale}>
         <AdminQueryProvider>
-          <AdminNavigationProvider value={navigation.push}>
-            {showList && <StoreOrderList />}
-          </AdminNavigationProvider>
+          <ToastProvider>
+            <AdminNavigationProvider value={navigation.push}>
+              {showList && <StoreOrderList publicOrigin={publicOrigin} />}
+            </AdminNavigationProvider>
+          </ToastProvider>
         </AdminQueryProvider>
       </AdminI18nProvider>
     </RouterContext.Provider>
@@ -75,6 +79,53 @@ function scene(locale: "vi" | "en" = "vi", showList = true) {
 function view(locale: "vi" | "en" = "vi") {
   return render(scene(locale));
 }
+
+it("puts duplicate and share icons at the end of each row and shares the clicked order", async () => {
+  const first = storeOrderFixture();
+  const second = adminDeliveredStoreOrderFixture({
+    id: "99999999-9999-4999-8999-999999999999",
+    reference_code: "NFV-STORE-002",
+  });
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [first, second],
+    meta: { page: 1, page_size: 20, total: 2 },
+  });
+  const token = "a2".repeat(32);
+  vi.mocked(api).mockResolvedValue({ share_token: token });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("ClipboardItem", undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  view("en");
+  try {
+    for (const order of [first, second]) {
+      const record = await screen.findByRole("link", {
+        name: new RegExp(`^${order.reference_code}:`),
+      });
+      const lastCell = within(record.closest("tr")!).getAllByRole("cell").at(-1)!;
+      const duplicate = within(lastCell).getByRole("link", { name: "Duplicate order" });
+      const share = within(lastCell).getByRole("button", { name: "Share" });
+      expect(duplicate).toHaveAttribute("href", `/store-orders/new?duplicate=${order.id}`);
+      expect(duplicate).not.toHaveTextContent("Duplicate order");
+      expect(share).not.toHaveTextContent("Share");
+      expect(duplicate).toHaveAccessibleDescription(order.reference_code);
+      expect(share).toHaveAccessibleDescription(order.reference_code);
+      if (order === second) fireEvent.click(share);
+    }
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        `${publicOrigin}/store/orders/share/vi#token=${token}`,
+      ),
+    );
+    expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([
+      `admin/store-orders/${second.id}/share`,
+    ]);
+    expect(navigation.push).not.toHaveBeenCalled();
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
 
 const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
 const otherUserId = "96615535-50c1-4fc9-b3cf-9048c65cdf52";
@@ -564,8 +615,8 @@ describe("Store order list", () => {
     expect(loadingScroll).not.toHaveAttribute("tabindex");
     const loadingWidth = loadingScroll?.style.getPropertyValue("--table-min-width");
     expect(loadingWidth).toBe("calc(50rem * var(--mantine-scale))");
-    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(6);
-    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(6);
+    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(7);
+    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(7);
     expect(loadingScroll?.querySelector("tbody tr > :nth-child(5)")).toHaveStyle({
       textAlign: "right",
     });
@@ -580,7 +631,7 @@ describe("Store order list", () => {
     expect(scroll.style.getPropertyValue("--table-min-width")).toBe(loadingWidth);
     expect(paper.querySelectorAll("table")).toHaveLength(1);
     expect(scroll).toHaveAttribute("tabindex", "0");
-    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(6);
+    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(7);
     const next = within(paper as HTMLElement).getByRole("button", { name: "Sau" });
     expect(next.closest("footer")).not.toBeNull();
     expect(scroll).not.toContainElement(next);
@@ -754,7 +805,7 @@ describe("Store order list", () => {
     expect(within(zeroOrder.closest("tr")!).getAllByRole("cell")[4]).toHaveTextContent(/^0\s*₫$/u);
     const paidOrder = screen.getByRole("link", { name: /NFV-STORE-001/u });
     const cells = within(paidOrder.closest("tr")!).getAllByRole("cell");
-    expect(cells).toHaveLength(6);
+    expect(cells).toHaveLength(7);
     expect(cells[0]).not.toHaveTextContent("Tạo lúc:");
     expect(cells[0].querySelector("time")).toHaveAttribute(
       "dateTime",
@@ -945,8 +996,22 @@ describe("Store order list", () => {
 });
 
 it.each([
-  ["vi", ["Đơn hàng", "Người nhận", "Người tạo đơn", "Ngày giao", "Tổng phải trả", "Trạng thái"]],
-  ["en", ["Order", "Recipient", "Created by", "Delivery date", "Amount due", "Status"]],
+  [
+    "vi",
+    [
+      "Đơn hàng",
+      "Người nhận",
+      "Người tạo đơn",
+      "Ngày giao",
+      "Tổng phải trả",
+      "Trạng thái",
+      "Thao tác đơn hàng",
+    ],
+  ],
+  [
+    "en",
+    ["Order", "Recipient", "Created by", "Delivery date", "Amount due", "Status", "Order actions"],
+  ],
 ] as const)(
   "shows delivery in its own column with the same numeric date formats in %s",
   async (locale, headers) => {
@@ -1008,7 +1073,7 @@ it.each([
     ] as const) {
       const link = table.getByRole("link", { name: new RegExp(`^${item.reference_code}:`) });
       const cells = within(link.closest("tr")!).getAllByRole("cell");
-      expect(cells).toHaveLength(6);
+      expect(cells).toHaveLength(7);
       expect(cells[0]).toContainElement(link);
       expect(cells[0].querySelectorAll("time")).toHaveLength(1);
       expect(cells[0]).not.toHaveTextContent(headers[3]);

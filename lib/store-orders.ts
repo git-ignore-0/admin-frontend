@@ -139,6 +139,10 @@ export function storeOrderListHref(context: Partial<StoreOrderListContext>, orde
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }
+export function duplicateStoreOrderHref(orderId: string) {
+  return `/store-orders/new?duplicate=${encodeURIComponent(orderId)}`;
+}
+
 const selectionStates = [
   "selecting",
   "locked",
@@ -344,6 +348,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     !hasStoreOrderSummary(order) ||
     !isUuid(order.id) ||
     order.id.toLowerCase() !== orderId ||
+    (order.buyer_user_id != null && !isUuid(order.buyer_user_id)) ||
     (order.workflow_version !== 1 && order.workflow_version !== 2) ||
     (order.locale !== "vi" && order.locale !== "en") ||
     ![null, "pending", "refunded"].includes(order.refund_status) ||
@@ -451,11 +456,11 @@ type StoreOrderRequestOptions = { shouldRedirectToLogin?: () => boolean };
 export async function getStoreOrder(
   id: string,
   signal?: AbortSignal,
-  options?: StoreOrderRequestOptions,
+  options?: StoreOrderRequestOptions & { prefill?: boolean },
 ) {
   if (!isUuid(id)) throw invalidApiResponse();
   const orderId = id.toLowerCase();
-  const path = `admin/store-orders/${orderId}`;
+  const path = `admin/store-orders/${orderId}${options?.prefill ? "?prefill=1" : ""}`;
   const init = signal ? { signal } : undefined;
   const order = options
     ? await api<StoreOrder>(path, init, options)

@@ -42,6 +42,50 @@ afterEach(() => {
 });
 
 describe("admin backend proxy", () => {
+  it("forwards only the supported prefill query on an order detail", async () => {
+    const id = "77777777-7777-4777-8777-777777777777";
+    const path = ["admin", "store-orders", id];
+    const url = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const context = { params: Promise.resolve({ path }) };
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+    vi.stubGlobal("fetch", upstream);
+
+    expect((await GET(pageRequest(`${url}?prefill=1`), context)).status).toBe(200);
+    expect(String(upstream.mock.calls[0][0])).toContain(`/admin/store-orders/${id}?prefill=1`);
+    for (const query of ["prefill=0", "prefill=1&prefill=1", "prefill=1&unexpected=1"]) {
+      expect((await GET(pageRequest(`${url}?${query}`), context)).status).toBe(404);
+    }
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it("forwards delivery fee requests through the existing admin request checks", async () => {
+    const path = ["public", "shipping-quotes"];
+    const url = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const context = { params: Promise.resolve({ path }) };
+    const upstream = vi
+      .fn()
+      .mockResolvedValue(Response.json({ data: { supported: true, shipping_fee_vnd: "15000" } }));
+    vi.stubGlobal("fetch", upstream);
+    const body = JSON.stringify({ province_code: "01", ward_code: "00004" });
+    const headers = {
+      origin: "https://admin.example.test",
+      "x-nfv-admin-request": "1",
+      "content-type": "application/json",
+    };
+    expect((await POST(pageRequest(url, { method: "POST", body }), context)).status).toBe(403);
+    expect(
+      (await POST(pageRequest(`${url}?unexpected=1`, { method: "POST", headers, body }), context))
+        .status,
+    ).toBe(404);
+    const result = await POST(pageRequest(url, { method: "POST", headers, body }), context);
+    expect(result.status).toBe(200);
+    expect(result.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(String(upstream.mock.calls[0][0])).toContain("/public/shipping-quotes");
+    expect(upstream.mock.calls[0][1].method).toBe("POST");
+    expect(new TextDecoder().decode(upstream.mock.calls[0][1].body)).toBe(body);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
   it.each(["vouchers", "csa-coupons"])("forwards v2 only on the %s preview", async (resource) => {
     const path = ["admin", resource, "preview"];
     const url = `https://admin.example.test/api/backend/${path.join("/")}`;
