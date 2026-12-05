@@ -21,3 +21,10 @@ Thumbs.db
 __pycache__/
 /.ruff_cache/
 /docs/ui-reference/
+
+# Local agent state and credentials
+/.archive/
+/.superpowers/
+/.aws/
+/.claude/settings.local.json
+/CLAUDE.local.md
