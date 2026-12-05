@@ -9,7 +9,7 @@ import {
   StoreOrderCreateProducts,
   StoreOrderProspectiveStatus,
 } from "@/components/store-order-create-products";
-import type { StoreOrderKind } from "@/lib/admin-store-order-api";
+import type { StoreOrderInitialStatus, StoreOrderQuote } from "@/lib/admin-store-order-api";
 import {
   blankStoreOrderDraft,
   validateStoreOrderDraft,
@@ -42,32 +42,55 @@ const product: StoreProduct = {
   updated_at: "2026-10-31T10:00:00Z",
 };
 
+const farmA = "55555555-5555-4555-8555-555555555555";
+const farmB = "66666666-6666-4666-8666-666666666666";
+const suggestion = {
+  lines: [
+    {
+      product_id: product.id,
+      farm_id: null,
+      farms: [
+        { farm_id: farmA, farm_name: "Farm A", available_quantity: 20 },
+        { farm_id: farmB, farm_name: "Farm B", available_quantity: 3 },
+      ],
+      suggested_farm_id: farmA,
+    },
+  ],
+} as unknown as StoreOrderQuote;
+
 function EditableOrder({
-  kind,
+  status,
   locale = "en",
   lineProduct = product,
   productsError,
   lineErrors,
   shippingError,
+  suggestionQuote,
+  farmId = "",
+  unitPrice = "50",
 }: {
-  kind: StoreOrderKind;
+  status: StoreOrderInitialStatus;
   locale?: "vi" | "en";
   lineProduct?: StoreProduct;
+  suggestionQuote?: StoreOrderQuote;
+  farmId?: string;
+  unitPrice?: string;
   productsError?: string;
   lineErrors?: Parameters<typeof StoreOrderCreateProducts>[0]["lineErrors"];
   shippingError?: string;
 }) {
   const [draft, setDraft] = useState<StoreOrderDraft<StoreProduct>>({
     ...blankStoreOrderDraft<StoreProduct>(),
-    kind,
+    status,
     shippingFee: "10",
-    lines: [{ product: lineProduct, quantity: "12", unitPrice: "50" }],
+    lines: [{ product: lineProduct, quantity: "12", unitPrice, farmId }],
   });
   const preview = validateStoreOrderDraft(draft, locale);
   return (
     <AdminI18nProvider initialLocale={locale}>
       <StoreOrderCreateProducts
-        kind={kind}
+        status={status}
+        suggestion={suggestionQuote}
         lines={draft.lines}
         preview={preview}
         disabled={false}
@@ -91,7 +114,7 @@ function EditableOrder({
         }
       />
       <StoreOrderCreatePricing
-        kind={kind}
+        status={status}
         rawShipping={draft.shippingFee}
         shippingRejected={draft.shippingFeeRejected}
         preview={preview}
@@ -107,7 +130,7 @@ function EditableOrder({
 }
 
 it("uses the shared VND format and accepts only decimal weight input for weighted products", () => {
-  render(<EditableOrder kind="historical" lineProduct={{ ...product, sale_mode: "weight" }} />);
+  render(<EditableOrder status="delivered" lineProduct={{ ...product, sale_mode: "weight" }} />);
   const row = within(screen.getByRole("listitem", { name: "Tomato" }));
   const quantity = row.getByRole("textbox", { name: "Weight (kg) · Tomato" });
   const price = row.getByRole("textbox", { name: "Price per kg · Tomato" });
@@ -156,7 +179,7 @@ function paste(input: HTMLInputElement, value: string) {
 }
 
 it("rejects invalid keyboard, clipboard, and input operations while replacing selections with valid integers", () => {
-  render(<EditableOrder kind="historical" />);
+  render(<EditableOrder status="delivered" />);
   const quantity = screen.getByRole<HTMLInputElement>("textbox", { name: "Quantity · Tomato" });
   quantity.setSelectionRange(0, 1);
   for (const invalid of ["e", "E", "-", ".", "x"]) {
@@ -201,7 +224,7 @@ it("rejects invalid keyboard, clipboard, and input operations while replacing se
 });
 
 it("commits a composition only when the full replacement is valid", () => {
-  render(<EditableOrder kind="historical" />);
+  render(<EditableOrder status="delivered" />);
   const quantity = screen.getByRole<HTMLInputElement>("textbox", { name: "Quantity · Tomato" });
   quantity.setSelectionRange(0, 1);
   fireEvent.compositionStart(quantity);
@@ -224,7 +247,7 @@ it.each([
   ["en", ["Quantity · Tomato", "Unit price (VND) · Tomato", "Delivery fee (VND)"]],
   ["vi", ["Số lượng · Tomato", "Đơn giá (VND) · Tomato", "Phí giao hàng (VND)"]],
 ] as const)("keeps every numeric input valid through all edit events in %s", (locale, names) => {
-  render(<EditableOrder kind="historical" locale={locale} />);
+  render(<EditableOrder status="delivered" locale={locale} />);
   names.forEach((name, index) => {
     const input = screen.getByRole<HTMLInputElement>("textbox", { name });
     fireEvent.focus(input);
@@ -305,7 +328,7 @@ it.each([
 });
 
 it("marks rejected replacements and clears the error when the same value is entered again", () => {
-  render(<EditableOrder kind="historical" />);
+  render(<EditableOrder status="delivered" />);
   const quantity = screen.getByRole<HTMLInputElement>("textbox", { name: "Quantity · Tomato" });
   for (const operation of [
     { key: "ArrowLeft" },
@@ -336,47 +359,84 @@ it("marks rejected replacements and clears the error when the same value is ente
   expect(fee).not.toHaveAttribute("aria-invalid", "true");
 });
 
-it("presents catalog amounts as estimates and historical payment as received or unnecessary", () => {
-  const view = render(<EditableOrder key="new" kind="new" />);
+it("shows the typed amounts and the expected payment of each starting status", () => {
+  const view = render(<EditableOrder key="waiting" status="payment_pending" />);
   const row = screen.getByRole("listitem", { name: "Tomato" });
   expect(within(row).getByText("TOMATO · 1.5 kg")).toBeVisible();
-  expect(within(row).getByText("Estimated line total")).toBeVisible();
-  expect(within(row).getByText(formatStoreMoney("540000", "en"))).toBeVisible();
+  expect(within(row).queryByText("Line total")).not.toBeInTheDocument();
   const payment = screen.getByRole("region", { name: "Payment" });
-  expect(within(payment).getByText("Estimated subtotal")).toBeVisible();
+  expect(within(payment).getByText("Amount due")).toBeVisible();
   expect(within(payment).getByText("Payment not confirmed")).toBeVisible();
-  expect(within(payment).getAllByText("—")).toHaveLength(2);
-  expect(within(payment).queryByText("Calculated at confirmation")).not.toBeInTheDocument();
+  expect(within(payment).getByText(formatStoreMoney("610", "en"))).toBeVisible();
 
-  view.rerender(<EditableOrder key="historical" kind="historical" />);
-  const historical = screen.getByRole("region", { name: "Payment" });
-  expect(within(historical).getByText("Total to record")).toBeVisible();
-  expect(within(historical).queryByText("Amount due")).not.toBeInTheDocument();
-  expect(within(historical).getByText("Delivered")).toBeVisible();
-  expect(within(historical).getByText("Payment received")).toBeVisible();
-  expect(within(historical).getByText(formatStoreMoney("610", "en"))).toBeVisible();
+  view.rerender(<EditableOrder key="paid" status="pending_delivery" />);
+  const paid = screen.getByRole("region", { name: "Payment" });
+  expect(within(paid).getByText("Amount due")).toBeVisible();
+  expect(within(paid).getByText("Payment received")).toBeVisible();
+
+  view.rerender(<EditableOrder key="delivered" status="delivered" />);
+  const delivered = screen.getByRole("region", { name: "Payment" });
+  expect(within(delivered).getByText("Total to record")).toBeVisible();
+  expect(within(delivered).queryByText("Amount due")).not.toBeInTheDocument();
+  expect(within(delivered).getByText("Delivered")).toBeVisible();
+  expect(within(delivered).getByText("Payment received")).toBeVisible();
+  expect(within(delivered).getByText(formatStoreMoney("610", "en"))).toBeVisible();
   fireEvent.change(screen.getByRole("textbox", { name: "Unit price (VND) · Tomato" }), {
     target: { value: "0" },
   });
-  fireEvent.change(within(historical).getByRole("textbox", { name: "Delivery fee (VND)" }), {
+  fireEvent.change(within(delivered).getByRole("textbox", { name: "Delivery fee (VND)" }), {
     target: { value: "0" },
   });
-  expect(within(historical).getByText("No bank transfer required")).toBeVisible();
+  expect(within(delivered).getByText("No bank transfer required")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Remove Tomato" }));
   expect(screen.queryByRole("listitem", { name: "Tomato" })).not.toBeInTheDocument();
 });
 
-it("leaves unquoted delivery and total blank in Vietnamese without technical copy", () => {
-  render(<EditableOrder kind="new" locale="vi" />);
+it("lets a waiting order choose a Farm from the Backend's proposal and never asks a delivered order", () => {
+  const view = render(
+    <EditableOrder status="payment_pending" suggestionQuote={suggestion} farmId={farmA} />,
+  );
+  const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
+  expect(farm).toHaveValue("Farm A · 20 left");
+  fireEvent.click(farm);
+  expect(screen.getByRole("option", { name: "Farm B · 3 left" })).toBeVisible();
+  fireEvent.click(screen.getByRole("option", { name: "Farm B · 3 left" }));
+  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveValue("Farm B · 3 left");
+
+  view.rerender(<EditableOrder status="delivered" suggestionQuote={suggestion} farmId={farmA} />);
+  expect(screen.queryByRole("combobox", { name: /Farm · Tomato/ })).not.toBeInTheDocument();
+});
+
+it("waits for the Backend's Farms and says when no Farm has stock", () => {
+  const view = render(<EditableOrder status="pending_delivery" />);
+  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toBeDisabled();
+  const empty = {
+    lines: [{ ...suggestion.lines[0], farms: [], suggested_farm_id: null }],
+  } as unknown as StoreOrderQuote;
+  view.rerender(<EditableOrder status="pending_delivery" suggestionQuote={empty} />);
+  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveAccessibleDescription(
+    "No Farm has stock for this product.",
+  );
+});
+
+it("blocks a discontinued product on a waiting order immediately", () => {
+  render(
+    <EditableOrder status="payment_pending" lineProduct={{ ...product, status: "discontinued" }} />,
+  );
+  expect(
+    within(screen.getByRole("listitem", { name: "Tomato" })).getByRole("alert"),
+  ).toHaveTextContent("This product cannot be used for the selected status.");
+});
+
+it("shows the suggested delivery fee in Vietnamese", () => {
+  render(<EditableOrder status="payment_pending" locale="vi" />);
   const payment = within(screen.getByRole("region", { name: "Thanh toán" }));
-  expect(payment.getByText("Tiền hàng dự kiến")).toBeVisible();
-  expect(payment.getByText("540.000 ₫")).toBeVisible();
-  expect(payment.getAllByText("—")).toHaveLength(2);
-  expect(payment.queryByText("Tính theo xác nhận của Backend")).not.toBeInTheDocument();
+  expect(payment.getByText("Chờ thanh toán")).toBeVisible();
+  expect(payment.getByText("610 ₫")).toBeVisible();
 });
 
 it("explains when valid individual amounts produce a historical total above the order limit", () => {
-  render(<EditableOrder kind="historical" />);
+  render(<EditableOrder status="delivered" />);
   fireEvent.change(screen.getByRole("textbox", { name: "Unit price (VND) · Tomato" }), {
     target: { value: "9007199254740991" },
   });
@@ -390,7 +450,7 @@ it("explains when valid individual amounts produce a historical total above the 
 it("associates backend errors with the affected controls and product row", () => {
   render(
     <EditableOrder
-      kind="historical"
+      status="delivered"
       productsError="Review the product list."
       lineErrors={{
         [product.id]: {
@@ -415,26 +475,18 @@ it("associates backend errors with the affected controls and product row", () =>
   ]) {
     const input = screen.getByRole("textbox", { name });
     expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(input).toHaveAccessibleDescription(error);
+    expect(input).toHaveAccessibleDescription(new RegExp(error));
   }
 });
 
-it("shows confirmed amounts with the free-delivery reason and the quoted payment outcome", () => {
+it("shows a free order as needing no bank transfer", () => {
   render(
     <AdminI18nProvider initialLocale="en">
-      <StoreOrderAmounts
-        kind="new"
-        subtotal="0"
-        shipping="0"
-        total="0"
-        authoritative
-        shippingDiscountReason="csa_companion_delivery"
-      />
-      <StoreOrderProspectiveStatus kind="new" total="0" />
+      <StoreOrderAmounts status="payment_pending" subtotal="0" shipping="0" total="0" />
+      <StoreOrderProspectiveStatus status="pending_delivery" total="0" />
     </AdminI18nProvider>,
   );
   expect(screen.getByText("Listed product value")).toBeVisible();
-  expect(screen.getByText("Free-delivery reason")).toBeVisible();
   expect(screen.getByText("No bank transfer required")).toBeVisible();
   expect(screen.queryByText("Calculated at confirmation")).not.toBeInTheDocument();
 });

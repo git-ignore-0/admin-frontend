@@ -1,14 +1,14 @@
 "use client";
 
-import { commerceAvailableOrderMaximum, formatWeightKg } from "@/lib/commerce-quantity";
+import { formatWeightKg } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
-import { Alert, Box, Button, Group, Input, Paper, Radio, Stack, Text, Title } from "@mantine/core";
-import { onlineManager, useQueryClient } from "@tanstack/react-query";
+import { Alert, Box, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
+import { keepPreviousData, onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
-import { AdminDateInput } from "@/components/admin-date-input";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
@@ -16,6 +16,7 @@ import { useAddressFields } from "@/components/address-fields";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { PageHeading } from "@/components/page-heading";
 import { RecoveryAlert } from "@/components/recovery-alert";
+import { StoreOrderCreateOrderFields } from "@/components/store-order-create-order-fields";
 import { StoreOrderBuyerFields, useStoreOrderBuyer } from "@/components/store-order-create-buyer";
 import {
   StoreOrderCreatePricing,
@@ -24,31 +25,30 @@ import {
 import { OrderReviewFields } from "@/components/store-order-create-review";
 import { StoreOrderProductPicker } from "@/components/store-order-product-picker";
 import { useToast } from "@/components/toast-provider";
-import { adminTodayIso } from "@/lib/admin-date";
+import { adminTodayIso, formatAdminDate } from "@/lib/admin-date";
 import {
   quoteAdminStoreOrder,
+  type StoreOrderInitialStatus,
   type StoreOrderGuest,
   type StoreOrderQuote,
   type StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
 import {
-  apiErrorContext,
-  isApiObject,
   isProtectedDataError,
   isUncertainMutationError,
   requestErrorMessage,
   type ClientApiError,
 } from "@/lib/client-error";
-import { listStoreProducts } from "@/lib/commerce-api";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import { findSupportedShippingLocation, supportedShippingAreasOptions } from "@/lib/shipping-areas";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { keepUnchangedOrderErrors, storeOrderCreateErrors } from "@/lib/store-order-create-errors";
 import {
   blankStoreOrderDraft,
+  changeStoreOrderStatus,
   MAX_ORDER_LINES,
-  storeOrderDateRange,
-  validStoreOrderDate,
+  storeOrderDeliveryMinimum,
+  storeOrderSameDayCutoffApplies,
   validateStoreOrderDraft,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
@@ -105,6 +105,20 @@ function useVietnamDay() {
   return today;
 }
 
+/**
+ * A delivery fee that still follows the Backend's suggestion belongs to the address it was
+ * suggested for. When the buyer or the area changes, drop it so a stale fee is never sent as
+ * the confirmed one; the next suggestion fills it in again.
+ */
+function withFreshShippingFee(previous: OrderDraft, next: OrderDraft): OrderDraft {
+  if (next.shippingFeeEdited || next.shippingFee === "") return next;
+  const area = (draft: OrderDraft) =>
+    draft.buyerType === "user" ? `user:${draft.userId}` : `guest:${guestAreaKey(draft.guest)}`;
+  return area(previous) === area(next)
+    ? next
+    : { ...next, shippingFee: "", shippingFeeRejected: false };
+}
+
 function quoteChangedAddress(previous: StoreOrderGuest | null, next: StoreOrderGuest) {
   return (
     previous !== null &&
@@ -116,52 +130,6 @@ function quoteChangedAddress(previous: StoreOrderGuest | null, next: StoreOrderG
   );
 }
 
-function withCurrentAvailability(
-  draft: OrderDraft,
-  availability: ReadonlyMap<string, number | null>,
-): OrderDraft {
-  if (draft.kind !== "new" || !availability.size) return draft;
-  return {
-    ...draft,
-    lines: draft.lines.map((line) => {
-      const { product } = line;
-      const available = availability.get(product.id);
-      if (available == null) return line;
-      const maximum = commerceAvailableOrderMaximum(
-        available,
-        product.min_order_quantity ?? 1,
-        product.sale_mode,
-      );
-      if (product.available_quantity === available && product.max_order_quantity === maximum) {
-        return line;
-      }
-      return {
-        ...line,
-        product: { ...product, available_quantity: available, max_order_quantity: maximum },
-      };
-    }),
-  };
-}
-
-function withStockErrorAvailability(draft: OrderDraft, error: unknown): OrderDraft {
-  if (!(error instanceof Error) || draft.kind !== "new") return draft;
-  const context = apiErrorContext<unknown>(error);
-  if (
-    !isApiObject(context) ||
-    (error.message !== "store_stock_changed" &&
-      !(error.message === "store_requote_required" && context.reason === "stock_changed")) ||
-    typeof context.product_id !== "string" ||
-    typeof context.available_quantity !== "number" ||
-    !Number.isSafeInteger(context.available_quantity) ||
-    context.available_quantity < 0
-  )
-    return draft;
-  return withCurrentAvailability(
-    draft,
-    new Map([[context.product_id, context.available_quantity]]),
-  );
-}
-
 export function StoreOrderCreate() {
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
@@ -170,7 +138,6 @@ export function StoreOrderCreate() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const scope = useAdminRecordScope(routePath);
-  const eligibilityScope = useAdminRecordScope(`${routePath}:products`);
   const [editableDraft, setDraft] = useState(() => blankStoreOrderDraft<StoreProduct>());
   const [showErrors, setShowErrors] = useState(false);
   const [picker, setPicker] = useState(false);
@@ -180,9 +147,6 @@ export function StoreOrderCreate() {
     error: ClientApiError;
     draft: OrderDraft;
   }>();
-  const [unavailableProducts, setUnavailableProducts] = useState<ReadonlySet<StoreProduct>>(
-    () => new Set(),
-  );
   const [review, setReview] = useState<OrderReview | null>(null);
   const [rejectedGuestArea, setRejectedGuestArea] = useState<string>();
   const quotingRef = useRef(false);
@@ -191,9 +155,7 @@ export function StoreOrderCreate() {
   const [validationAttempt, setValidationAttempt] = useState(0);
   const lastFocusedAttempt = useRef(0);
   const feedback = useRef<HTMLDivElement>(null);
-  const typeHeading = useId();
   const recipientHeading = useId();
-  const dateId = useId();
   function resetDraft() {
     scope.retire();
     quotingRef.current = false;
@@ -204,8 +166,6 @@ export function StoreOrderCreate() {
     setPicker(false);
     setPreviousError(undefined);
     setRejectedGuestArea(undefined);
-    setUnavailableProducts(new Set());
-    eligibilityScope.retire();
   }
 
   const creation = useStoreOrderCreation({
@@ -215,7 +175,7 @@ export function StoreOrderCreate() {
       router.replace(`${listPath}/${id}`);
     },
     onRejected(draft, issue) {
-      setDraft(withStockErrorAvailability(draft, issue));
+      setDraft(draft);
       setShowErrors(true);
       if (isUnsupportedAreaRejection(issue)) refreshRejectedArea(draft);
     },
@@ -230,10 +190,12 @@ export function StoreOrderCreate() {
     currentDraft.current = { draft, locale };
   }, [draft, locale]);
   const today = useVietnamDay();
-  const day = new Date(`${today}T12:00:00+07:00`);
-  const range = storeOrderDateRange(draft.kind, day);
-  const preview = validateStoreOrderDraft(draft, locale, day);
-  const submitLabel = preview.exceededAvailability.size ? copy.recheckStock : c.createOrder;
+  // Dates and times are compared with the real clock; `today` only re-renders at midnight.
+  const now = new Date();
+  const preview = validateStoreOrderDraft(draft, locale, now);
+  const deliveryMinimum = storeOrderDeliveryMinimum(draft, now);
+  const cutoffNote = storeOrderSameDayCutoffApplies(draft.status, now);
+  const submitLabel = c.createOrder;
   const buyer = useStoreOrderBuyer(draft.buyerType === "user" ? draft.userId : null);
   const activeReview =
     review && preview.input && JSON.stringify(preview.input) === JSON.stringify(review.input)
@@ -243,6 +205,51 @@ export function StoreOrderCreate() {
   const protectedError = quoteError && isProtectedDataError(quoteError);
   const locked = Boolean(intent || recovery || protectedError);
   const guestAddress = useAddressFields(draft.guest, draft.buyerType === "guest" && !locked);
+  // The Backend proposes Farms, their stock and the delivery fee once the order is specific enough.
+  const [suggestionKey] = useDebouncedValue(JSON.stringify(preview.suggestionInput), 400);
+  const suggestionQuery = useQuery({
+    queryKey: ["store-order-create", "suggestion", suggestionKey],
+    enabled: preview.suggestionInput !== null && !locked && !review,
+    retry: false,
+    gcTime: 0,
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => quoteAdminStoreOrder(JSON.parse(suggestionKey), signal),
+  });
+  const suggestion =
+    suggestionQuery.data && suggestionQuery.isSuccess && preview.suggestionInput
+      ? suggestionQuery.data
+      : undefined;
+  // The fee depends on the address. Only a proposal made for exactly the draft on screen may fill
+  // it in: not a kept previous one, nor an earlier request that finishes after the buyer changed.
+  const suggestedFee =
+    suggestion &&
+    !suggestionQuery.isPlaceholderData &&
+    suggestionKey === JSON.stringify(preview.suggestionInput)
+      ? suggestion.suggested_shipping_fee_vnd
+      : undefined;
+  useEffect(() => {
+    if (!suggestion || locked) return;
+    setDraft((current) => {
+      let changed = false;
+      const lines = current.lines.map((line) => {
+        const row = suggestion.lines.find((candidate) => candidate.product_id === line.product.id);
+        if (!row || current.status === "delivered") return line;
+        if (row.farms.some((farm) => farm.farm_id === line.farmId)) return line;
+        const farmId = row.suggested_farm_id ?? "";
+        if (farmId === line.farmId) return line;
+        changed = true;
+        return { ...line, farmId };
+      });
+      const fee = suggestedFee;
+      const followFee =
+        !current.shippingFeeEdited &&
+        fee !== undefined &&
+        fee !== null &&
+        current.shippingFee !== fee;
+      if (!changed && !followFee) return current;
+      return { ...current, lines, ...(followFee && { shippingFee: fee }) };
+    });
+  }, [suggestion, suggestedFee, locked]);
   const guestAreaRejected =
     draft.buyerType === "guest" && rejectedGuestArea === guestAreaKey(draft.guest);
   const storageError = creation.storage.status === "blocked" ? creation.storage.issue : undefined;
@@ -291,59 +298,12 @@ export function StoreOrderCreate() {
     if (problem) setPreviousError({ error: problem, draft });
     setQuoteError(undefined);
     creation.clearIssue();
-    setDraft(change);
+    setDraft((previous) => withFreshShippingFee(previous, change(previous)));
   }
 
-  function changeKind(kind: OrderDraft["kind"]) {
-    if (!creation.canEdit() || protectedError || kind === draft.kind) return;
-    update((previous) => ({
-      ...previous,
-      kind,
-      deliveryDate: validStoreOrderDate(previous.deliveryDate, storeOrderDateRange(kind))
-        ? previous.deliveryDate
-        : "",
-    }));
-    setUnavailableProducts(new Set());
-    const read = eligibilityScope.beginRead();
-    const products = draft.lines.map(({ product }) => product);
-    if (!products.length) return;
-    const requested = new Map(products.map((product) => [product.id, product]));
-    void listStoreProducts(
-      { order_kind: kind, product_ids: products.map(({ id }) => id) },
-      read.signal,
-    )
-      .then(({ data }) => {
-        if (!read.current()) return;
-        const available = new Map(data.map((product) => [product.id, product]));
-        const unavailable = new Set(
-          products.filter((product) => {
-            const latest = available.get(product.id);
-            return !latest || (product.sale_mode ?? "unit") !== (latest.sale_mode ?? "unit");
-          }),
-        );
-        setUnavailableProducts(unavailable);
-        setDraft((current) => ({
-          ...current,
-          lines: current.lines.map((line) => {
-            const latest = available.get(line.product.id);
-            if (
-              !latest ||
-              requested.get(line.product.id) !== line.product ||
-              unavailable.has(line.product)
-            )
-              return line;
-            // A stock refresh must preserve the contract of a legacy UNIT draft.
-            return { ...line, product: { ...latest, sale_mode: line.product.sale_mode } };
-          }),
-        }));
-      })
-      .catch((error: unknown) => {
-        if (read.current() && isProtectedDataError(error)) {
-          setQuoteError(error);
-          resetDraft();
-        }
-        // A new quote also checks eligibility if this optional read fails.
-      });
+  function changeStatus(status: StoreOrderInitialStatus) {
+    if (!creation.canEdit() || protectedError || status === draft.status) return;
+    update((previous) => changeStoreOrderStatus(previous, status));
   }
 
   async function reviewOrder(event: FormEvent<HTMLFormElement>) {
@@ -352,14 +312,14 @@ export function StoreOrderCreate() {
     setShowErrors(true);
     setQuoteError(undefined);
     setPreviousError(undefined);
-    eligibilityScope.retire();
     creation.clearIssue();
     setReview(null);
     const { input } = validateStoreOrderDraft(draft, locale);
     if (
       !input ||
       (draft.buyerType === "user" &&
-        (!buyer.eligible || (draft.kind === "new" && buyer.address?.is_supported === false)))
+        (!buyer.eligible ||
+          (draft.status !== "delivered" && buyer.address?.is_supported === false)))
     ) {
       setValidationAttempt((version) => version + 1);
       return;
@@ -379,11 +339,6 @@ export function StoreOrderCreate() {
       }
       const quote = await quoteAdminStoreOrder(input, read.signal);
       if (read.current() && matchesCurrentInput(input)) {
-        setUnavailableProducts(new Set());
-        const availability = new Map(
-          quote.lines.map(({ product_id, available_quantity }) => [product_id, available_quantity]),
-        );
-        setDraft((current) => withCurrentAvailability(current, availability));
         setReview({
           input,
           quote,
@@ -393,7 +348,6 @@ export function StoreOrderCreate() {
     } catch (error) {
       if (read.current()) {
         setQuoteError(error);
-        setDraft((current) => withStockErrorAvailability(current, error));
         setValidationAttempt((version) => version + 1);
         if (isUnsupportedAreaRejection(error)) refreshRejectedArea(draft);
         if (isProtectedDataError(error)) {
@@ -460,18 +414,11 @@ export function StoreOrderCreate() {
       copy.moneyError,
       copy.productUnavailable,
       copy.stockChanged,
+      copy.farmInvalid,
     ),
     validationError?.draft,
     draft,
   );
-  for (const { product } of draft.lines) {
-    if (unavailableProducts.has(product)) {
-      backendErrors.lines[product.id] = {
-        ...backendErrors.lines[product.id],
-        product: copy.productUnavailable,
-      };
-    }
-  }
   const feedbackStage =
     intent?.phase ?? (recovery ? "unknown" : issue != null ? issueCode || "failed" : "");
   useLayoutEffect(() => {
@@ -501,8 +448,14 @@ export function StoreOrderCreate() {
     store_shipping_address_required: copy.buyerInvalid,
     store_shipping_address_invalid: copy.buyerInvalid,
     store_phone_invalid: t.phoneInput.invalid,
-    store_delivery_date_invalid:
-      draft.kind === "new" ? copy.dateInvalidNew : copy.dateInvalidHistorical,
+    store_delivery_date_invalid: copy.dateInvalid.replace(
+      "{date}",
+      formatAdminDate(deliveryMinimum),
+    ),
+    store_placed_at_invalid: copy.placedAtInvalid,
+    store_delivered_at_invalid: copy.deliveredAtInvalid,
+    store_farm_invalid: copy.farmInvalid,
+    store_payment_pending_requires_total: copy.zeroTotalError,
     store_order_amount_out_of_range: copy.totalError,
     store_duplicate_product: copy.productsRequired,
   };
@@ -525,9 +478,19 @@ export function StoreOrderCreate() {
   }
   const dateError =
     showErrors && (preview.errors.deliveryDate || backendErrors.date)
-      ? draft.kind === "new"
-        ? copy.dateInvalidNew
-        : copy.dateInvalidHistorical
+      ? copy.dateInvalid.replace("{date}", formatAdminDate(deliveryMinimum))
+      : undefined;
+  const placedAtError =
+    showErrors && (preview.errors.placedAt || backendErrors.placedAt)
+      ? copy.placedAtInvalid
+      : undefined;
+  const deliveredAtError =
+    showErrors && (preview.errors.deliveredAt || backendErrors.deliveredAt)
+      ? copy.deliveredAtInvalid
+      : undefined;
+  const noteError =
+    (showErrors && preview.errors.adminNote) || backendErrors.note
+      ? copy.adminNoteInvalid
       : undefined;
   const detailPath =
     intent?.phase === "confirmed" && "id" in intent.receipt
@@ -648,7 +611,12 @@ export function StoreOrderCreate() {
                   <Alert color="warning" role="alert">
                     {businessErrors[issueCode] ??
                       requestErrorMessage(issue, t, {
-                        kind: copy.orderType,
+                        initial_status: copy.startingStatus,
+                        placed_at: copy.placedAt,
+                        delivered_at: copy.deliveredAt,
+                        payment_method: copy.paymentMethod,
+                        admin_note: copy.adminNote,
+                        farm_id: copy.farm,
                         delivery_date: c.deliveryDate,
                         buyer_user_id: c.recipient,
                         recipient_name: c.recipientName,
@@ -665,55 +633,6 @@ export function StoreOrderCreate() {
                 )}
               </Stack>
             )}
-            <Paper component="section" aria-labelledby={typeHeading} p="md">
-              <Stack gap="sm">
-                <Title id={typeHeading} order={2} size="md" fw={600}>
-                  {copy.order}
-                </Title>
-                <div className={styles.orderFields}>
-                  <Radio.Group
-                    error={backendErrors.orderKind ? copy.guestInvalid : undefined}
-                    label={copy.orderType}
-                    value={draft.kind}
-                    onChange={(value) => {
-                      if (value === "new" || value === "historical") changeKind(value);
-                    }}
-                  >
-                    <Group gap="md" mt="xs">
-                      <Radio
-                        value="new"
-                        label={copy.newOrder}
-                        disabled={locked}
-                        aria-invalid={backendErrors.orderKind || undefined}
-                      />
-                      <Radio value="historical" label={copy.historical} disabled={locked} />
-                    </Group>
-                  </Radio.Group>
-                  <Input.Wrapper
-                    id={dateId}
-                    label={c.deliveryDate}
-                    required
-                    error={dateError}
-                    maw="16rem"
-                  >
-                    <AdminDateInput
-                      id={dateId}
-                      required
-                      disabled={locked}
-                      value={draft.deliveryDate}
-                      pickerLabel={copy.datePicker}
-                      min={range.min}
-                      max={range.max}
-                      aria-invalid={Boolean(dateError)}
-                      aria-describedby={dateError ? `${dateId}-error` : undefined}
-                      onValueChange={(deliveryDate) =>
-                        update((previous) => ({ ...previous, deliveryDate }))
-                      }
-                    />
-                  </Input.Wrapper>
-                </div>
-              </Stack>
-            </Paper>
             <div className={styles.sections}>
               <Paper component="section" aria-labelledby={recipientHeading} p="md" miw={0}>
                 <Stack gap="sm">
@@ -721,7 +640,7 @@ export function StoreOrderCreate() {
                     {c.recipient}
                   </Title>
                   <StoreOrderBuyerFields
-                    kind={draft.kind}
+                    status={draft.status}
                     userId={draft.userId}
                     onUserChange={(userId) => update((previous) => ({ ...previous, userId }))}
                     guest={draft.guest}
@@ -751,11 +670,28 @@ export function StoreOrderCreate() {
                 </Stack>
               </Paper>
               <div className={styles.products}>
+                <StoreOrderCreateOrderFields
+                  draft={draft}
+                  disabled={locked}
+                  today={today}
+                  deliveryMinimum={deliveryMinimum}
+                  cutoffNote={cutoffNote}
+                  errors={{
+                    status: backendErrors.status ? copy.guestInvalid : undefined,
+                    placedAt: placedAtError,
+                    deliveredAt: deliveredAtError,
+                    deliveryDate: dateError,
+                    note: noteError,
+                  }}
+                  onStatusChange={changeStatus}
+                  onChange={(change) => update((previous) => ({ ...previous, ...change }))}
+                />
                 <StoreOrderCreateProducts
-                  kind={draft.kind}
+                  status={draft.status}
                   lines={draft.lines}
                   preview={preview}
-                  quote={activeReview?.quote}
+                  suggestion={suggestion}
+                  suggestionPending={suggestionQuery.isFetching}
                   showErrors={showErrors}
                   lineErrors={backendErrors.lines}
                   productsError={backendErrors.products ? copy.productsRequired : undefined}
@@ -778,7 +714,9 @@ export function StoreOrderCreate() {
                 />
               </div>
               <StoreOrderCreatePricing
-                kind={draft.kind}
+                status={draft.status}
+                suggestedFee={suggestedFee}
+                zeroTotalRejected={backendErrors.zeroTotal}
                 rawShipping={draft.shippingFee}
                 shippingRejected={draft.shippingFeeRejected}
                 shippingError={backendErrors.shipping}
@@ -787,7 +725,12 @@ export function StoreOrderCreate() {
                 preview={preview}
                 quote={activeReview?.quote}
                 onShippingChange={(shippingFee, shippingFeeRejected = false) =>
-                  update((previous) => ({ ...previous, shippingFee, shippingFeeRejected }))
+                  update((previous) => ({
+                    ...previous,
+                    shippingFee,
+                    shippingFeeRejected,
+                    shippingFeeEdited: true,
+                  }))
                 }
               />
             </div>
@@ -805,7 +748,7 @@ export function StoreOrderCreate() {
                   (draft.buyerType === "user" &&
                     Boolean(draft.userId) &&
                     (!buyer.eligible ||
-                      (draft.kind === "new" && buyer.address?.is_supported === false)))
+                      (draft.status !== "delivered" && buyer.address?.is_supported === false)))
                 }
               >
                 {quoting ? copy.quoting : submitLabel}
@@ -817,7 +760,7 @@ export function StoreOrderCreate() {
       <StoreOrderProductPicker
         opened={picker && !locked}
         onClose={() => setPicker(false)}
-        kind={draft.kind}
+        status={draft.status}
         selected={draft.lines.map((line) => line.product)}
         onAdd={(products) => {
           update((previous) => {
@@ -834,11 +777,13 @@ export function StoreOrderCreate() {
                 ...added.map((product) => ({
                   product,
                   quantity:
-                    product.sale_mode === "weight" && previous.kind === "new"
+                    product.sale_mode === "weight" && previous.status !== "delivered"
                       ? formatWeightKg(product.min_order_quantity ?? 100, locale, false)
                       : "1",
                   ...(product.sale_mode === "weight" && { quantityLocale: locale }),
-                  unitPrice: product.retail_price_vnd,
+                  // A discontinued product has no price to suggest.
+                  unitPrice: product.status === "active" ? product.retail_price_vnd : "",
+                  farmId: "",
                 })),
               ],
             };

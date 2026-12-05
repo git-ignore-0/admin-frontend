@@ -20,12 +20,17 @@ export function sourceLineFixture(
   };
 }
 
-export function historicalStoreOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrder {
+export function adminDeliveredStoreOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrder {
   const order = storeOrderFixture({
     workflow_version: 2,
     status: "delivered",
     payment_status: "received",
-    creation: { origin: "admin_historical", actor_id: null },
+    creation: { origin: "admin", actor_id: null, initial_status: "delivered" },
+    created_by_admin: true,
+    placed_at: "2026-10-27T09:00:00Z",
+    approved_at: "2026-10-27T09:00:00Z",
+    payment_received_at: "2026-10-27T09:00:00Z",
+    delivered_at: "2026-10-29T09:00:00Z",
     delivery_date: "2026-10-29",
     payment: null,
     expires_at: null,
@@ -143,6 +148,9 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
     cancelled_by: null,
     cancellation_reason: null,
     reconciliation_note: "",
+    placed_at: "2026-10-31T09:55:00Z",
+    payment_method: "bank_transfer",
+    created_by_admin: false,
     created_at: "2026-10-31T09:55:00Z",
     updated_at: "2026-10-31T10:00:00Z",
     allocation_suggestion: [],

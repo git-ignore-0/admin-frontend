@@ -81,32 +81,50 @@ it("builds a mixed Farm intake with explicit modes and exact base quantities", (
 });
 
 it("builds a mixed Store order draft without changing the quantity of the legacy UNIT line", () => {
+  const now = new Date("2027-01-01T03:00:00Z");
+  const farmId = "33333333-3333-4333-8333-333333333333";
   const draft = {
-    ...blankStoreOrderDraft(),
+    ...blankStoreOrderDraft(now),
     userId: "22222222-2222-4222-8222-222222222222",
-    deliveryDate: "01/01/2027",
+    deliveryDate: "02/01/2027",
+    shippingFee: "0",
     lines: [
       {
-        product: { id: "legacy", retail_price_vnd: "25000" },
+        product: { id: "legacy", status: "active" as const, retail_price_vnd: "25000" },
         quantity: "2",
-        unitPrice: "",
+        unitPrice: "25000",
+        farmId,
       },
       {
         product: {
           id: "weight",
+          status: "active" as const,
           retail_price_vnd: "180500",
           sale_mode: "weight" as const,
           min_order_quantity: 500,
         },
         quantity: "0,535",
-        unitPrice: "",
+        unitPrice: "180500",
+        farmId,
       },
     ],
   };
-  const result = validateStoreOrderDraft(draft, "vi", new Date("2027-01-01T00:00:00Z"));
+  const result = validateStoreOrderDraft(draft, "vi", now);
   expect(result.input?.lines).toEqual([
-    { product_id: "legacy", quantity: 2, sale_mode: "unit" },
-    { product_id: "weight", quantity: 535, sale_mode: "weight" },
+    {
+      product_id: "legacy",
+      quantity: 2,
+      sale_mode: "unit",
+      unit_price_vnd: "25000",
+      farm_id: farmId,
+    },
+    {
+      product_id: "weight",
+      quantity: 535,
+      sale_mode: "weight",
+      unit_price_vnd: "180500",
+      farm_id: farmId,
+    },
   ]);
   expect(result.subtotal).toBe(146568n);
 });

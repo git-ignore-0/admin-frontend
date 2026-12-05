@@ -10,6 +10,7 @@ import {
   storeOrderStatusQuery,
   storeOrderHasDeadline,
   storeDeadlineRemainingMs,
+  type StoreOrderCreatedBy,
   type StoreOrderDisplayStatus,
 } from "@/lib/store-orders";
 import type { PaginationMeta, StoreOrder, StoreOrderSort, StorePaymentStatus } from "@/lib/types";
@@ -32,6 +33,7 @@ export function useStoreOrderList({
   sort,
   status,
   paymentStatus,
+  createdBy,
   getErrorMessage,
 }: {
   userId?: string;
@@ -44,6 +46,7 @@ export function useStoreOrderList({
   sort: StoreOrderSort;
   status: StoreOrderDisplayStatus | "";
   paymentStatus: StorePaymentStatus | "";
+  createdBy: StoreOrderCreatedBy | "";
   getErrorMessage: (error: unknown) => string;
 }) {
   const isSessionCurrent = useIsAdminQueryScopeCurrent();
@@ -53,7 +56,7 @@ export function useStoreOrderList({
   const requestId = useRef(0);
   const expiredReloads = useRef(new Set<string>());
   const denied = failure !== null && failure.key === undefined;
-  const key = JSON.stringify([userId, search, sort, status, paymentStatus, page]);
+  const key = JSON.stringify([userId, search, sort, status, paymentStatus, createdBy, page]);
   const activeKey = useRef<string | null>(null);
   useLayoutEffect(() => {
     activeKey.current = enabled ? key : null;
@@ -68,7 +71,7 @@ export function useStoreOrderList({
     expiredReloads.current.clear();
   }, [retire]);
   const failedCurrentPage = failure?.key === key;
-  const allKey = JSON.stringify([userId, search, sort, "", "", 1]);
+  const allKey = JSON.stringify([userId, search, sort, "", "", "", 1]);
   const payload = useMemo(() => {
     const exact = cache.get(key);
     if (exact) return exact;
@@ -76,7 +79,7 @@ export function useStoreOrderList({
     // A partial server page must never be mistaken for the whole collection.
     if (
       userId !== undefined ||
-      (!status && !paymentStatus) ||
+      (!status && !paymentStatus && !createdBy) ||
       !all?.meta ||
       all.meta.page !== 1 ||
       all.data.length !== all.meta.total
@@ -86,7 +89,8 @@ export function useStoreOrderList({
     const filtered = all.data.filter(
       (order) =>
         (!filter.status || order.status === filter.status) &&
-        (!paymentStatus || order.payment_status === paymentStatus),
+        (!paymentStatus || order.payment_status === paymentStatus) &&
+        (!createdBy || order.created_by_admin === (createdBy === "admin")),
     );
     const pageSize = all.meta.page_size;
     return {
@@ -94,7 +98,7 @@ export function useStoreOrderList({
       meta: { page, page_size: pageSize, total: filtered.length },
       receivedAt: all.receivedAt,
     };
-  }, [cache, key, allKey, status, paymentStatus, page, userId]);
+  }, [cache, key, allKey, status, paymentStatus, createdBy, page, userId]);
 
   useEffect(() => {
     const current = ++requestId.current;
@@ -107,7 +111,15 @@ export function useStoreOrderList({
     async function loadPage() {
       try {
         const next = await listStoreOrders(
-          { userId, page, search, sort, paymentStatus, ...storeOrderStatusQuery(status) },
+          {
+            userId,
+            page,
+            search,
+            sort,
+            paymentStatus,
+            createdBy,
+            ...storeOrderStatusQuery(status),
+          },
           controller.signal,
         );
         if (!isCurrent()) return;
@@ -177,6 +189,7 @@ export function useStoreOrderList({
     sort,
     status,
     paymentStatus,
+    createdBy,
     userId,
     refreshKey,
   ]);

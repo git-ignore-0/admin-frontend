@@ -15,7 +15,7 @@ import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation
 import { api } from "@/lib/client-api";
 import layout from "@/components/store-order-detail.module.css";
 import {
-  historicalStoreOrderFixture,
+  adminDeliveredStoreOrderFixture,
   sourceLineFixture,
   storeOrderFixture,
 } from "@/tests/store-orders-fixture";
@@ -179,25 +179,36 @@ function view(locale: AdminLocale = "vi") {
 }
 
 describe("Store order detail", () => {
-  it("shows a distinct historical date and record timestamp with no operational events or actions", async () => {
-    const order = historicalStoreOrderFixture();
+  it("shows who created the order, its placement date, payment method and note", async () => {
+    const order = adminDeliveredStoreOrderFixture({ admin_note: "Khách quen" });
     vi.mocked(api).mockResolvedValue(order);
     view();
 
     expect(await screen.findByRole("heading", { name: order.reference_code })).toBeVisible();
     expect(screen.getByText("Đã giao")).toBeVisible();
-    expect(screen.getByText("Đơn ghi lịch sử")).toBeVisible();
-    expect(screen.getByText("Ngày giao thực tế").nextElementSibling).toHaveTextContent(
-      "29/10/2026",
+    expect(screen.getByText("Admin")).toBeVisible();
+    expect(screen.getByText("Ngày giao").nextElementSibling).toHaveTextContent("29/10/2026");
+    expect(screen.getByText("Phương thức thanh toán").nextElementSibling).toHaveTextContent(
+      "Chuyển khoản",
     );
+    expect(screen.getByText("Ghi chú nội bộ").nextElementSibling).toHaveTextContent("Khách quen");
     const history = screen.getByRole("region", { name: "Lịch sử xử lý" });
-    expect(within(history).getByText("Ghi nhận lúc").nextElementSibling).toHaveTextContent(
-      "31/10/2026 16:55",
+    expect(within(history).getByText("Ngày đặt").nextElementSibling).toHaveTextContent(
+      "27/10/2026 16:00",
     );
-    expect(history.querySelectorAll("time")).toHaveLength(1);
-    expect(screen.queryByRole("group", { name: "Trang trại cung cấp" })).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Thao tác đơn hàng" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("labels a customer order and a cash payment", async () => {
+    vi.mocked(api).mockResolvedValue({ ...detailOrder(), payment_method: "cash" as const });
+    view();
+
+    expect(await screen.findByText("User")).toBeVisible();
+    expect(screen.getByText("Phương thức thanh toán").nextElementSibling).toHaveTextContent(
+      "Tiền mặt",
+    );
+    expect(screen.queryByText("Ghi chú nội bộ")).not.toBeInTheDocument();
   });
 
   it("preserves Farm selection and approval for new orders created by Admin", async () => {

@@ -185,6 +185,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       "search",
       "status",
       "payment_status",
+      "created_by",
       "sort",
       "user_id",
     ]);
@@ -215,6 +216,8 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       (params.has("search") && (params.get("search")?.length ?? 0) > 200) ||
       (params.has("status") && !statuses.has(params.get("status") ?? "")) ||
       (params.has("payment_status") && !paymentStatuses.has(params.get("payment_status") ?? "")) ||
+      (params.has("created_by") &&
+        !["admin", "customer"].includes(params.get("created_by") ?? "")) ||
       (params.has("sort") && !sorts.has(params.get("sort") ?? "")) ||
       (params.has("user_id") && !UUID_PATH_SEGMENT.test(params.get("user_id") ?? ""))
     );

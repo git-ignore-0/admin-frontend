@@ -592,7 +592,7 @@ describe("admin backend proxy", () => {
 
     const allowed = await GET(
       pageRequest(
-        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&sort=deadline_asc&user_id=${userId}`,
+        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&created_by=admin&sort=deadline_asc&user_id=${userId}`,
       ),
       { params: Promise.resolve({ path }) },
     );
@@ -604,6 +604,8 @@ describe("admin backend proxy", () => {
       "?unknown=1",
       "?status=other",
       "?payment_status=other",
+      "?created_by=other",
+      "?created_by=admin&created_by=customer",
       "?refund_status=pending",
       "?sort=other",
       "?page=0",

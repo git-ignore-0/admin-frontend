@@ -10,6 +10,7 @@ import {
   Divider,
   Group,
   Modal,
+  Select,
   Stack,
   Table,
   Text,
@@ -24,13 +25,14 @@ import {
 } from "@/components/admin-query-provider";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import type { StoreOrderKind } from "@/lib/admin-store-order-api";
+import { storeOrderProductKind, type StoreOrderInitialStatus } from "@/lib/admin-store-order-api";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
-import { listStoreProducts } from "@/lib/commerce-api";
+import { listStoreCategories, listStoreProducts } from "@/lib/commerce-api";
 import { formatDecimalInput } from "@/lib/numeric-input";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { MAX_ORDER_LINES, storeOrderProductName } from "@/lib/store-order-draft";
@@ -72,7 +74,7 @@ const pickerCopy = {
 
 type PickerProps = {
   opened: boolean;
-  kind: StoreOrderKind;
+  status: StoreOrderInitialStatus;
   selected: readonly Pick<StoreProduct, "id">[];
   onClose: () => void;
   onAdd: (products: StoreProduct[]) => void;
@@ -80,7 +82,7 @@ type PickerProps = {
 
 type Selection = { product: StoreProduct; unavailable?: boolean };
 
-export function StoreOrderProductPicker({ opened, kind, selected, onClose, onAdd }: PickerProps) {
+export function StoreOrderProductPicker({ opened, status, selected, onClose, onAdd }: PickerProps) {
   const { locale, t } = useAdminI18n();
   return (
     <Modal
@@ -92,8 +94,8 @@ export function StoreOrderProductPicker({ opened, kind, selected, onClose, onAdd
     >
       {opened && (
         <ProductSelection
-          key={kind}
-          kind={kind}
+          key={status}
+          status={status}
           selected={selected}
           onClose={onClose}
           onAdd={onAdd}
@@ -103,12 +105,17 @@ export function StoreOrderProductPicker({ opened, kind, selected, onClose, onAdd
   );
 }
 
-function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, "opened">) {
+/** A discontinued product can only join an order that is already delivered. */
+function lockedForStatus(status: StoreOrderInitialStatus, product: Pick<StoreProduct, "status">) {
+  return status !== "delivered" && product.status !== "active";
+}
+
+function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps, "opened">) {
   const { locale, t } = useAdminI18n();
   const copy = pickerCopy[locale];
   const catalog = t.storeCatalog;
   const currentSession = useIsAdminQueryScopeCurrent();
-  const scope = useAdminRecordScope(kind);
+  const scope = useAdminRecordScope("store-order-picker");
   const client = useQueryClient();
   const tableId = useId();
   const tableContainer = useRef<HTMLDivElement>(null);
@@ -118,14 +125,34 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  // Waiting orders start on the products that are on sale; a delivered order sees them all.
+  const [productStatus, setProductStatus] = useState<"all" | "active" | "discontinued">(
+    status === "delivered" ? "all" : "active",
+  );
+  const [categoryId, setCategoryId] = useState("");
   const [selection, setSelection] = useState(() => new Map<string, Selection>());
   const [reviewing, setReviewing] = useState(false);
   const [checking, setChecking] = useState(false);
   const [verificationError, setVerificationError] = useState<unknown>(null);
-  const queryKey = ["store-products", "order-picker", kind, search, page];
+  const queryKey = ["store-products", "order-picker", search, categoryId, productStatus, page];
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => listStoreProducts({ page, search, order_kind: kind }, signal),
+    // Browse every orderable and discontinued product; the status decides which can be chosen.
+    queryFn: ({ signal }) =>
+      listStoreProducts(
+        {
+          page,
+          search,
+          order_kind: "historical",
+          ...(categoryId && { category_id: categoryId }),
+          ...(productStatus !== "all" && { status: productStatus }),
+        },
+        signal,
+      ),
+  });
+  const categoriesQuery = useQuery({
+    queryKey: ["store-products", "order-picker", "categories"],
+    queryFn: ({ signal }) => listStoreCategories(undefined, signal),
   });
 
   const denied =
@@ -144,7 +171,9 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
     page <= lastPage;
   const existing = new Set(selected.map(({ id }) => id));
   const remaining = Math.max(0, MAX_ORDER_LINES - existing.size);
-  const selectable = rows.filter(({ id }) => !existing.has(id));
+  const selectable = rows.filter(
+    (product) => !existing.has(product.id) && !lockedForStatus(status, product),
+  );
   const checkedHere = selectable.filter(({ id }) => selection.has(id)).length;
   const allChecked = selectable.length > 0 && checkedHere === selectable.length;
   const pageFits = selection.size + selectable.length - checkedHere <= remaining;
@@ -178,6 +207,12 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
     if (page === 1 && search === normalized) void query.refetch({ cancelRefetch: false });
   }
 
+  function applyFilter(change: { category?: string; status?: typeof productStatus }) {
+    if (change.category !== undefined) setCategoryId(change.category);
+    if (change.status !== undefined) setProductStatus(change.status);
+    setPage(1);
+  }
+
   function selectProducts(products: readonly StoreProduct[], checked: boolean) {
     if (!currentSession() || denied || checking || (checked && !addable)) return;
     setVerificationError(null);
@@ -185,7 +220,11 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
       const next = new Map(previous);
       for (const product of products) {
         if (!checked) next.delete(product.id);
-        else if (!existing.has(product.id) && !next.has(product.id))
+        else if (
+          !existing.has(product.id) &&
+          !next.has(product.id) &&
+          !lockedForStatus(status, product)
+        )
           next.set(product.id, { product });
       }
       return !checked || next.size <= remaining ? next : previous;
@@ -199,7 +238,7 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
     setChecking(true);
     try {
       const { data: products } = await listStoreProducts(
-        { order_kind: kind, product_ids: ids },
+        { order_kind: storeOrderProductKind(status), product_ids: ids },
         read.signal,
       );
       if (!read.current() || isProtectedDataError(client.getQueryState(queryKey)?.error)) return;
@@ -268,6 +307,7 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
                 const alreadyAdded = existing.has(product.id);
                 const checked = selection.has(product.id) || alreadyAdded;
                 const invalid = selection.get(product.id)?.unavailable;
+                const locked = !reviewing && lockedForStatus(status, product);
                 const issueId = invalid ? `${tableId}-${product.id}` : undefined;
                 return (
                   <Table.Tr key={product.id} data-selected={checked || undefined}>
@@ -287,7 +327,10 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
                         disabled={
                           reviewing
                             ? checking
-                            : !addable || alreadyAdded || (!checked && selection.size >= remaining)
+                            : !addable ||
+                              alreadyAdded ||
+                              locked ||
+                              (!checked && selection.size >= remaining)
                         }
                         onChange={(event) => {
                           const checkbox = event.currentTarget;
@@ -312,6 +355,11 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
                         {alreadyAdded && (
                           <Text c="dimmed" size="sm">
                             {copy.added}
+                          </Text>
+                        )}
+                        {locked && (
+                          <Text c="dimmed" size="sm">
+                            {storeOrderCreateCopy(locale).productLocked}
                           </Text>
                         )}
                         {invalid && (
@@ -388,6 +436,45 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
             clearLabel: t.common.clearFilters,
             onClear: () => applySearch(""),
           }}
+          filterPopover={{
+            label: t.users.filter,
+            activeCount:
+              (categoryId ? 1 : 0) +
+              (productStatus !== (status === "delivered" ? "all" : "active") ? 1 : 0),
+            clearLabel: t.common.clearFilters,
+            clearDisabled:
+              !categoryId && productStatus === (status === "delivered" ? "all" : "active"),
+            onClear: () =>
+              applyFilter({ category: "", status: status === "delivered" ? "all" : "active" }),
+            children: (
+              <>
+                <FarmProductCategoryFilter
+                  categories={categoriesQuery.data ?? []}
+                  pending={categoriesQuery.isPending}
+                  fetching={categoriesQuery.isFetching}
+                  disabled={checking || denied || !categoriesQuery.isSuccess}
+                  value={categoryId}
+                  onChange={(value) => applyFilter({ category: value ?? "" })}
+                />
+                <Select
+                  {...listFilterSelectProps}
+                  role="combobox"
+                  label={catalog.status}
+                  allowDeselect={false}
+                  disabled={checking || denied}
+                  value={productStatus}
+                  onChange={(value) =>
+                    applyFilter({ status: (value as typeof productStatus | null) ?? "all" })
+                  }
+                  data={[
+                    { value: "all", label: catalog.all },
+                    { value: "active", label: catalog.selling },
+                    { value: "discontinued", label: catalog.discontinued },
+                  ]}
+                />
+              </>
+            ),
+          }}
         />
       )}
       <DataListPaper id={tableId} ref={tableContainer}>
@@ -395,7 +482,11 @@ function ProductSelection({ kind, selected, onClose, onAdd }: Omit<PickerProps, 
         <ListState
           embedded
           empty={reviewing ? copy.noSelection : catalog.noProducts}
-          noResults={!reviewing && search ? catalog.noMatchingProducts : undefined}
+          noResults={
+            !reviewing && (search || categoryId || productStatus !== "all")
+              ? catalog.noMatchingProducts
+              : undefined
+          }
           error={reviewing && !denied ? "" : error}
           hasData={(reviewing && !denied) || (Boolean(data) && page <= lastPage)}
           isEmpty={

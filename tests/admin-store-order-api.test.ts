@@ -19,9 +19,13 @@ const guest = {
   ward_code: "22015",
   address: "12 Nguyễn Huệ",
 };
+const farm = "55555555-5555-4555-8555-555555555555";
+const placedAt = "2026-11-25T09:00:00+07:00";
 const input = {
-  kind: "new",
+  kind: "recorded",
+  initial_status: "payment_pending",
   buyer_user_id: buyer,
+  placed_at: placedAt,
   delivery_date: "2026-11-28",
   lines: [{ product_id: product, quantity: 2 }],
   locale: "en",
@@ -36,18 +40,54 @@ const line = {
   quantity: 2,
   unit_price_vnd: "45000",
   subtotal_vnd: "90000",
-  available_quantity: 10,
+  suggested_unit_price_vnd: "45000",
+  farm_id: null,
+  farms: [{ farm_id: farm, farm_name: "Farm A", available_quantity: 10 }],
+  suggested_farm_id: farm,
 };
 const quote = {
+  initial_status: "payment_pending",
+  placed_at: "2026-11-25T09:00:00+07:00",
+  delivered_at: null,
+  payment_method: "bank_transfer",
   delivery_date: "2026-11-28",
   shipping_address: guest,
   shipping_address_version: "b".repeat(64),
   shipping_discount_reason: null,
   subtotal_vnd: "90000",
   shipping_fee_vnd: "30000",
+  suggested_shipping_fee_vnd: "30000",
   total_vnd: "120000",
   lines: [line],
   confirmation,
+};
+const delivered = {
+  ...input,
+  initial_status: "delivered",
+  delivery_date: undefined,
+  delivered_at: "2026-11-27T10:30:00+07:00",
+  payment_method: "cash",
+  lines: [{ product_id: product, quantity: 2, unit_price_vnd: "40000" }],
+  shipping_fee_vnd: "25000",
+} satisfies StoreOrderQuoteInput;
+const deliveredQuote = {
+  ...quote,
+  initial_status: "delivered",
+  delivered_at: "2026-11-27T10:30:00+07:00",
+  payment_method: "cash",
+  delivery_date: "2026-11-27",
+  subtotal_vnd: "80000",
+  shipping_fee_vnd: "25000",
+  total_vnd: "105000",
+  lines: [
+    {
+      ...line,
+      unit_price_vnd: "40000",
+      subtotal_vnd: "80000",
+      farms: [],
+      suggested_farm_id: null,
+    },
+  ],
 };
 const receipt = { action: "create_store_order", idempotency_key: key, resource_id: order };
 const createInput = { ...input, confirmation, idempotency_key: key };
@@ -76,6 +116,66 @@ describe("Admin Store order quote contract", () => {
     expect(new Headers(request.headers).get("x-nfv-admin-request")).toBe("1");
   });
 
+  it("accepts the same instant written in another UTC offset", async () => {
+    respond({ data: { ...quote, placed_at: "2026-11-25T02:00:00+00:00" } });
+    await expect(quoteAdminStoreOrder(input)).resolves.toMatchObject({
+      placed_at: "2026-11-25T02:00:00+00:00",
+    });
+  });
+
+  it("verifies a delivered quote with a cash payment and no farms", async () => {
+    respond({ data: deliveredQuote });
+    await expect(quoteAdminStoreOrder(delivered)).resolves.toEqual(deliveredQuote);
+  });
+
+  it("keeps a suggestion request without prices or farms and returns the proposals", async () => {
+    const request = { ...input, lines: [{ product_id: product, quantity: 2 }] };
+    const suggestion = {
+      ...quote,
+      lines: [{ ...line, farm_id: null }],
+    };
+    const fetch = respond({ data: suggestion });
+    const result = await quoteAdminStoreOrder(request);
+    expect(JSON.parse(fetch.mock.calls[0][1].body).lines).toEqual(request.lines);
+    expect(result.lines[0]).toMatchObject({
+      unit_price_vnd: "45000",
+      suggested_unit_price_vnd: "45000",
+      suggested_farm_id: farm,
+      farm_id: null,
+    });
+  });
+
+  it("returns null prices for a discontinued Product until the Admin enters one", async () => {
+    const unpriced = {
+      ...deliveredQuote,
+      subtotal_vnd: null,
+      total_vnd: null,
+      lines: [
+        {
+          ...deliveredQuote.lines[0],
+          unit_price_vnd: null,
+          subtotal_vnd: null,
+          suggested_unit_price_vnd: null,
+        },
+      ],
+    };
+    respond({ data: unpriced });
+    await expect(
+      quoteAdminStoreOrder({ ...delivered, lines: [{ product_id: product, quantity: 2 }] }),
+    ).resolves.toMatchObject({ subtotal_vnd: null, total_vnd: null });
+  });
+
+  it("returns a null total while the shipping fee is unknown", async () => {
+    const unknownFee = {
+      ...quote,
+      shipping_fee_vnd: null,
+      suggested_shipping_fee_vnd: null,
+      total_vnd: null,
+    };
+    respond({ data: unknownFee });
+    await expect(quoteAdminStoreOrder(input)).resolves.toMatchObject({ total_vnd: null });
+  });
+
   it("requests v2 and verifies a mixed quote with half-up rounding", async () => {
     const request = {
       ...input,
@@ -88,6 +188,7 @@ describe("Admin Store order quote contract", () => {
       ...line,
       unit_price_vnd: "25000",
       subtotal_vnd: "50000",
+      suggested_unit_price_vnd: "25000",
       sale_mode: "unit",
       price_basis_quantity: 1,
     };
@@ -98,7 +199,7 @@ describe("Admin Store order quote contract", () => {
       name: "Pork",
       unit_price_vnd: "180500",
       subtotal_vnd: "96568",
-      available_quantity: 2000,
+      suggested_unit_price_vnd: "180500",
       sale_mode: "weight",
       price_basis_quantity: 1000,
     };
@@ -117,71 +218,85 @@ describe("Admin Store order quote contract", () => {
       { ...weightLine, price_basis_quantity: 1 },
       { ...weightLine, sale_mode: "unit" },
       { ...weightLine, subtotal_vnd: "96567" },
-      { ...weightLine, available_quantity: 534 },
     ]) {
       respond({ data: { ...data, lines: [unitLine, invalid] } });
       await expect(quoteAdminStoreOrder(request)).rejects.toThrow("invalid_response");
     }
   });
 
-  it("retains the exact maximum historical amount and null availability", async () => {
-    const historical = {
-      kind: "historical",
-      guest,
-      delivery_date: "2026-11-27",
-      include_line_snapshot: true,
+  it("retains the exact maximum amount the Admin typed", async () => {
+    const request = {
+      ...delivered,
       shipping_fee_vnd: "0001",
       lines: [{ product_id: product, quantity: 1, unit_price_vnd: "9007199254740990" }],
     } satisfies StoreOrderQuoteInput;
-    const historicalQuote = {
-      ...quote,
-      delivery_date: "2026-11-27",
-      shipping_address_version: null,
+    const maximum = {
+      ...deliveredQuote,
       subtotal_vnd: "9007199254740990",
       shipping_fee_vnd: "1",
       total_vnd: "9007199254740991",
       lines: [
         {
-          ...line,
+          ...deliveredQuote.lines[0],
           quantity: 1,
           unit_price_vnd: "9007199254740990",
           subtotal_vnd: "9007199254740990",
-          available_quantity: null,
         },
       ],
     };
-    respond({ data: historicalQuote });
+    respond({ data: maximum });
+    await expect(quoteAdminStoreOrder(request)).resolves.toEqual(maximum);
 
-    await expect(quoteAdminStoreOrder(historical)).resolves.toEqual(historicalQuote);
-
-    respond({ data: { ...historicalQuote, shipping_fee_vnd: "0", total_vnd: "9007199254740990" } });
-    await expect(quoteAdminStoreOrder(historical)).rejects.toThrow("invalid_response");
+    respond({ data: { ...maximum, shipping_fee_vnd: "0", total_vnd: "9007199254740990" } });
+    await expect(quoteAdminStoreOrder(request)).rejects.toThrow("invalid_response");
   });
 
   it.each([
     { delivery_date: "2026-11-29" },
+    { initial_status: "pending_delivery" },
+    { placed_at: "2026-11-25T10:00:00+07:00" },
+    { delivered_at: "2026-11-27T10:30:00+07:00" },
+    { payment_method: "cash" },
     { confirmation: "unsigned" },
     { shipping_address_version: null },
     { shipping_address: { ...guest, address: "" } },
     { shipping_address: { ...guest, access_token: "unexpected" } },
-    { shipping_discount_reason: "unknown" },
     { shipping_discount_reason: "csa_companion_delivery" },
     { guest_access_token: "unexpected" },
     { total_vnd: "-120000" },
     { total_vnd: "9007199254740992" },
+    { total_vnd: null },
     { subtotal_vnd: "91000", total_vnd: "121000" },
     { shipping_fee_vnd: 30000 },
+    { shipping_fee_vnd: "1", total_vnd: "90001" },
     { lines: [] },
     { lines: [line, line] },
     { lines: [{ ...line, product_id: buyer }] },
     { lines: [{ ...line, quantity: 1 }] },
-    { lines: [{ ...line, available_quantity: null }] },
-    { lines: [{ ...line, available_quantity: 1 }] },
-    { lines: [{ ...line, unit_price_vnd: "1" }] },
+    { lines: [{ ...line, unit_price_vnd: "1", subtotal_vnd: "2" }] },
+    { lines: [{ ...line, unit_price_vnd: null, subtotal_vnd: null }] },
+    { lines: [{ ...line, farm_id: farm }] },
+    { lines: [{ ...line, suggested_farm_id: buyer }] },
+    { lines: [{ ...line, available_quantity: 10 }] },
+    { lines: [{ ...line, farms: [{ ...line.farms[0], farm_name: "" }] }] },
   ])("rejects a malformed or mismatched successful quote response %j", async (overrides) => {
     respond({ data: { ...quote, ...overrides } });
 
     await expect(quoteAdminStoreOrder(input)).rejects.toThrow("invalid_response");
+  });
+
+  it("rejects farms on a delivered quote and a requested farm the quote did not keep", async () => {
+    respond({
+      data: { ...deliveredQuote, lines: [{ ...deliveredQuote.lines[0], farms: line.farms }] },
+    });
+    await expect(quoteAdminStoreOrder(delivered)).rejects.toThrow("invalid_response");
+
+    const request = {
+      ...input,
+      lines: [{ product_id: product, quantity: 2, unit_price_vnd: "45000", farm_id: farm }],
+    };
+    respond({ data: quote });
+    await expect(quoteAdminStoreOrder(request)).rejects.toThrow("invalid_response");
   });
 });
 

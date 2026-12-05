@@ -4,7 +4,7 @@ import {
   isCommerceSaleMode,
   type CommerceSaleMode,
 } from "@/lib/commerce-quantity";
-import type { StoreOrderKind } from "@/lib/admin-store-order-api";
+import type { StoreOrderProductKind } from "@/lib/admin-store-order-api";
 import {
   requirePaginatedList,
   requireResponseEntity,
@@ -116,7 +116,7 @@ export type ProductFilters = {
   page?: number;
 } & (
   | { order_kind?: undefined; product_ids?: never }
-  | { order_kind: StoreOrderKind; product_ids?: readonly string[] }
+  | { order_kind: StoreOrderProductKind; product_ids?: readonly string[] }
 );
 
 const lockReasonCodes: ReadonlySet<ProductLockReason["code"]> = new Set([

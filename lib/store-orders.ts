@@ -1,4 +1,5 @@
-import { formatAdminDate, isoDateToAdminInput } from "@/lib/admin-date";
+import { storeOrderInitialStatuses } from "@/lib/admin-store-order-api";
+import { formatAdminDate } from "@/lib/admin-date";
 import { requirePaginatedList } from "@/lib/api-response";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { api, apiEnvelope } from "@/lib/client-api";
@@ -27,8 +28,12 @@ export type StoreOrderQuery = {
   search?: string;
   status?: StoreOrderStatus | "";
   paymentStatus?: StorePaymentStatus | "";
+  createdBy?: StoreOrderCreatedBy | "";
   sort?: StoreOrderSort;
 };
+
+const storeOrderCreators = ["admin", "customer"] as const;
+export type StoreOrderCreatedBy = (typeof storeOrderCreators)[number];
 
 export const storeOrderDisplayStatuses = [
   "pending_review",
@@ -69,6 +74,7 @@ export function buildStoreOrderQuery(query: StoreOrderQuery) {
   if (search) params.set("search", search);
   if (query.status) params.set("status", query.status);
   if (query.paymentStatus) params.set("payment_status", query.paymentStatus);
+  if (query.createdBy) params.set("created_by", query.createdBy);
   if (query.sort) params.set("sort", query.sort);
   if (query.userId !== undefined) params.set("user_id", query.userId);
   return params.toString();
@@ -94,6 +100,7 @@ export type StoreOrderListContext = {
   search: string;
   status: StoreOrderDisplayStatus | "";
   paymentStatus: StorePaymentStatus | "";
+  createdBy: StoreOrderCreatedBy | "";
   sort: StoreOrderSort;
   page: number;
 };
@@ -113,6 +120,7 @@ export function readStoreOrderListContext(
     search: (params.get("search") ?? "").trim(),
     status: storeOrderDisplayStatuses.find((value) => params.get("status") === value) ?? "",
     paymentStatus: paymentStatuses.find((value) => params.get("payment_status") === value) ?? "",
+    createdBy: storeOrderCreators.find((value) => params.get("created_by") === value) ?? "",
     sort: storeOrderSorts.find((value) => params.get("sort") === value) ?? "created_desc",
     page: page <= 10_000 ? page : 1,
   };
@@ -124,6 +132,7 @@ export function storeOrderListHref(context: Partial<StoreOrderListContext>, orde
   if (context.search) params.set("search", context.search);
   if (context.status) params.set("status", context.status);
   if (context.paymentStatus) params.set("payment_status", context.paymentStatus);
+  if (context.createdBy) params.set("created_by", context.createdBy);
   if (context.sort && context.sort !== "created_desc") params.set("sort", context.sort);
   if (context.page && context.page > 1) params.set("page", String(context.page));
   const path = orderId ? `/store-orders/${encodeURIComponent(orderId)}` : "/store-orders";
@@ -147,8 +156,10 @@ function hasStoreOrderCreation(value: unknown) {
   return (
     value === undefined ||
     (isApiObject(value) &&
-      (value.origin === "admin" || value.origin === "admin_historical") &&
-      (value.actor_id === null || isUuid(value.actor_id)))
+      value.origin === "admin" &&
+      (value.actor_id === null || isUuid(value.actor_id)) &&
+      (value.initial_status === undefined ||
+        storeOrderInitialStatuses.some((status) => status === value.initial_status)))
   );
 }
 
@@ -162,6 +173,9 @@ function hasStoreOrderSummary(order: StoreOrder) {
     paymentStatuses.includes(order.payment_status) &&
     typeof order.total_vnd === "string" &&
     typeof order.created_at === "string" &&
+    typeof order.placed_at === "string" &&
+    (order.payment_method === "bank_transfer" || order.payment_method === "cash") &&
+    typeof order.created_by_admin === "boolean" &&
     typeof order.server_time === "string" &&
     (order.expires_at === null || typeof order.expires_at === "string") &&
     isApiObject(order.shipping_address) &&
@@ -429,36 +443,6 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     )
   )
     throw invalidApiResponse();
-  if (
-    order.creation?.origin === "admin_historical" &&
-    (order.workflow_version !== 2 ||
-      order.status !== "delivered" ||
-      order.csa !== undefined ||
-      !isoDateToAdminInput(order.delivery_date) ||
-      !isTimestamp(order.created_at) ||
-      order.payment !== null ||
-      order.expires_at !== null ||
-      order.transfer_reported_at !== null ||
-      order.payment_received_at !== null ||
-      order.approved_at !== null ||
-      order.delivered_at !== null ||
-      order.refund_requested_at !== null ||
-      order.refund_request_closed_at !== null ||
-      order.cancelled_at !== null ||
-      order.refunded_at !== null ||
-      suggestion.length > 0 ||
-      allocations.length > 0 ||
-      inventory.refresh_required_before_approve ||
-      inventory.candidates.length > 0 ||
-      inventory.product_reservations.length > 0 ||
-      inventory.lines.some(
-        (line) =>
-          line.assigned_farm_id !== null ||
-          line.suggested_farm_id !== null ||
-          line.farms.length > 0,
-      ))
-  )
-    throw invalidApiResponse();
   return order;
 }
 
@@ -593,7 +577,6 @@ export function getStoreOrderActions(
   order: StoreOrder,
   { expired = false }: { expired?: boolean } = {},
 ): StoreOrderAction[] {
-  if (order.creation?.origin === "admin_historical") return [];
   const actions: StoreOrderAction[] = [];
   const knownWorkflow = order.workflow_version === 1 || order.workflow_version === 2;
   const hasMoney = /^\d+$/u.test(order.total_vnd) && BigInt(order.total_vnd) > 0n;

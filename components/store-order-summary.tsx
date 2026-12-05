@@ -178,19 +178,19 @@ function StoreRecipientSummary({ order }: { order: StoreOrder }) {
         {provinceName || address.province_code}
       </RecordDetailField>
       {!order.csa && (
-        <RecordDetailField
-          label={
-            order.creation?.origin === "admin_historical"
-              ? c.historicalDeliveryDate
-              : c.deliveryDate
-          }
-        >
+        <RecordDetailField label={c.deliveryDate}>
           {order.delivery_date ? (
             <time dateTime={order.delivery_date}>{formatStoreDeliveryDate(order)}</time>
           ) : (
             formatStoreDeliveryDate(order)
           )}
         </RecordDetailField>
+      )}
+      <RecordDetailField label={c.paymentMethod}>
+        {order.payment_method === "cash" ? c.paymentMethodCash : c.paymentMethodBankTransfer}
+      </RecordDetailField>
+      {order.admin_note && (
+        <RecordDetailField label={c.adminNote}>{order.admin_note}</RecordDetailField>
       )}
     </RecordDetailFields>
   );

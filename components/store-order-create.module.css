@@ -20,15 +20,20 @@
   }
 }
 
+/* Two equal columns; the second field wraps below when the block is narrow. */
 .orderFields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  align-items: start;
   gap: var(--mantine-spacing-md);
 }
 
-@container (min-width: 880px) {
-  .orderFields {
-    grid-template-columns: fit-content(100%) minmax(0, 16rem);
-    align-items: start;
-  }
+.selectField {
+  min-width: 0;
+}
+
+.products {
+  display: grid;
+  gap: var(--mantine-spacing-md);
+  min-width: 0;
 }

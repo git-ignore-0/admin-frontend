@@ -905,9 +905,14 @@ export type StoreOrderCouponSnapshot = {
 
 export type StoreOrder = {
   creation?: {
-    origin: "admin" | "admin_historical";
+    origin: "admin";
     actor_id: string | null;
+    initial_status?: "payment_pending" | "pending_delivery" | "delivered";
   };
+  placed_at: string;
+  payment_method: "bank_transfer" | "cash";
+  created_by_admin: boolean;
+  admin_note?: string;
   csa?: {
     round: import("@/lib/csa-rounds").CSARound;
     selection: import("@/lib/csa-rounds").CSASelection;

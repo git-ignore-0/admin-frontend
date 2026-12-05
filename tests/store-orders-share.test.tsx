@@ -8,7 +8,7 @@ import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderDetail } from "@/components/store-order-detail";
 import { useToast } from "@/components/toast-provider";
 import { api } from "@/lib/client-api";
-import { historicalStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
+import { adminDeliveredStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 import type { StoreOrder } from "@/lib/types";
 
 vi.mock("@/lib/client-api", async () => {
@@ -137,7 +137,7 @@ it.each([
   storeOrderFixture({ status: "pending_delivery", expires_at: null }),
   storeOrderFixture({ status: "delivered", expires_at: null }),
   storeOrderFixture({ status: "cancelled", expires_at: null }),
-  historicalStoreOrderFixture(),
+  adminDeliveredStoreOrderFixture(),
   csa,
 ])("shows one utility action for valid order fixture %#", async (shown) => {
   vi.mocked(api).mockResolvedValueOnce(shown);

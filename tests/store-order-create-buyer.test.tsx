@@ -78,11 +78,11 @@ function wrapper({ children }: { children: ReactNode }) {
 
 function BuyerHarness({
   type = "user",
-  kind = "new",
+  status = "payment_pending",
   errors,
 }: {
   type?: "user" | "guest";
-  kind?: "new" | "historical";
+  status?: "payment_pending" | "delivered";
   errors?: { user?: string };
 }) {
   const [buyerType, onBuyerTypeChange] = useState(type);
@@ -92,7 +92,7 @@ function BuyerHarness({
   const guestAddress = useAddressFields(guest, buyerType === "guest");
   return (
     <StoreOrderBuyerFields
-      kind={kind}
+      status={status}
       buyerType={buyerType}
       onBuyerTypeChange={onBuyerTypeChange}
       userId={userId}
@@ -294,9 +294,9 @@ it("hides a previous choice immediately and ignores a late user detail response"
   expect(result.current.address?.recipient_name).toBe("Current");
 });
 
-it.each(["new", "historical"] as const)(
+it.each(["payment_pending", "delivered"] as const)(
   "uses supported areas for %s guest orders and preserves other fields when the province changes",
-  async (kind) => {
+  async (status) => {
     const fetcher = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(async () =>
       Response.json({
         data: [
@@ -315,7 +315,7 @@ it.each(["new", "historical"] as const)(
       }),
     );
     vi.stubGlobal("fetch", fetcher);
-    const view = render(<BuyerHarness type="guest" kind={kind} />, { wrapper });
+    const view = render(<BuyerHarness type="guest" status={status} />, { wrapper });
     expect(fetcher.mock.calls).toEqual([
       ["/api/backend/public/shipping-areas?locale=en", expect.anything()],
     ]);
@@ -341,7 +341,12 @@ it.each(["new", "historical"] as const)(
     expect(recipient).toHaveValue("Taylor");
     expect(phoneInput).toHaveValue("0912345678");
     expect(address).toHaveValue("12 Main Street");
-    view.rerender(<BuyerHarness type="guest" kind={kind === "new" ? "historical" : "new"} />);
+    view.rerender(
+      <BuyerHarness
+        type="guest"
+        status={status === "delivered" ? "payment_pending" : "delivered"}
+      />,
+    );
     expect(province).toHaveValue("Second City");
     expect(fetcher).toHaveBeenCalledTimes(1);
   },

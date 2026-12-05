@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, apiEnvelope } from "@/lib/client-api";
 import { getStoreOrder, getStoreOrderShareToken, mutateStoreOrder } from "@/lib/store-orders";
 import {
-  historicalStoreOrderFixture,
+  adminDeliveredStoreOrderFixture,
   sourceLineFixture,
   storeOrderFixture,
 } from "./store-orders-fixture";
@@ -99,15 +99,25 @@ it.each([
 );
 
 it.each([
-  ["status", { status: "pending_review" }],
-  ["delivery date", { delivery_date: "2026-02-30" }],
-  ["delivered timestamp", { delivered_at: "2026-10-29T10:00:00Z" }],
-  ["missing inventory", { source_inventory: undefined }],
-  ["active inventory", { source_inventory: order.source_inventory }],
-])("rejects a historical order with an invalid %s", async (_, override) => {
-  const projection = { ...historicalStoreOrderFixture({ id: order.id }), ...override };
+  ["placement date", { placed_at: undefined }],
+  ["payment method", { payment_method: "card" }],
+  ["missing payment method", { payment_method: undefined }],
+  ["creator flag", { created_by_admin: "yes" }],
+  ["initial status", { creation: { origin: "admin", actor_id: null, initial_status: "paid" } }],
+])("rejects an order with an invalid %s", async (_, override) => {
+  const projection = { ...adminDeliveredStoreOrderFixture({ id: order.id }), ...override };
   vi.mocked(api).mockResolvedValueOnce(projection);
   await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
+});
+
+it("accepts an Admin-created delivered order without a payment snapshot", async () => {
+  const delivered = adminDeliveredStoreOrderFixture({ id: order.id });
+  vi.mocked(api).mockResolvedValueOnce(delivered);
+  await expect(getStoreOrder(order.id)).resolves.toMatchObject({
+    created_by_admin: true,
+    payment: null,
+    payment_method: "bank_transfer",
+  });
 });
 
 it("does not recognize a write with the wrong receipt key", async () => {

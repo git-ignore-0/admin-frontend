@@ -1,11 +1,6 @@
 "use client";
 
-import type { AdminLocale } from "@/lib/admin-i18n";
-import {
-  formatCommercePrice,
-  formatCommerceQuantity,
-  weightDraftText,
-} from "@/lib/commerce-quantity";
+import { formatCommerceQuantity, weightDraftText } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   ActionIcon,
@@ -13,7 +8,6 @@ import {
   Button,
   Divider,
   Group,
-  Input,
   Paper,
   Stack,
   Text,
@@ -24,6 +18,7 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useId, type ReactNode } from "react";
 
 import { AdminMoneyInput } from "@/components/admin-money-input";
+import { FormSelect } from "@/components/nfv-controls";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListPaper } from "@/components/data-list-paper";
@@ -31,7 +26,7 @@ import { PaymentRow, StoreOrderPaymentStatus } from "@/components/store-order-su
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import {
   MAX_ORDER_LINES,
-  type StoreOrderKind,
+  type StoreOrderInitialStatus,
   type StoreOrderQuote,
 } from "@/lib/admin-store-order-api";
 import { formatDecimalInput } from "@/lib/numeric-input";
@@ -44,14 +39,14 @@ import {
   type validateStoreOrderDraft,
 } from "@/lib/store-order-draft";
 import { formatStoreMoney } from "@/lib/store-orders";
-import { storeOrdersCopy, storeShippingDiscountReason } from "@/lib/store-orders-copy";
+import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreProduct } from "@/lib/types";
 import classes from "./store-order-create-products.module.css";
 
 type Lines = StoreOrderDraft<StoreProduct>["lines"];
 type Preview = ReturnType<typeof validateStoreOrderDraft>;
 type Amount = bigint | string | null;
-type LineError = Partial<Record<"product" | "quantity" | "unitPrice", string>>;
+type LineError = Partial<Record<"product" | "quantity" | "unitPrice" | "farm", string>>;
 
 function money(value: Amount | undefined, locale: "vi" | "en") {
   return value == null ? "—" : formatStoreMoney(String(value), locale);
@@ -65,25 +60,12 @@ function isOrderUnitQuantity(value: string) {
   return parseStoreOrderQuantity(value) !== undefined;
 }
 
-function purchaseRange(product: StoreProduct, locale: AdminLocale) {
-  const {
-    min_order_quantity: minimum,
-    max_order_quantity: maximum,
-    available_quantity: available,
-  } = product;
-  if (minimum === undefined || maximum === undefined || available === undefined) return;
-  const copy = commerceWeightCopy(locale);
-  const kg = (quantity: number) => formatCommerceQuantity(quantity, "weight", locale);
-  return maximum === 0
-    ? copy.belowMinimum.replace("{available}", kg(available)).replace("{min}", kg(minimum))
-    : copy.range.replace("{min}", kg(minimum)).replace("{max}", kg(maximum));
-}
-
 export function StoreOrderCreateProducts({
-  kind,
+  status,
   lines,
   preview,
-  quote,
+  suggestion,
+  suggestionPending,
   showErrors,
   disabled,
   productsError,
@@ -92,10 +74,12 @@ export function StoreOrderCreateProducts({
   onEdit,
   onRemove,
 }: {
-  kind: StoreOrderKind;
+  status: StoreOrderInitialStatus;
   lines: Lines;
   preview: Preview;
-  quote?: StoreOrderQuote;
+  /** The Backend's proposal for these lines: Farms and their stock. */
+  suggestion?: StoreOrderQuote;
+  suggestionPending?: boolean;
   showErrors: boolean;
   disabled: boolean;
   productsError?: string;
@@ -108,9 +92,8 @@ export function StoreOrderCreateProducts({
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
-  const historical = kind === "historical";
-  const estimated = !historical && !quote;
-  const quotedLines = new Map(quote?.lines.map((line) => [line.product_id, line]));
+  const delivered = status === "delivered";
+  const suggestedLines = new Map(suggestion?.lines.map((line) => [line.product_id, line]));
   const listError =
     productsError ?? (showErrors && preview.errors.products ? copy.productsRequired : undefined);
   const listErrorId = `${heading}-error`;
@@ -166,21 +149,7 @@ export function StoreOrderCreateProducts({
               const productLabel = `${heading}-${product.id}`;
               const errors = preview.errors.lines[product.id];
               const serverErrors = lineErrors?.[product.id];
-              const quoted = quotedLines.get(product.id);
-              const maximum = preview.exceededAvailability.get(product.id);
-              let availabilityDescription =
-                !historical && product.sale_mode === "weight"
-                  ? purchaseRange(product, locale)
-                  : undefined;
-              if (maximum !== undefined) {
-                const stock =
-                  availabilityDescription ??
-                  copy.availableQuantity.replace(
-                    "{count}",
-                    formatCommerceQuantity(maximum, product.sale_mode, locale),
-                  );
-                availabilityDescription = `${stock} · ${copy.aboveAvailability}`;
-              }
+              const suggested = suggestedLines.get(product.id);
               const byWeight = product.sale_mode === "weight";
               const weightCopy = commerceWeightCopy(locale);
               const quantityLabel = byWeight ? weightCopy.quantity : c.quantity;
@@ -201,23 +170,30 @@ export function StoreOrderCreateProducts({
                           {locale === "vi" ? product.unit_label_vi : product.unit_label_en}
                         </Text>
                       </Stack>
-                      <Stack gap={4} miw={0} maw="45%" ms="auto" ta="end">
-                        <Text size="md" fw={600} className={classes.numeric}>
-                          {money(quoted?.subtotal_vnd ?? preview.perLine.get(product.id), locale)}
-                        </Text>
-                        <Text size="sm" c="dimmed">
-                          {estimated ? copy.estimatedAmount : copy.amount}
-                        </Text>
-                      </Stack>
+                      <Group gap="xs" wrap="nowrap" align="flex-start" ms="auto">
+                        <Tooltip label={removeLabel}>
+                          <ActionIcon
+                            aria-label={removeLabel}
+                            type="button"
+                            variant="subtle"
+                            color="danger"
+                            disabled={disabled}
+                            onClick={() => onRemove(product.id)}
+                          >
+                            <IconTrash size={17} aria-hidden />
+                          </ActionIcon>
+                        </Tooltip>
+                      </Group>
                     </Group>
-                    {serverErrors?.product && (
+                    {(serverErrors?.product ??
+                      (errors?.product ? copy.productUnavailable : undefined)) && (
                       <Text size="sm" c="danger" role="alert" tabIndex={-1} data-order-field-error>
-                        {serverErrors.product}
+                        {serverErrors?.product ?? copy.productUnavailable}
                       </Text>
                     )}
                     <Box className={classes.productControls}>
                       <AdminQuantityInput
-                        className={classes.productField}
+                        className={`${classes.productField} ${classes.quantityField}`}
                         label={quantityLabel}
                         aria-label={`${quantityLabel} · ${name}`}
                         inputWrapperOrder={["label", "input", "description", "error"]}
@@ -231,7 +207,6 @@ export function StoreOrderCreateProducts({
                         value={
                           byWeight ? weightDraftText(quantity, quantityLocale, locale) : quantity
                         }
-                        description={availabilityDescription}
                         error={
                           quantityRejected
                             ? t.common.numericInput.editRejected
@@ -246,56 +221,65 @@ export function StoreOrderCreateProducts({
                           })
                         }
                       />
-                      {historical ? (
-                        <AdminMoneyInput
-                          className={classes.productField}
-                          label={unitPriceLabel}
-                          aria-label={`${unitPriceLabel} · ${name}`}
-                          perKilogram={byWeight}
+                      <AdminMoneyInput
+                        className={`${classes.productField} ${classes.priceField}`}
+                        label={unitPriceLabel}
+                        aria-label={`${unitPriceLabel} · ${name}`}
+                        perKilogram={byWeight}
+                        required
+                        value={unitPrice}
+                        isValidValue={isOrderAmount}
+                        disabled={disabled}
+                        rejected={unitPriceRejected}
+                        onRejectedEdit={() => onEdit(product.id, { unitPriceRejected: true })}
+                        error={
+                          unitPriceRejected
+                            ? t.common.numericInput.editRejected
+                            : (serverErrors?.unitPrice ??
+                              (showErrors && errors?.unitPrice ? copy.moneyError : undefined))
+                        }
+                        onValueChange={(unitPrice) =>
+                          onEdit(product.id, { unitPrice, unitPriceRejected: false })
+                        }
+                      />
+                      {!delivered && (
+                        <FormSelect
+                          className={classes.farmField}
+                          label={copy.farm}
+                          aria-label={`${copy.farm} · ${name}`}
                           required
-                          value={unitPrice}
-                          isValidValue={isOrderAmount}
-                          disabled={disabled}
-                          rejected={unitPriceRejected}
-                          onRejectedEdit={() => onEdit(product.id, { unitPriceRejected: true })}
+                          placeholder={copy.farmPlaceholder}
+                          disabled={disabled || !suggested}
+                          value={line.farmId || null}
+                          description={
+                            suggested
+                              ? suggested.farms.length === 0
+                                ? copy.noFarm
+                                : undefined
+                              : suggestionPending
+                                ? copy.farmWaiting
+                                : undefined
+                          }
                           error={
-                            unitPriceRejected
-                              ? t.common.numericInput.editRejected
-                              : (serverErrors?.unitPrice ??
-                                (showErrors && errors?.unitPrice ? copy.moneyError : undefined))
+                            serverErrors?.farm ??
+                            (showErrors && errors?.farm ? copy.farmRequired : undefined)
                           }
-                          onValueChange={(unitPrice) =>
-                            onEdit(product.id, { unitPrice, unitPriceRejected: false })
-                          }
+                          data={(suggested?.farms ?? []).map((farm) => ({
+                            value: farm.farm_id,
+                            label: copy.farmOption
+                              .replace("{name}", farm.farm_name)
+                              .replace(
+                                "{count}",
+                                formatCommerceQuantity(
+                                  farm.available_quantity,
+                                  product.sale_mode,
+                                  locale,
+                                ),
+                              ),
+                          }))}
+                          onChange={(farmId) => onEdit(product.id, { farmId: farmId ?? "" })}
                         />
-                      ) : (
-                        <Input.Wrapper
-                          className={classes.productField}
-                          label={quoted ? copy.unitPrice : copy.referenceUnitPrice}
-                          labelElement="div"
-                        >
-                          <Text size="sm" fw={500} className={classes.referencePrice}>
-                            {formatCommercePrice(
-                              quoted?.unit_price_vnd ?? product.retail_price_vnd,
-                              locale,
-                              product.sale_mode,
-                            )}
-                          </Text>
-                        </Input.Wrapper>
                       )}
-                      <Tooltip label={removeLabel}>
-                        <ActionIcon
-                          className={classes.removeProduct}
-                          aria-label={removeLabel}
-                          type="button"
-                          variant="subtle"
-                          color="danger"
-                          disabled={disabled}
-                          onClick={() => onRemove(product.id)}
-                        >
-                          <IconTrash size={17} aria-hidden />
-                        </ActionIcon>
-                      </Tooltip>
                     </Box>
                   </Stack>
                 </Box>
@@ -303,47 +287,41 @@ export function StoreOrderCreateProducts({
             })}
           </Stack>
         )}
-        {lines.length > 0 && (
-          <>
-            <Divider />
-            <Box component="dl" m={0}>
-              <PaymentRow label={estimated ? copy.estimatedSubtotal : c.listedSubtotal} emphasis>
-                {money(quote?.subtotal_vnd ?? preview.subtotal, locale)}
-              </PaymentRow>
-            </Box>
-          </>
-        )}
       </Stack>
     </DataListPaper>
   );
 }
 
 export function StoreOrderCreatePricing({
-  kind,
+  status,
   rawShipping,
   shippingRejected,
   disabled,
   showErrors,
   preview,
   quote,
+  suggestedFee,
   shippingError,
+  zeroTotalRejected,
   onShippingChange,
 }: {
-  kind: StoreOrderKind;
+  status: StoreOrderInitialStatus;
   rawShipping: string;
   shippingRejected?: boolean;
   disabled: boolean;
   showErrors: boolean;
   preview: Preview;
   quote?: StoreOrderQuote;
+  /** The delivery fee the Backend proposes for this address. */
+  suggestedFee?: string | null;
   shippingError?: string;
+  zeroTotalRejected?: boolean;
   onShippingChange: (value: string, rejected?: boolean) => void;
 }) {
   const heading = useId();
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
-  const historical = kind === "historical";
   const total = quote?.total_vnd ?? (preview.errors.total ? null : preview.total);
 
   return (
@@ -353,14 +331,12 @@ export function StoreOrderCreatePricing({
           {c.paymentSummary}
         </Title>
         <StoreOrderAmounts
-          kind={kind}
+          status={status}
           subtotal={quote?.subtotal_vnd ?? preview.subtotal}
           shipping={quote?.shipping_fee_vnd ?? preview.fee}
           total={total}
-          authoritative={Boolean(quote) || historical}
-          shippingDiscountReason={quote?.shipping_discount_reason}
           shippingEditor={
-            historical && !quote ? (
+            quote ? undefined : (
               <AdminMoneyInput
                 aria-label={copy.shippingFeeVnd}
                 isValidValue={isOrderAmount}
@@ -371,6 +347,11 @@ export function StoreOrderCreatePricing({
                 value={rawShipping}
                 disabled={disabled}
                 rejected={shippingRejected}
+                description={
+                  suggestedFee != null
+                    ? copy.suggestedFee.replace("{fee}", money(suggestedFee, locale))
+                    : undefined
+                }
                 onRejectedEdit={() => onShippingChange(rawShipping, true)}
                 onValueChange={(value) => onShippingChange(value)}
                 error={
@@ -380,13 +361,18 @@ export function StoreOrderCreatePricing({
                       (showErrors && preview.errors.shippingFee ? copy.moneyError : undefined))
                 }
               />
-            ) : undefined
+            )
           }
         />
-        <StoreOrderProspectiveStatus kind={kind} total={total} />
+        <StoreOrderProspectiveStatus status={status} total={total} />
         {preview.errors.total && (
           <Text size="sm" c="danger" role="alert" tabIndex={-1} data-order-field-error>
             {copy.totalError}
+          </Text>
+        )}
+        {(preview.errors.zeroTotal || zeroTotalRejected) && (
+          <Text size="sm" c="danger" role="alert" tabIndex={-1} data-order-field-error>
+            {copy.zeroTotalError}
           </Text>
         )}
       </Stack>
@@ -395,20 +381,16 @@ export function StoreOrderCreatePricing({
 }
 
 export function StoreOrderAmounts({
-  kind,
+  status,
   subtotal,
   shipping,
   total,
-  authoritative,
-  shippingDiscountReason,
   shippingEditor,
 }: {
-  kind: StoreOrderKind;
+  status: StoreOrderInitialStatus;
   subtotal: Amount;
   shipping: Amount;
   total: Amount;
-  authoritative: boolean;
-  shippingDiscountReason?: StoreOrderQuote["shipping_discount_reason"];
   shippingEditor?: ReactNode;
 }) {
   const { locale } = useAdminI18n();
@@ -418,23 +400,16 @@ export function StoreOrderAmounts({
   return (
     <Stack gap="xs">
       <Stack component="dl" m={0} gap="xs">
-        <PaymentRow label={authoritative ? c.listedSubtotal : copy.estimatedSubtotal}>
-          {money(subtotal, locale)}
-        </PaymentRow>
+        <PaymentRow label={c.listedSubtotal}>{money(subtotal, locale)}</PaymentRow>
         <PaymentRow label={shippingEditor ? copy.shippingFeeVnd : c.shippingFee}>
-          {shippingEditor ?? money(authoritative ? shipping : null, locale)}
+          {shippingEditor ?? money(shipping, locale)}
         </PaymentRow>
-        {shippingDiscountReason && (
-          <PaymentRow label={c.shippingDiscount}>
-            {storeShippingDiscountReason(shippingDiscountReason, locale)}
-          </PaymentRow>
-        )}
       </Stack>
       <Divider />
       <Box component="dl" m={0}>
-        <PaymentRow label={kind === "historical" ? copy.recordedTotal : c.total} emphasis>
-          <Text component="span" size={authoritative && total !== null ? "lg" : "sm"} fw={700}>
-            {money(authoritative ? total : null, locale)}
+        <PaymentRow label={status === "delivered" ? copy.recordedTotal : c.total} emphasis>
+          <Text component="span" size={total !== null ? "lg" : "sm"} fw={700}>
+            {money(total, locale)}
           </Text>
         </PaymentRow>
       </Box>
@@ -443,33 +418,30 @@ export function StoreOrderAmounts({
 }
 
 export function StoreOrderProspectiveStatus({
-  kind,
+  status,
   total,
 }: {
-  kind: StoreOrderKind;
+  status: StoreOrderInitialStatus;
   total: Amount;
 }) {
   const { locale } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
-  const historical = kind === "historical";
   const paymentStatus =
     total === null
-      ? historical
-        ? null
-        : "unconfirmed"
+      ? null
       : BigInt(total) === 0n
         ? "not_required"
-        : historical
-          ? "received"
-          : "unconfirmed";
+        : status === "payment_pending"
+          ? "unconfirmed"
+          : "received";
 
   return (
     <Stack component="dl" m={0} gap="xs">
       <PaymentRow label={copy.expectedStatus}>
         <StoreOrderStatusBadge
           order={{
-            status: historical ? "delivered" : "pending_review",
+            status,
             workflow_version: 2,
             refund_status: null,
             payment_status: paymentStatus ?? "unconfirmed",

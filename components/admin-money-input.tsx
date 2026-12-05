@@ -65,6 +65,10 @@ export function AdminMoneyInput({
       }}
       rightSectionWidth={perKilogram ? "4.5rem" : "2.5rem"}
       rightSectionPointerEvents="none"
+      // Right-align the unit so "₫" and "₫/kg" end at the same edge in every price field.
+      styles={{
+        section: { justifyContent: "flex-end", paddingInlineEnd: "var(--mantine-spacing-sm)" },
+      }}
       rightSection={
         <Text component="span" size="sm" c="dimmed" aria-hidden>
           {perKilogram ? "₫/kg" : "₫"}

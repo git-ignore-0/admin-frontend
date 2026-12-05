@@ -13,7 +13,7 @@ import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation";
 import { apiEnvelope } from "@/lib/client-api";
 import type { AdminUserDetail } from "@/lib/types";
-import { historicalStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
+import { adminDeliveredStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 let contentWidth = 1024;
@@ -111,7 +111,7 @@ describe("Store order User filter", () => {
       "",
       `/store-orders?user_id=${userId}&search=NFV&status=delivered&payment_status=received&sort=created_asc&page=2`,
     );
-    const order = historicalStoreOrderFixture();
+    const order = adminDeliveredStoreOrderFixture();
     vi.mocked(apiEnvelope).mockImplementation(async (path) => {
       if (path.startsWith("admin/users/")) return { data: storeUser(userId, "Lan Nguyen", 21) };
       const query = new URLSearchParams(path.split("?")[1]);
@@ -564,9 +564,9 @@ describe("Store order list", () => {
     expect(loadingScroll).not.toHaveAttribute("tabindex");
     const loadingWidth = loadingScroll?.style.getPropertyValue("--table-min-width");
     expect(loadingWidth).toBe("calc(50rem * var(--mantine-scale))");
-    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(5);
-    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(5);
-    expect(loadingScroll?.querySelector("tbody tr > :nth-child(4)")).toHaveStyle({
+    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(6);
+    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(6);
+    expect(loadingScroll?.querySelector("tbody tr > :nth-child(5)")).toHaveStyle({
       textAlign: "right",
     });
     expect(loadingScroll?.querySelector("a, button, input, [tabindex]")).toBeNull();
@@ -580,7 +580,7 @@ describe("Store order list", () => {
     expect(scroll.style.getPropertyValue("--table-min-width")).toBe(loadingWidth);
     expect(paper.querySelectorAll("table")).toHaveLength(1);
     expect(scroll).toHaveAttribute("tabindex", "0");
-    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(5);
+    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(6);
     const next = within(paper as HTMLElement).getByRole("button", { name: "Sau" });
     expect(next.closest("footer")).not.toBeNull();
     expect(scroll).not.toContainElement(next);
@@ -751,17 +751,17 @@ describe("Store order list", () => {
     expect(zeroOrder.tagName).toBe("A");
     expect(zeroOrder).toHaveAttribute("href", "/store-orders/99999999-9999-4999-8999-999999999999");
     expect(zeroOrder.closest("tr")).not.toHaveAttribute("role", "link");
-    expect(within(zeroOrder.closest("tr")!).getAllByRole("cell")[3]).toHaveTextContent(/^0\s*₫$/u);
+    expect(within(zeroOrder.closest("tr")!).getAllByRole("cell")[4]).toHaveTextContent(/^0\s*₫$/u);
     const paidOrder = screen.getByRole("link", { name: /NFV-STORE-001/u });
     const cells = within(paidOrder.closest("tr")!).getAllByRole("cell");
-    expect(cells).toHaveLength(5);
+    expect(cells).toHaveLength(6);
     expect(cells[0]).not.toHaveTextContent("Tạo lúc:");
     expect(cells[0].querySelector("time")).toHaveAttribute(
       "dateTime",
-      storeOrderFixture().created_at,
+      storeOrderFixture().placed_at,
     );
-    expect(cells[4]).toHaveTextContent("Hạn xử lý:");
-    expect(cells[4].querySelector("time")).toHaveAttribute(
+    expect(cells[5]).toHaveTextContent("Hạn xử lý:");
+    expect(cells[5].querySelector("time")).toHaveAttribute(
       "dateTime",
       storeOrderFixture().expires_at,
     );
@@ -875,6 +875,31 @@ describe("Store order list", () => {
     });
   });
 
+  it("labels who created each order and filters by it", async () => {
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [
+        storeOrderFixture({ reference_code: "BY-CUSTOMER", created_by_admin: false }),
+        adminDeliveredStoreOrderFixture({
+          id: "99999999-9999-4999-8999-999999999999",
+          reference_code: "BY-ADMIN",
+        }),
+      ],
+      meta: { page: 1, page_size: 20, total: 2 },
+    });
+    view();
+    expect(await screen.findByText("User")).toBeVisible();
+    expect(screen.getByText("Admin")).toBeVisible();
+
+    const filters = screen.getByRole("button", { name: "Bộ lọc" });
+    await waitFor(() => expect(filters).toBeEnabled());
+    fireEvent.click(filters);
+    selectOption(screen.getByRole("combobox", { name: "Người tạo đơn" }), "admin");
+    // The complete first page is already cached, so the filter narrows it without a new request.
+    await waitFor(() => expect(within(screen.getByRole("table")).queryByText("User")).toBeNull());
+    expect(within(screen.getByRole("table")).getByText("Admin")).toBeVisible();
+    expect(window.location.search).toContain("created_by=admin");
+  });
+
   it("shows error/retry and empty matching states without stale rows", async () => {
     vi.mocked(apiEnvelope)
       .mockRejectedValueOnce(new Error("network_error"))
@@ -920,16 +945,16 @@ describe("Store order list", () => {
 });
 
 it.each([
-  ["vi", ["Đơn hàng", "Người nhận", "Ngày giao", "Tổng phải trả", "Trạng thái"]],
-  ["en", ["Order", "Recipient", "Delivery date", "Amount due", "Status"]],
+  ["vi", ["Đơn hàng", "Người nhận", "Người tạo đơn", "Ngày giao", "Tổng phải trả", "Trạng thái"]],
+  ["en", ["Order", "Recipient", "Created by", "Delivery date", "Amount due", "Status"]],
 ] as const)(
   "shows delivery in its own column with the same numeric date formats in %s",
   async (locale, headers) => {
     const order = storeOrderFixture({
       delivery_date: "2026-11-20",
-      created_at: "2026-11-28T18:30:00Z",
+      placed_at: "2026-11-28T18:30:00Z",
     });
-    const historical = historicalStoreOrderFixture({
+    const historical = adminDeliveredStoreOrderFixture({
       id: "historical",
       reference_code: "HISTORICAL",
     });
@@ -983,17 +1008,18 @@ it.each([
     ] as const) {
       const link = table.getByRole("link", { name: new RegExp(`^${item.reference_code}:`) });
       const cells = within(link.closest("tr")!).getAllByRole("cell");
-      expect(cells).toHaveLength(5);
+      expect(cells).toHaveLength(6);
       expect(cells[0]).toContainElement(link);
       expect(cells[0].querySelectorAll("time")).toHaveLength(1);
-      expect(cells[0]).not.toHaveTextContent(headers[2]);
-      expect(cells[2].textContent).toBe(label);
-      if (iso) expect(cells[2].querySelector("time")).toHaveAttribute("datetime", iso);
-      else expect(cells[2].querySelector("time")).toBeNull();
+      expect(cells[0]).not.toHaveTextContent(headers[3]);
+      expect(cells[3].textContent).toBe(label);
+      if (iso) expect(cells[3].querySelector("time")).toHaveAttribute("datetime", iso);
+      else expect(cells[3].querySelector("time")).toBeNull();
     }
     const orderLink = table.getByRole("link", { name: /^NFV-STORE-001:/ });
     const row = orderLink.closest("tr")!;
-    const [reference, recipient, delivery, amount] = within(row).getAllByRole("cell");
+    const [reference, recipient, creator, delivery, amount] = within(row).getAllByRole("cell");
+    expect(creator).toHaveTextContent(locale === "vi" ? /Admin|User/ : /Admin|User/);
     expect(reference.querySelector("time")).toHaveTextContent("29/11/2026 01:30");
     expect(reference).not.toHaveTextContent("20/11/2026");
     expect(recipient).toHaveTextContent("0901234567");

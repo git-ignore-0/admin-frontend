@@ -1,14 +1,17 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderProductPicker } from "@/components/store-order-product-picker";
-import { listStoreProducts } from "@/lib/commerce-api";
+import { listStoreCategories, listStoreProducts } from "@/lib/commerce-api";
 import type { StoreProduct } from "@/lib/types";
 
-vi.mock("@/lib/commerce-api", () => ({ listStoreProducts: vi.fn() }));
+vi.mock("@/lib/commerce-api", () => ({
+  listStoreCategories: vi.fn(),
+  listStoreProducts: vi.fn(),
+}));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -46,27 +49,36 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
+beforeEach(() => {
+  vi.mocked(listStoreCategories).mockResolvedValue([]);
+});
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
 });
 
-it("requests the eligible new-order catalog only on open", async () => {
+it("lists the products on sale for a waiting order, only on open", async () => {
   const list = vi.mocked(listStoreProducts);
   list.mockResolvedValue({ data: [active], meta: { page: 1, page_size: 30, total: 1 } });
-  const props = { kind: "new", selected: [active], onClose: vi.fn(), onAdd: vi.fn() } as const;
+  const props = {
+    status: "payment_pending",
+    selected: [active],
+    onClose: vi.fn(),
+    onAdd: vi.fn(),
+  } as const;
   const view = render(<StoreOrderProductPicker {...props} opened={false} />, { wrapper });
   expect(list).not.toHaveBeenCalled();
   view.rerender(<StoreOrderProductPicker {...props} opened />);
   expect(await screen.findByText("Basil")).toBeVisible();
   expect(list).toHaveBeenCalledWith(
-    { page: 1, search: "", order_kind: "new" },
+    { page: 1, search: "", order_kind: "historical", status: "active" },
     expect.any(AbortSignal),
   );
   expect(screen.getByRole("checkbox", { name: /Basil/ })).toBeDisabled();
 });
 
-it("keeps selections across eligible historical pages and searches", async () => {
+it("keeps selections across delivered-order pages and searches", async () => {
   const list = vi.mocked(listStoreProducts);
   list.mockImplementation(async ({ page = 1, search, product_ids }) => ({
     data: product_ids ? [discontinued, active] : search || page === 2 ? [discontinued] : [active],
@@ -76,7 +88,7 @@ it("keeps selections across eligible historical pages and searches", async () =>
   render(
     <StoreOrderProductPicker
       opened
-      kind="historical"
+      status="delivered"
       selected={[]}
       onClose={vi.fn()}
       onAdd={add}
@@ -132,7 +144,7 @@ it("keeps a selection visible when it disappears and lets the user remove it aft
   render(
     <StoreOrderProductPicker
       opened
-      kind="historical"
+      status="delivered"
       selected={[]}
       onClose={vi.fn()}
       onAdd={add}
@@ -148,7 +160,7 @@ it("keeps a selection visible when it disappears and lets the user remove it aft
   expect(screen.getByRole("button", { name: "2 selected" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Add products" }));
   expect(
-    await screen.findByText("This product is unavailable for the selected order type."),
+    await screen.findByText("This product cannot be used for the selected status."),
   ).toBeVisible();
   expect(screen.getByText("Basil")).toBeVisible();
   expect(screen.getByRole("button", { name: "Add products" })).toBeDisabled();
@@ -167,7 +179,7 @@ it("keeps focus in the picker when removing a focused selected row", async () =>
   render(
     <StoreOrderProductPicker
       opened
-      kind="historical"
+      status="delivered"
       selected={[]}
       onClose={vi.fn()}
       onAdd={vi.fn()}
@@ -195,7 +207,7 @@ it("selects only unadded products on the current page and explains when a whole 
     data: [active, discontinued, kale],
     meta: { page: 1, page_size: 30, total: 3 },
   });
-  const props = { opened: true, kind: "historical", onClose: vi.fn(), onAdd: vi.fn() } as const;
+  const props = { opened: true, status: "delivered", onClose: vi.fn(), onAdd: vi.fn() } as const;
   const view = render(<StoreOrderProductPicker {...props} selected={[active]} />, { wrapper });
   const selectPage = await screen.findByRole("checkbox", { name: /Select products on this page/ });
   fireEvent.click(selectPage);
@@ -225,7 +237,13 @@ it("retains selections after a verification error and retries the same batch wit
     .mockResolvedValueOnce({ data: [updated], meta: { ...meta, page_size: 50 } });
   const add = vi.fn();
   render(
-    <StoreOrderProductPicker opened kind="new" selected={[]} onClose={vi.fn()} onAdd={add} />,
+    <StoreOrderProductPicker
+      opened
+      status="payment_pending"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={add}
+    />,
     { wrapper },
   );
   fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
@@ -251,7 +269,12 @@ it("discards a late verification after the modal closes", async () => {
         finish = () => resolve(response);
       }),
   );
-  const props = { kind: "new", selected: [], onClose: vi.fn(), onAdd: vi.fn() } as const;
+  const props = {
+    status: "payment_pending",
+    selected: [],
+    onClose: vi.fn(),
+    onAdd: vi.fn(),
+  } as const;
   const view = render(<StoreOrderProductPicker {...props} opened />, { wrapper });
   fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
   fireEvent.click(screen.getByRole("button", { name: "Add products" }));
@@ -282,7 +305,13 @@ it("does not add products when a concurrent catalog read withdraws access", asyn
   });
   const add = vi.fn();
   render(
-    <StoreOrderProductPicker opened kind="new" selected={[]} onClose={vi.fn()} onAdd={add} />,
+    <StoreOrderProductPicker
+      opened
+      status="payment_pending"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={add}
+    />,
     { wrapper },
   );
   fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
@@ -293,4 +322,98 @@ it("does not add products when a concurrent catalog read withdraws access", asyn
   await act(async () => finishVerification());
   expect(add).not.toHaveBeenCalled();
   expect(screen.queryByText("Basil")).not.toBeInTheDocument();
+});
+
+it("lists a discontinued product on a waiting order but does not let the Admin choose it", async () => {
+  const list = vi.mocked(listStoreProducts);
+  list.mockResolvedValue({
+    data: [active, discontinued],
+    meta: { page: 1, page_size: 30, total: 2 },
+  });
+  const add = vi.fn();
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="pending_delivery"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={add}
+    />,
+    { wrapper },
+  );
+  expect(await screen.findByRole("checkbox", { name: /Select Carrot/ })).toBeDisabled();
+  expect(
+    screen.getByText("Discontinued, so it can only be chosen for a Delivered order."),
+  ).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: /Select Basil/ })).toBeEnabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Select products on this page/ }));
+  expect(screen.getByRole("button", { name: "1 selected" })).toBeEnabled();
+});
+
+it("lets a delivered order choose a discontinued product and starts on every status", async () => {
+  const list = vi.mocked(listStoreProducts);
+  list.mockResolvedValue({
+    data: [active, discontinued],
+    meta: { page: 1, page_size: 30, total: 2 },
+  });
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  expect(await screen.findByRole("checkbox", { name: /Select Carrot/ })).toBeEnabled();
+  expect(list).toHaveBeenCalledWith(
+    { page: 1, search: "", order_kind: "historical" },
+    expect.any(AbortSignal),
+  );
+  expect(
+    screen.queryByText("Discontinued, so it can only be chosen for a Delivered order."),
+  ).not.toBeInTheDocument();
+});
+
+it("filters the catalog by category and status and returns to page one", async () => {
+  const list = vi.mocked(listStoreProducts);
+  vi.mocked(listStoreCategories).mockResolvedValue([
+    {
+      id: "category",
+      parent_id: null,
+      slug: "vegetables",
+      is_active: true,
+      depth: 1,
+      translations: [{ locale: "en", name: "Vegetables" }],
+    },
+  ] as never);
+  list.mockResolvedValue({ data: [active], meta: { page: 1, page_size: 1, total: 2 } });
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  await screen.findByRole("checkbox", { name: /Select Basil/ });
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith(
+      { page: 2, search: "", order_kind: "historical" },
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  fireEvent.click(await screen.findByRole("combobox", { name: "Status" }));
+  fireEvent.click(screen.getByRole("option", { name: "Discontinued" }));
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith(
+      { page: 1, search: "", order_kind: "historical", status: "discontinued" },
+      expect.any(AbortSignal),
+    ),
+  );
 });

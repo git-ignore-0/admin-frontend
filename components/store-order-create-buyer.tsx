@@ -19,7 +19,7 @@ import { UserPicker } from "@/components/admin-user-picker";
 import { PhoneInput } from "@/components/phone-input";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
-import type { StoreOrderGuest, StoreOrderKind } from "@/lib/admin-store-order-api";
+import type { StoreOrderGuest, StoreOrderInitialStatus } from "@/lib/admin-store-order-api";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage } from "@/lib/client-error";
 import { formatVietnamPhone, normalizeVietnamPhone, type EditablePhone } from "@/lib/phone-number";
@@ -82,7 +82,7 @@ export function useStoreOrderBuyer(userId: string | null) {
 }
 
 export function StoreOrderBuyerFields({
-  kind,
+  status,
   buyerType,
   onBuyerTypeChange,
   userId,
@@ -96,7 +96,7 @@ export function StoreOrderBuyerFields({
   disabled = false,
   errors = {},
 }: {
-  kind: StoreOrderKind;
+  status: StoreOrderInitialStatus;
   buyerType: OrderBuyerType;
   onBuyerTypeChange: (type: OrderBuyerType) => void;
   userId: string | null;
@@ -126,7 +126,7 @@ export function StoreOrderBuyerFields({
         ? copy.addressMissing
         : lookup.issue === "phone_invalid"
           ? t.csaCustomers.invalidPhone
-          : kind === "new" && lookup.address?.is_supported === false
+          : status !== "delivered" && lookup.address?.is_supported === false
             ? t.csaCustomers.shippingAreaUnsupported
             : "";
 

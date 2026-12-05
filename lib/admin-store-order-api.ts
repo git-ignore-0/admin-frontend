@@ -17,7 +17,20 @@ export { MAX_ORDER_LINES };
 export { MAX_ORDER_QUANTITY } from "@/lib/commerce-quantity";
 export const MAX_ORDER_AMOUNT = BigInt(Number.MAX_SAFE_INTEGER);
 
-export type StoreOrderKind = "new" | "historical";
+/** The state an Admin-created order starts in; it then follows the normal lifecycle. */
+export const storeOrderInitialStatuses = [
+  "payment_pending",
+  "pending_delivery",
+  "delivered",
+] as const;
+export type StoreOrderInitialStatus = (typeof storeOrderInitialStatuses)[number];
+export type StoreOrderPaymentMethod = "bank_transfer" | "cash";
+/** Which Products the catalog lists: orderable now (`new`) or also discontinued (`historical`). */
+export type StoreOrderProductKind = "new" | "historical";
+
+export function storeOrderProductKind(status: StoreOrderInitialStatus): StoreOrderProductKind {
+  return status === "delivered" ? "historical" : "new";
+}
 
 export type StoreOrderGuest = {
   recipient_name: string;
@@ -27,51 +40,78 @@ export type StoreOrderGuest = {
   address: string;
 };
 
-type StoreOrderLineInput = { product_id: string; quantity: number; sale_mode?: CommerceSaleMode };
 type StoreOrderMoneyInput = string | number;
 
+type StoreOrderLineInput = {
+  product_id: string;
+  quantity: number;
+  sale_mode?: CommerceSaleMode;
+  /** Left out in a suggestion request, so the Backend proposes the catalog price. */
+  unit_price_vnd?: StoreOrderMoneyInput;
+  /** Waiting orders only: the Farm the stock is taken from. */
+  farm_id?: string;
+};
+
 export type StoreOrderQuoteInput = {
-  delivery_date: string;
+  kind: "recorded";
+  initial_status: StoreOrderInitialStatus;
+  /** ISO timestamp with an explicit offset. */
+  placed_at: string;
+  /** Delivered orders only. */
+  delivered_at?: string;
+  /** Waiting orders only; a delivered order uses the day of `delivered_at`. */
+  delivery_date?: string;
+  /** Delivered orders only; waiting orders are recorded as bank transfers. */
+  payment_method?: StoreOrderPaymentMethod;
+  admin_note?: string;
+  shipping_fee_vnd?: StoreOrderMoneyInput;
   locale?: AdminLocale;
   include_line_snapshot: true;
-} & ({ buyer_user_id: string; guest?: never } | { buyer_user_id?: never; guest: StoreOrderGuest }) &
-  (
-    | {
-        kind: "new";
-        lines: (StoreOrderLineInput & { unit_price_vnd?: never })[];
-        shipping_fee_vnd?: never;
-      }
-    | {
-        kind: "historical";
-        lines: (StoreOrderLineInput & { unit_price_vnd: StoreOrderMoneyInput })[];
-        shipping_fee_vnd: StoreOrderMoneyInput;
-      }
-  );
+  lines: StoreOrderLineInput[];
+} & ({ buyer_user_id: string; guest?: never } | { buyer_user_id?: never; guest: StoreOrderGuest });
 
 export type StoreOrderCreateInput = StoreOrderQuoteInput & {
   confirmation: string;
   idempotency_key: string;
 };
 
-type StoreOrderQuoteLine = StoreOrderLineInput & {
+type StoreOrderQuoteFarm = {
+  farm_id: string;
+  farm_name: string;
+  available_quantity: number;
+};
+
+type StoreOrderQuoteLine = {
+  product_id: string;
+  quantity: number;
+  sale_mode?: CommerceSaleMode;
   price_basis_quantity?: number;
   name: string;
   sku: string;
   unit_size: string;
   unit_label: string;
-  unit_price_vnd: string;
-  subtotal_vnd: string;
-  available_quantity: number | null;
+  /** Null for a discontinued Product until the Admin enters a price. */
+  unit_price_vnd: string | null;
+  subtotal_vnd: string | null;
+  suggested_unit_price_vnd: string | null;
+  farm_id: string | null;
+  farms: StoreOrderQuoteFarm[];
+  suggested_farm_id: string | null;
 };
 
 export type StoreOrderQuote = {
+  initial_status: StoreOrderInitialStatus;
+  placed_at: string;
+  delivered_at: string | null;
+  payment_method: StoreOrderPaymentMethod;
   delivery_date: string;
   shipping_address: StoreOrderGuest;
   shipping_address_version: string | null;
-  shipping_discount_reason: "csa_companion_delivery" | null;
-  subtotal_vnd: string;
-  shipping_fee_vnd: string;
-  total_vnd: string;
+  shipping_discount_reason: null;
+  subtotal_vnd: string | null;
+  shipping_fee_vnd: string | null;
+  suggested_shipping_fee_vnd: string | null;
+  total_vnd: string | null;
   lines: StoreOrderQuoteLine[];
   confirmation: string;
 };
@@ -124,23 +164,65 @@ function requireQuoteAmount(value: unknown) {
   return value;
 }
 
+function requireOptionalQuoteAmount(value: unknown) {
+  return value === null ? null : requireQuoteAmount(value);
+}
+
 function matchesRequestedAmount(response: string, requested: StoreOrderMoneyInput) {
   const parsed = parseNonNegativeBigInteger(String(requested)).value;
   return parsed !== undefined && BigInt(response) === parsed;
 }
 
-function requireQuoteLine(value: unknown, requested: StoreOrderQuoteInput["lines"][number]) {
+function sameInstant(response: unknown, requested: string) {
+  return (
+    typeof response === "string" &&
+    Number.isFinite(Date.parse(response)) &&
+    Date.parse(response) === Date.parse(requested)
+  );
+}
+
+function requireQuoteFarms(value: unknown, delivered: boolean) {
+  if (!Array.isArray(value) || (delivered && value.length > 0)) throw invalidApiResponse();
+  const seen = new Set<string>();
+  return value.map((farm): StoreOrderQuoteFarm => {
+    if (
+      !isApiObject(farm) ||
+      Object.keys(farm).length !== 3 ||
+      !isUuid(farm.farm_id) ||
+      seen.has(farm.farm_id.toLowerCase()) ||
+      typeof farm.farm_name !== "string" ||
+      !farm.farm_name.trim() ||
+      typeof farm.available_quantity !== "number" ||
+      !Number.isSafeInteger(farm.available_quantity) ||
+      farm.available_quantity < 0
+    ) {
+      throw invalidApiResponse();
+    }
+    seen.add(farm.farm_id.toLowerCase());
+    return {
+      farm_id: farm.farm_id,
+      farm_name: farm.farm_name,
+      available_quantity: farm.available_quantity,
+    };
+  });
+}
+
+function requireQuoteLine(
+  value: unknown,
+  requested: StoreOrderQuoteInput["lines"][number],
+  delivered: boolean,
+): StoreOrderQuoteLine {
   const mode = requested.sale_mode;
   const basis = commercePriceBasis(mode);
   if (
     !isApiObject(value) ||
-    Object.keys(value).length !== (mode ? 11 : 9) ||
+    Object.keys(value).length !== (mode ? 14 : 12) ||
     value.sale_mode !== mode ||
     value.price_basis_quantity !== (mode ? basis : undefined)
   ) {
     throw invalidApiResponse();
   }
-  const { product_id, quantity, available_quantity, name, sku, unit_size, unit_label } = value;
+  const { product_id, quantity, name, sku, unit_size, unit_label } = value;
   if (
     typeof name !== "string" ||
     !name.trim() ||
@@ -160,21 +242,29 @@ function requireQuoteLine(value: unknown, requested: StoreOrderQuoteInput["lines
   ) {
     throw invalidApiResponse();
   }
-  const unit_price_vnd = requireQuoteAmount(value.unit_price_vnd);
-  const subtotal_vnd = requireQuoteAmount(value.subtotal_vnd);
-  if (commerceLineSubtotalVnd(mode, quantity, BigInt(unit_price_vnd)) !== BigInt(subtotal_vnd))
+  const unit_price_vnd = requireOptionalQuoteAmount(value.unit_price_vnd);
+  const subtotal_vnd = requireOptionalQuoteAmount(value.subtotal_vnd);
+  const suggested_unit_price_vnd = requireOptionalQuoteAmount(value.suggested_unit_price_vnd);
+  const price = requested.unit_price_vnd;
+  if (
+    (unit_price_vnd === null) !== (subtotal_vnd === null) ||
+    (unit_price_vnd !== null &&
+      commerceLineSubtotalVnd(mode, quantity, BigInt(unit_price_vnd)) !== BigInt(subtotal_vnd!)) ||
+    (price === undefined
+      ? unit_price_vnd !== suggested_unit_price_vnd
+      : unit_price_vnd === null || !matchesRequestedAmount(unit_price_vnd, price))
+  ) {
     throw invalidApiResponse();
-  if (requested.unit_price_vnd !== undefined) {
-    if (
-      available_quantity !== null ||
-      !matchesRequestedAmount(unit_price_vnd, requested.unit_price_vnd)
-    ) {
-      throw invalidApiResponse();
-    }
-  } else if (
-    typeof available_quantity !== "number" ||
-    !Number.isSafeInteger(available_quantity) ||
-    available_quantity < quantity
+  }
+  const farms = requireQuoteFarms(value.farms, delivered);
+  const farmIds = new Set(farms.map(({ farm_id }) => farm_id.toLowerCase()));
+  const { farm_id, suggested_farm_id } = value;
+  if (
+    (farm_id === null) !== (requested.farm_id === undefined) ||
+    (farm_id !== null &&
+      (!isUuid(farm_id) || farm_id.toLowerCase() !== requested.farm_id?.toLowerCase())) ||
+    (suggested_farm_id !== null &&
+      (!isUuid(suggested_farm_id) || !farmIds.has(suggested_farm_id.toLowerCase())))
   ) {
     throw invalidApiResponse();
   }
@@ -188,28 +278,43 @@ function requireQuoteLine(value: unknown, requested: StoreOrderQuoteInput["lines
     quantity,
     unit_price_vnd,
     subtotal_vnd,
-    available_quantity,
-  } satisfies StoreOrderQuoteLine;
+    suggested_unit_price_vnd,
+    farm_id: farm_id as string | null,
+    farms,
+    suggested_farm_id: suggested_farm_id as string | null,
+  };
 }
 
 function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrderQuote {
-  if (!isApiObject(value) || Object.keys(value).length !== 9) throw invalidApiResponse();
+  if (!isApiObject(value) || Object.keys(value).length !== 14) throw invalidApiResponse();
   const {
     delivery_date,
     shipping_address,
     shipping_address_version,
     shipping_discount_reason,
     confirmation,
+    delivered_at,
   } = value;
+  const delivered = requested.initial_status === "delivered";
   const hasBuyerAccount = requested.buyer_user_id !== undefined;
+  const expectedMethod = delivered
+    ? (requested.payment_method ?? "bank_transfer")
+    : ("bank_transfer" as const);
   if (
+    value.initial_status !== requested.initial_status ||
+    !sameInstant(value.placed_at, requested.placed_at) ||
+    (delivered
+      ? requested.delivered_at === undefined || !sameInstant(delivered_at, requested.delivered_at)
+      : delivered_at !== null) ||
+    value.payment_method !== expectedMethod ||
     typeof delivery_date !== "string" ||
-    delivery_date !== requested.delivery_date ||
+    !/^\d{4}-\d{2}-\d{2}$/u.test(delivery_date) ||
+    (requested.delivery_date !== undefined && delivery_date !== requested.delivery_date) ||
     !isShippingAddress(shipping_address) ||
     (requested.guest !== undefined && !matchesGuestAddress(shipping_address, requested.guest)) ||
     (shipping_address_version !== null && !isHexDigest(shipping_address_version)) ||
     (shipping_address_version !== null) !== hasBuyerAccount ||
-    (shipping_discount_reason !== null && shipping_discount_reason !== "csa_companion_delivery") ||
+    shipping_discount_reason !== null ||
     !isHexDigest(confirmation) ||
     !Array.isArray(value.lines) ||
     value.lines.length !== requested.lines.length ||
@@ -218,34 +323,47 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
   ) {
     throw invalidApiResponse();
   }
-  const subtotal_vnd = requireQuoteAmount(value.subtotal_vnd);
-  const shipping_fee_vnd = requireQuoteAmount(value.shipping_fee_vnd);
-  const total_vnd = requireQuoteAmount(value.total_vnd);
+  const subtotal_vnd = requireOptionalQuoteAmount(value.subtotal_vnd);
+  const shipping_fee_vnd = requireOptionalQuoteAmount(value.shipping_fee_vnd);
+  const suggested_shipping_fee_vnd = requireOptionalQuoteAmount(value.suggested_shipping_fee_vnd);
+  const total_vnd = requireOptionalQuoteAmount(value.total_vnd);
+  const fee = requested.shipping_fee_vnd;
   if (
-    (requested.kind === "historical" &&
-      !matchesRequestedAmount(shipping_fee_vnd, requested.shipping_fee_vnd)) ||
-    (shipping_discount_reason !== null &&
-      (requested.kind !== "new" || !hasBuyerAccount || shipping_fee_vnd !== "0"))
+    fee === undefined
+      ? shipping_fee_vnd !== suggested_shipping_fee_vnd
+      : shipping_fee_vnd === null || !matchesRequestedAmount(shipping_fee_vnd, fee)
   ) {
     throw invalidApiResponse();
   }
-  const lines = value.lines.map((line, index) => requireQuoteLine(line, requested.lines[index]));
+  const lines = value.lines.map((line, index) =>
+    requireQuoteLine(line, requested.lines[index], delivered),
+  );
   const distinctProducts = new Set(lines.map(({ product_id }) => product_id.toLowerCase()));
-  const subtotal = lines.reduce((sum, line) => sum + BigInt(line.subtotal_vnd), 0n);
+  const priced = lines.every((line) => line.subtotal_vnd !== null);
+  const subtotal = priced
+    ? lines.reduce((sum, line) => sum + BigInt(line.subtotal_vnd!), 0n)
+    : null;
   if (
     distinctProducts.size !== lines.length ||
-    BigInt(subtotal_vnd) !== subtotal ||
-    BigInt(total_vnd) !== subtotal + BigInt(shipping_fee_vnd)
+    (subtotal === null) !== (subtotal_vnd === null) ||
+    (subtotal !== null && BigInt(subtotal_vnd!) !== subtotal) ||
+    (subtotal_vnd === null || shipping_fee_vnd === null) !== (total_vnd === null) ||
+    (total_vnd !== null && BigInt(total_vnd) !== BigInt(subtotal_vnd!) + BigInt(shipping_fee_vnd!))
   ) {
     throw invalidApiResponse();
   }
   return {
+    initial_status: requested.initial_status,
+    placed_at: value.placed_at as string,
+    delivered_at: (delivered_at as string | null) ?? null,
+    payment_method: expectedMethod,
     delivery_date,
     shipping_address,
     shipping_address_version,
-    shipping_discount_reason,
+    shipping_discount_reason: null,
     subtotal_vnd,
     shipping_fee_vnd,
+    suggested_shipping_fee_vnd,
     total_vnd,
     lines,
     confirmation,

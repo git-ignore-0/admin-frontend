@@ -424,8 +424,6 @@ function StoreOrderDetailContent({
   }
 
   const currentOrder = order;
-  const historical = currentOrder.creation?.origin === "admin_historical";
-  const recordedAtLabel = historical ? c.historicalRecordedAt : c.createdAt;
   const deadlineLabel = storeOrderDeadlineLabel(currentOrder, locale);
   const actions = getStoreOrderActions(currentOrder, { expired: remaining === 0 });
   const groupedReconciliation =
@@ -439,9 +437,7 @@ function StoreOrderDetailContent({
     : actions;
   // An unresolved request may be replayed, but is not a new permission on this snapshot.
   const recoveryAction =
-    !historical && pendingIntent && !visibleActions.includes(pendingIntent.action)
-      ? pendingIntent.action
-      : null;
+    pendingIntent && !visibleActions.includes(pendingIntent.action) ? pendingIntent.action : null;
   const replaying = pendingIntent?.orderId === orderId && pendingIntent.action === action;
   const recoveryDialog =
     action !== null && (recoveryAction === action || (action === "approve" && replaying));
@@ -504,7 +500,7 @@ function StoreOrderDetailContent({
     action === "refund" ||
     (action === "record-payment" && (!reconciliationDialog || reconciliationChoice !== null));
   const timeline = [
-    { label: recordedAtLabel, value: order.created_at },
+    { label: c.placedAt, value: order.placed_at },
     { label: c.transferReportedAt, value: order.transfer_reported_at },
     { label: c.paymentReceivedAt, value: order.payment_received_at },
     {
@@ -605,7 +601,6 @@ function StoreOrderDetailContent({
   function openAction(next: StoreOrderAction) {
     if (
       !isMounted() ||
-      historical ||
       currentOrder.id.toLowerCase() !== orderId ||
       loading ||
       error ||
@@ -690,7 +685,6 @@ function StoreOrderDetailContent({
   async function submitAction() {
     if (
       !isMounted() ||
-      historical ||
       !action ||
       currentOrder.id.toLowerCase() !== orderId ||
       actionBusy ||
@@ -855,10 +849,10 @@ function StoreOrderDetailContent({
           <Title order={1}>{order.reference_code}</Title>
           <Group gap="sm">
             <StoreOrderStatusBadge order={order} />
-            {historical && <Text size="sm">{c.historicalOrder}</Text>}
+            <Text size="sm">{order.created_by_admin ? c.createdByAdmin : c.createdByCustomer}</Text>
             <Text size="sm" c="dimmed">
-              {recordedAtLabel}{" "}
-              <time dateTime={order.created_at}>{formatAdminDateTime(order.created_at)}</time>
+              {c.placedAt}{" "}
+              <time dateTime={order.placed_at}>{formatAdminDateTime(order.placed_at)}</time>
             </Text>
           </Group>
           {order.expires_at && storeOrderHasDeadline(order) && (

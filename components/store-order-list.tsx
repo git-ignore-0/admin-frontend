@@ -42,6 +42,7 @@ import {
   storeDeliveryDate,
   storeOrderDisplayStatuses,
   storeOrderListHref,
+  type StoreOrderCreatedBy,
   type StoreOrderListContext,
 } from "@/lib/store-orders";
 import { formatVietnamPhone } from "@/lib/phone-number";
@@ -64,7 +65,7 @@ export function StoreOrderList() {
     () => readStoreOrderListContext(new URLSearchParams(searchParams)),
     [searchParams],
   );
-  const { userId, search, status, paymentStatus, sort, page } = context;
+  const { userId, search, status, paymentStatus, createdBy, sort, page } = context;
   const listHref = storeOrderListHref(context);
   const scoped = userId !== undefined;
   const ownerQuery = useAdminUserDetail(userId ?? null, locale);
@@ -117,6 +118,7 @@ export function StoreOrderList() {
     sort,
     status,
     paymentStatus,
+    createdBy,
     getErrorMessage: errorMessage,
   });
   const { items, meta } = list;
@@ -187,10 +189,17 @@ export function StoreOrderList() {
 
   function clear() {
     setQuery("");
-    navigateList({ search: "", status: "", paymentStatus: "", sort: "created_desc", page: 1 });
+    navigateList({
+      search: "",
+      status: "",
+      paymentStatus: "",
+      createdBy: "",
+      sort: "created_desc",
+      page: 1,
+    });
   }
 
-  const narrowingFilters = Boolean(search || status || paymentStatus);
+  const narrowingFilters = Boolean(search || status || paymentStatus || createdBy);
   const filtersApplied = narrowingFilters || sort !== "created_desc";
   const initialLoading = loading && items === null;
   const compactStatusFilter = contentWidth < 880;
@@ -222,6 +231,7 @@ export function StoreOrderList() {
           <Table.Tr>
             <Table.Th scope="col">{c.orderColumn}</Table.Th>
             <Table.Th scope="col">{c.recipient}</Table.Th>
+            <Table.Th scope="col">{c.createdBy}</Table.Th>
             <Table.Th scope="col">{c.deliveryDate}</Table.Th>
             <Table.Th scope="col" ta="right">
               {c.total}
@@ -232,9 +242,9 @@ export function StoreOrderList() {
         <Table.Tbody>
           {initialLoading ? (
             <TableSkeletonRows
-              columns={5}
+              columns={6}
               height={36}
-              alignments={[undefined, undefined, undefined, "right"]}
+              alignments={[undefined, undefined, undefined, undefined, "right"]}
             />
           ) : (
             items?.map((item) => {
@@ -258,10 +268,8 @@ export function StoreOrderList() {
                         {item.reference_code}
                       </DataListRecordLink>
                       <Text size="sm" c="dimmed">
-                        <VisuallyHidden component="span">{c.createdAt}</VisuallyHidden>{" "}
-                        <time dateTime={item.created_at}>
-                          {formatAdminDateTime(item.created_at)}
-                        </time>
+                        <VisuallyHidden component="span">{c.placedAt}</VisuallyHidden>{" "}
+                        <time dateTime={item.placed_at}>{formatAdminDateTime(item.placed_at)}</time>
                       </Text>
                     </Stack>
                   </Table.Td>
@@ -272,6 +280,9 @@ export function StoreOrderList() {
                         {formatVietnamPhone(item.shipping_address.phone_number) || "—"}
                       </Text>
                     </Stack>
+                  </Table.Td>
+                  <Table.Td style={{ whiteSpace: "nowrap" }}>
+                    {item.created_by_admin ? c.createdByAdmin : c.createdByCustomer}
                   </Table.Td>
                   <Table.Td style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
                     {deliveryDate && formattedDeliveryDate !== "—" ? (
@@ -339,6 +350,7 @@ export function StoreOrderList() {
           activeCount:
             Number(compactStatusFilter && Boolean(status)) +
             Number(Boolean(paymentStatus)) +
+            Number(Boolean(createdBy)) +
             Number(sort !== "created_desc"),
           clearLabel: t.common.clearFilters,
           clearDisabled: !filtersApplied && !query,
@@ -369,6 +381,20 @@ export function StoreOrderList() {
                 data={[
                   { value: "", label: c.all },
                   ...Object.entries(c.paymentStatuses).map(([value, label]) => ({ value, label })),
+                ]}
+              />
+              <FormSelect
+                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                label={c.createdBy}
+                disabled={loading}
+                value={createdBy}
+                onChange={(value) => {
+                  navigateList({ createdBy: (value ?? "") as StoreOrderCreatedBy | "", page: 1 });
+                }}
+                data={[
+                  { value: "", label: c.all },
+                  { value: "customer", label: c.createdByCustomer },
+                  { value: "admin", label: c.createdByAdmin },
                 ]}
               />
               <FormSelect

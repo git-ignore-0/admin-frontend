@@ -8,7 +8,7 @@ import {
 import type { StoreOrderDraft } from "@/lib/store-order-draft";
 import type { StoreProduct } from "@/lib/types";
 
-type LineFieldIssues = { quantity?: string; unitPrice?: string; product?: string };
+type LineFieldIssues = { quantity?: string; unitPrice?: string; product?: string; farm?: string };
 const guestFields = [
   "recipient_name",
   "phone_number",
@@ -33,6 +33,7 @@ export function storeOrderCreateErrors(
   price: string,
   unavailable: string,
   stockChanged: string,
+  farmInvalid: string,
 ) {
   const fields: Record<string, unknown> =
     problem?.message === "validation_error" || problem?.status === 400
@@ -52,6 +53,7 @@ export function storeOrderCreateErrors(
       const issue: LineFieldIssues = {};
       if (hasIssue(row.quantity)) issue.quantity = quantity(product.sale_mode);
       if (hasIssue(row.unit_price_vnd)) issue.unitPrice = price;
+      if (hasIssue(row.farm_id)) issue.farm = farmInvalid;
       if (hasIssue(row.product_id) || hasIssue(row.sale_mode) || hasIssue(row.non_field_errors))
         issue.product = unavailable;
       if (Object.keys(issue).length) lines[product.id] = issue;
@@ -66,6 +68,9 @@ export function storeOrderCreateErrors(
     }
   }
   const affectedProduct = products.find(({ id }) => id === details.product_id);
+  if (affectedProduct && problem?.message === "store_farm_invalid") {
+    lines[affectedProduct.id] = { ...lines[affectedProduct.id], farm: farmInvalid };
+  }
   if (
     affectedProduct &&
     (problem?.message === "store_stock_changed" ||
@@ -81,8 +86,12 @@ export function storeOrderCreateErrors(
   return {
     buyer,
     lines,
-    orderKind: hasIssue(fields.kind),
+    status: hasIssue(fields.initial_status) || hasIssue(fields.kind),
+    placedAt: hasIssue(fields.placed_at) || problem?.message === "store_placed_at_invalid",
+    deliveredAt: hasIssue(fields.delivered_at) || problem?.message === "store_delivered_at_invalid",
     date: hasIssue(fields.delivery_date) || problem?.message === "store_delivery_date_invalid",
+    note: hasIssue(fields.admin_note),
+    zeroTotal: problem?.message === "store_payment_pending_requires_total",
     shipping: hasIssue(fields.shipping_fee_vnd) ? price : undefined,
     products: hasIssue(fields.lines),
   };
@@ -102,22 +111,39 @@ export function keepUnchangedOrderErrors(
   if (draft.buyerType !== submitted.buyerType || draft.userId !== submitted.userId) {
     delete errors.buyer.user;
   }
-  const changedKind = draft.kind !== submitted.kind;
+  const changedStatus = draft.status !== submitted.status;
   const originalLines = new Map(submitted.lines.map((line) => [line.product.id, line]));
   const currentLines = new Map(draft.lines.map((line) => [line.product.id, line]));
   for (const [id, fields] of Object.entries(errors.lines)) {
     const original = originalLines.get(id);
     const current = currentLines.get(id);
-    if (!original || !current || changedKind || current.product !== original.product) {
+    if (!original || !current || current.product !== original.product) {
       delete errors.lines[id];
     } else {
       if (current.quantity !== original.quantity) delete fields.quantity;
       if (current.unitPrice !== original.unitPrice) delete fields.unitPrice;
+      if (current.farmId !== original.farmId || changedStatus) delete fields.farm;
     }
   }
-  if (changedKind) errors.orderKind = false;
-  if (changedKind || draft.deliveryDate !== submitted.deliveryDate) errors.date = false;
-  if (changedKind || draft.shippingFee !== submitted.shippingFee) errors.shipping = undefined;
+  if (changedStatus) errors.status = false;
+  if (changedStatus || draft.deliveryDate !== submitted.deliveryDate) errors.date = false;
+  if (
+    changedStatus ||
+    draft.placedAt.date !== submitted.placedAt.date ||
+    draft.placedAt.time !== submitted.placedAt.time
+  ) {
+    errors.placedAt = false;
+    errors.date = false;
+  }
+  if (
+    changedStatus ||
+    draft.deliveredAt.date !== submitted.deliveredAt.date ||
+    draft.deliveredAt.time !== submitted.deliveredAt.time
+  )
+    errors.deliveredAt = false;
+  if (draft.adminNote !== submitted.adminNote) errors.note = false;
+  if (changedStatus || draft.shippingFee !== submitted.shippingFee) errors.zeroTotal = false;
+  if (changedStatus || draft.shippingFee !== submitted.shippingFee) errors.shipping = undefined;
   if (draft.lines.length !== submitted.lines.length) errors.products = false;
   return errors;
 }

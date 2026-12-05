@@ -469,7 +469,7 @@ it("orders admin history by timestamp across goods approval and money confirmati
   const item = row({
     status: "pending_delivery",
     expires_at: null,
-    created_at: "2026-10-31T08:00:00Z",
+    placed_at: "2026-10-31T08:00:00Z",
     approved_at: "2026-10-31T08:10:00Z",
     transfer_reported_at: "2026-10-31T08:20:00Z",
     payment_received_at: "2026-10-31T08:30:00Z",
