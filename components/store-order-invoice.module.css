@@ -1,0 +1,157 @@
+.invoice {
+  background: #fff;
+  color: #111;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 8px 4px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.logo {
+  width: 150px;
+  height: auto;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 16px;
+  margin: 16px 0 24px;
+}
+
+.meta dt {
+  font-weight: 600;
+}
+
+.meta dd {
+  margin: 0;
+}
+
+.parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+
+.partyTitle {
+  margin: 0 0 4px;
+  font-weight: 700;
+}
+
+.party p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.orderTotal {
+  margin: 28px 0 20px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th {
+  border-bottom: 2px solid #111;
+  padding: 6px 4px;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.table td {
+  padding: 8px 4px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sub {
+  color: #555;
+  font-size: 12px;
+}
+
+.totals {
+  width: min(100%, 320px);
+  margin: 16px 0 0 auto;
+  border-collapse: collapse;
+}
+
+.totals th,
+.totals td {
+  border-bottom: 1px solid #ddd;
+  padding: 4px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.totals td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.totals .strong th,
+.totals .strong td {
+  font-weight: 700;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 48px;
+  border-top: 1px solid #ddd;
+  padding-top: 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 520px) {
+  .parties {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Print only the invoice: hide the page and the dialog chrome around it. */
+@media print {
+  .noPrint {
+    display: none !important;
+  }
+
+  .printInner {
+    position: static !important;
+    display: block !important;
+    padding: 0 !important;
+  }
+
+  .printContent {
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: 0 !important;
+  }
+
+  .printBody {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+}

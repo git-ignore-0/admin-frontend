@@ -182,6 +182,28 @@ function view(locale: AdminLocale = "vi") {
 }
 
 describe("Store order detail", () => {
+  it("opens the invoice from the print button and prints it", async () => {
+    const order = adminDeliveredStoreOrderFixture();
+    vi.mocked(api).mockResolvedValue(order);
+    const print = vi.fn();
+    vi.stubGlobal("print", print);
+    view("en");
+
+    const opener = await screen.findByRole("button", { name: "Print invoice" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    expect(print).toHaveBeenCalledOnce();
+    const closeButton = within(dialog).getAllByRole("button", { name: "Close" })[0];
+    closeButton.focus();
+    fireEvent.click(closeButton);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(opener).toHaveFocus();
+    vi.unstubAllGlobals();
+  });
+
   it("shows who created the order, its placement date, payment method and note", async () => {
     const order = adminDeliveredStoreOrderFixture({ admin_note: "Khách quen" });
     vi.mocked(api).mockResolvedValue(order);

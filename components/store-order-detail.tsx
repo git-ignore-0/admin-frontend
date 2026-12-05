@@ -32,6 +32,10 @@ import { FormSelect } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { StoreOrderProducts } from "@/components/store-order-products";
+import {
+  StoreOrderInvoiceDialog,
+  StoreOrderPrintButton,
+} from "@/components/store-order-invoice-dialog";
 import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { StoreOrderSummary } from "@/components/store-order-summary";
@@ -227,6 +231,7 @@ function StoreOrderDetailContent({
   const requestId = useRef(0);
   const readController = useRef<AbortController | null>(null);
   const { shareOrder, sharingOrderId, cancelShare } = useStoreOrderShare(publicOrigin, orderId);
+  const [invoiceOpener, setInvoiceOpener] = useState<HTMLButtonElement | null>(null);
   const refreshControl = useRef<HTMLButtonElement>(null);
   const initialRead = useRef(false);
   const expiryReloaded = useRef<string | null>(null);
@@ -271,6 +276,7 @@ function StoreOrderDetailContent({
     (discardIntent: boolean) => {
       discardPendingReads();
       cancelShare();
+      setInvoiceOpener(null);
       setOrder(null);
       setDraft(new Map());
       csaRevision.current = null;
@@ -759,6 +765,13 @@ function StoreOrderDetailContent({
   return (
     <Stack gap="md" miw={0} ref={layoutRef}>
       {breadcrumb}
+      {invoiceOpener && (
+        <StoreOrderInvoiceDialog
+          order={order}
+          opener={invoiceOpener}
+          onClose={() => setInvoiceOpener(null)}
+        />
+      )}
       <Group component="header" justify="space-between" align="flex-start" gap="md">
         <Stack gap="xs" miw={0} style={{ overflowWrap: "anywhere" }}>
           <Title order={1}>{order.reference_code}</Title>
@@ -807,6 +820,7 @@ function StoreOrderDetailContent({
               <IconCopy size={17} aria-hidden />
             </ActionIcon>
           </Tooltip>
+          <StoreOrderPrintButton loading={false} disabled={actionBusy} onClick={setInvoiceOpener} />
           <StoreOrderShareButton
             loading={sharingOrderId === orderId}
             onClick={() =>

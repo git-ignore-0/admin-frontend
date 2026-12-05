@@ -1901,3 +1901,19 @@
   display: block;
   flex: 0 0 auto;
 }
+
+/* Apply the invoice layout only while its print portal is mounted. */
+@media print {
+  @page store-order-invoice {
+    size: A4;
+    margin: 16mm;
+  }
+
+  body:has(> .store-order-invoice-portal) {
+    page: store-order-invoice;
+  }
+
+  body:has(> .store-order-invoice-portal) > :not(.store-order-invoice-portal) {
+    display: none !important;
+  }
+}

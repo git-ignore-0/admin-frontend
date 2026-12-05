@@ -31,7 +31,12 @@ import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
+import {
+  StoreOrderInvoiceDialog,
+  StoreOrderPrintButton,
+} from "@/components/store-order-invoice-dialog";
 import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
+import { useStoreOrderInvoice } from "@/components/use-store-order-invoice";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { formatAdminDateTime } from "@/lib/admin-date";
 import { userAccountPhone } from "@/lib/admin-users";
@@ -127,6 +132,12 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
   });
   const { items, meta } = list;
   const { shareOrder, sharingOrderId } = useStoreOrderShare(publicOrigin, items ? listHref : "");
+  const {
+    openInvoice,
+    invoice,
+    loadingOrderId: loadingInvoiceId,
+    closeInvoice,
+  } = useStoreOrderInvoice(items ? listHref : "");
   const loading = list.loading || (scoped && !owner && !ownerError);
   const error = list.error || ownerError;
   const ownerLabel =
@@ -330,6 +341,23 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                           <IconCopy size={17} aria-hidden />
                         </ActionIcon>
                       </Tooltip>
+                      <StoreOrderPrintButton
+                        variant="subtle"
+                        describedBy={orderLinkId}
+                        loading={loadingInvoiceId === item.id}
+                        disabled={loadingInvoiceId !== null && loadingInvoiceId !== item.id}
+                        onClick={(opener) =>
+                          void openInvoice(
+                            item.id,
+                            opener,
+                            (reason, message) => {
+                              if (reason === "access") list.retireAccess(message);
+                              else list.reload();
+                            },
+                            isCurrentLocation,
+                          )
+                        }
+                      />
                       <StoreOrderShareButton
                         variant="subtle"
                         describedBy={orderLinkId}
@@ -359,6 +387,13 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
 
   return (
     <Stack ref={contentRef} component="section" aria-busy={loading} gap="md" miw={0}>
+      {invoice && (
+        <StoreOrderInvoiceDialog
+          order={invoice.order}
+          opener={invoice.opener}
+          onClose={closeInvoice}
+        />
+      )}
       {!compactStatusFilter && (
         <SegmentedControl
           aria-label={c.orderStatus}

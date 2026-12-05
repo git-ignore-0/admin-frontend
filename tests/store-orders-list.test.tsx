@@ -127,6 +127,78 @@ it("puts duplicate and share icons at the end of each row and shares the clicked
   }
 });
 
+it("opens the invoice for the clicked row and restores focus on Escape", async () => {
+  const first = storeOrderFixture();
+  const second = adminDeliveredStoreOrderFixture({
+    id: "99999999-9999-4999-8999-999999999999",
+    reference_code: "NFV-STORE-002",
+  });
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [first, second],
+    meta: { page: 1, page_size: 20, total: 2 },
+  });
+  vi.mocked(api).mockResolvedValue(second);
+  view("en");
+
+  const record = await screen.findByRole("link", { name: /^NFV-STORE-002:/ });
+  const lastCell = within(record.closest("tr")!).getAllByRole("cell").at(-1)!;
+  const buttons = within(lastCell).getAllByRole("button");
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Print invoice",
+    "Share",
+  ]);
+  const opener = buttons[0];
+  opener.focus();
+  fireEvent.click(opener);
+
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
+  expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([
+    `admin/store-orders/${second.id}`,
+  ]);
+  const closeButton = within(dialog).getAllByRole("button", { name: "Close" })[0];
+  closeButton.focus();
+  fireEvent.keyDown(closeButton, { key: "Escape" });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(opener).toHaveFocus();
+});
+
+it("shows an error and no invoice when loading the order fails", async () => {
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [storeOrderFixture()],
+    meta: { page: 1, page_size: 20, total: 1 },
+  });
+  vi.mocked(api).mockRejectedValue(new Error("network_error"));
+  view("en");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Print invoice" }));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("disables other print buttons while one invoice loads", async () => {
+  const first = storeOrderFixture();
+  const second = adminDeliveredStoreOrderFixture({
+    id: "99999999-9999-4999-8999-999999999999",
+    reference_code: "NFV-STORE-002",
+  });
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [first, second],
+    meta: { page: 1, page_size: 20, total: 2 },
+  });
+  const pending = deferred<typeof first>();
+  vi.mocked(api).mockReturnValue(pending.promise);
+  view("en");
+
+  const [firstButton, secondButton] = await screen.findAllByRole("button", {
+    name: "Print invoice",
+  });
+  fireEvent.click(firstButton);
+  await waitFor(() => expect(secondButton).toBeDisabled());
+  await act(async () => pending.resolve(first));
+  expect(await screen.findByRole("dialog")).toBeVisible();
+});
+
 const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
 const otherUserId = "96615535-50c1-4fc9-b3cf-9048c65cdf52";
 
