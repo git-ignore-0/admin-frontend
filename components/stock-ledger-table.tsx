@@ -26,7 +26,6 @@ import { DataState } from "@/components/nfv-controls";
 import { listFilterSelectProps, ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
-import { StockFilterBadges, type StockHistoryBadge } from "@/components/stock-history-list";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
@@ -64,12 +63,9 @@ type Props = {
   view: StockLedgerView;
   searchable?: boolean;
   onChange: (change: StockLedgerChange) => void;
-  /** Offer the Farm filter in the toolbar's filter popover. */
   /** Farm picker for the filter popover; the screen chooses which Farms it offers. */
   farmFilter?: ReactNode;
   primaryAction?: ReactNode;
-  /** Applied filters the caller owns, shown beside the period. */
-  filterBadges?: readonly StockHistoryBadge[];
   /** History of some movement types, for one row or (without a row) for the whole table. */
   historyHref?: (types: readonly StockHistoryType[], row?: StockLedgerRow) => string;
   rowHref?: (row: StockLedgerRow) => string;
@@ -131,7 +127,6 @@ export function StockLedgerPanel({
   searchable = false,
   farmFilter,
   primaryAction,
-  filterBadges = [],
   onChange,
   historyHref,
   rowHref,
@@ -479,9 +474,8 @@ export function StockLedgerPanel({
           primaryAction={primaryAction}
         />
       )}
-      {(filterBadges.length > 0 || highWasteCount > 0 || !hasToolbar) && (
+      {(highWasteCount > 0 || !hasToolbar) && (
         <Group justify="space-between" gap="sm" wrap="wrap">
-          <StockFilterBadges badges={filterBadges} />
           {highWasteCount > 0 && (
             <Group gap={4} c="red" wrap="nowrap">
               <IconAlertTriangle size={16} aria-hidden />

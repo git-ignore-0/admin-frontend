@@ -196,7 +196,8 @@ const supplyingProductReason = {
 };
 const deleteReasons = [
   supplyingProductReason,
-  storeOrderReason,
+  // A deleted order still blocks; Core flags it so it is not linked.
+  { ...storeOrderReason, deleted: true },
   { ...supplyingProductReason, code: "legacy_supply" },
 ];
 
@@ -236,6 +237,7 @@ it.each([
       reasons: [{ ...storeOrderReason, id: "wrong-id" }],
     },
   },
+  { delete: { allowed: false, reasons: [{ ...storeOrderReason, deleted: "yes" }] } },
   { delete: { allowed: false, reasons: [{ code: "growth_tracker", id: linkId, label: "Test" }] } },
   {
     delete: {

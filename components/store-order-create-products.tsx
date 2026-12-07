@@ -27,6 +27,7 @@ import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import {
   MAX_ORDER_LINES,
   type StoreOrderInitialStatus,
+  type StoreOrderFarmOptions,
   type StoreOrderQuote,
 } from "@/lib/admin-store-order-api";
 import { formatDecimalInput } from "@/lib/numeric-input";
@@ -66,6 +67,7 @@ export function StoreOrderCreateProducts({
   preview,
   suggestion,
   suggestionPending,
+  suggestionFeedback,
   showErrors,
   disabled,
   productsError,
@@ -77,9 +79,10 @@ export function StoreOrderCreateProducts({
   status: StoreOrderInitialStatus;
   lines: Lines;
   preview: Preview;
-  /** The Backend's proposal for these lines: Farms and their stock. */
-  suggestion?: StoreOrderQuote;
+  /** The Backend's proposal for these lines: Farms and their stock today. */
+  suggestion?: StoreOrderFarmOptions;
   suggestionPending?: boolean;
+  suggestionFeedback?: ReactNode;
   showErrors: boolean;
   disabled: boolean;
   productsError?: string;
@@ -94,6 +97,9 @@ export function StoreOrderCreateProducts({
   const copy = storeOrderCreateCopy(locale);
   const delivered = status === "delivered";
   const suggestedLines = new Map(suggestion?.lines.map((line) => [line.product_id, line]));
+  const requestedQuantities = new Map(
+    preview.farmOptionsInput?.lines.map((line) => [line.product_id, line.quantity]),
+  );
   const listError =
     productsError ?? (showErrors && preview.errors.products ? copy.productsRequired : undefined);
   const listErrorId = `${heading}-error`;
@@ -134,6 +140,7 @@ export function StoreOrderCreateProducts({
             {listError}
           </Text>
         )}
+        {suggestionFeedback}
         {lines.length > 0 && (
           <Stack component="ul" role="list" gap={0} m={0} p={0} className={classes.productList}>
             {lines.map((line, index) => {
@@ -150,6 +157,28 @@ export function StoreOrderCreateProducts({
               const errors = preview.errors.lines[product.id];
               const serverErrors = lineErrors?.[product.id];
               const suggested = suggestedLines.get(product.id);
+              const requested = requestedQuantities.get(product.id);
+              const formatQuantity = (value: number) =>
+                formatCommerceQuantity(value, product.sale_mode, locale);
+              const hasEnoughStock = suggested?.farms.some(
+                (farm) => requested !== undefined && farm.available_quantity >= requested,
+              );
+              const rejectedFarm = suggested?.farms.find(
+                (farm) => farm.farm_id === line.rejectedFarmId,
+              );
+              let farmError: string | undefined;
+              if (
+                rejectedFarm &&
+                requested !== undefined &&
+                rejectedFarm.available_quantity < requested
+              ) {
+                farmError = copy.farmInsufficient
+                  .replace("{name}", rejectedFarm.farm_name)
+                  .replace("{available}", formatQuantity(rejectedFarm.available_quantity))
+                  .replace("{quantity}", formatQuantity(requested));
+              } else if (line.rejectedFarmId && suggested && !rejectedFarm) {
+                farmError = copy.farmInvalid;
+              }
               const byWeight = product.sale_mode === "weight";
               const weightCopy = commerceWeightCopy(locale);
               const quantityLabel = byWeight ? weightCopy.quantity : c.quantity;
@@ -246,6 +275,8 @@ export function StoreOrderCreateProducts({
                         <FormSelect
                           className={classes.farmField}
                           label={copy.farm}
+                          // Notes go under the field, so it stays level with quantity and price.
+                          inputWrapperOrder={["label", "input", "description", "error"]}
                           aria-label={`${copy.farm} · ${name}`}
                           required
                           placeholder={copy.farmPlaceholder}
@@ -253,8 +284,10 @@ export function StoreOrderCreateProducts({
                           value={line.farmId || null}
                           description={
                             suggested
-                              ? suggested.farms.length === 0
-                                ? copy.noFarm
+                              ? !hasEnoughStock
+                                ? suggested.farms.some((farm) => farm.available_quantity > 0)
+                                  ? copy.noFarmForQuantity
+                                  : copy.noFarm
                                 : undefined
                               : suggestionPending
                                 ? copy.farmWaiting
@@ -262,22 +295,20 @@ export function StoreOrderCreateProducts({
                           }
                           error={
                             serverErrors?.farm ??
+                            farmError ??
                             (showErrors && errors?.farm ? copy.farmRequired : undefined)
                           }
                           data={(suggested?.farms ?? []).map((farm) => ({
                             value: farm.farm_id,
+                            disabled:
+                              requested === undefined || farm.available_quantity < requested,
                             label: copy.farmOption
                               .replace("{name}", farm.farm_name)
-                              .replace(
-                                "{count}",
-                                formatCommerceQuantity(
-                                  farm.available_quantity,
-                                  product.sale_mode,
-                                  locale,
-                                ),
-                              ),
+                              .replace("{count}", formatQuantity(farm.available_quantity)),
                           }))}
-                          onChange={(farmId) => onEdit(product.id, { farmId: farmId ?? "" })}
+                          onChange={(farmId) =>
+                            onEdit(product.id, { farmId: farmId ?? "", rejectedFarmId: undefined })
+                          }
                         />
                       )}
                     </Box>

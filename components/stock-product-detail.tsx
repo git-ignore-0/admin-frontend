@@ -17,7 +17,6 @@ import { StockFarmBatches } from "@/components/stock-farm-batches";
 import { StockPeriodFilter } from "@/components/stock-period-filter";
 import { useToast } from "@/components/toast-provider";
 import { farmName, stockFarmQuery } from "@/components/stock-farm-select";
-import type { StockHistoryBadge } from "@/components/stock-history-list";
 import { StockHistoryPanel, type StockHistoryChange } from "@/components/stock-history-panel";
 import { StockLedgerPanel, type StockLedgerChange } from "@/components/stock-ledger-table";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
@@ -105,15 +104,6 @@ export function StockProductDetail({ productId }: { productId: string }) {
     () => [{ label: t.common.stock, href: stockHref }, { label: title }],
     [stockHref, t.common.stock, title],
   );
-  const farmBadges: StockHistoryBadge[] = urlFarmId
-    ? [
-        {
-          key: "farm",
-          label: s.farmFilter.replace("{name}", selectedName ?? "…"),
-          onRemove: () => go({ farmId: null, page: 1, historyPage: 1 }),
-        },
-      ]
-    : [];
   const mode = product?.sale_mode;
   const quantity = (value: number) => formatCommerceQuantity(value, mode, locale);
   // The whole product; an older Core leaves only this page's rows to add up.
@@ -132,8 +122,8 @@ export function StockProductDetail({ productId }: { productId: string }) {
   // A Farm from the URL that Core does not list (an older Core) still shows by name.
   if (selectedId && !selectedRow && selectedName)
     farmOptions.unshift({ value: selectedId, label: selectedName });
-  if (selectedId && !selectedRow && selectedName)
-    farmNames.unshift({ value: selectedId, label: selectedName });
+  if (urlFarmId && !selectedRow)
+    farmNames.unshift({ value: urlFarmId, label: selectedName ?? s.unresolvedFarm });
   const farmPicker = (
     <Select
       role="combobox"
@@ -249,7 +239,6 @@ export function StockProductDetail({ productId }: { productId: string }) {
               farmId={urlFarmId}
               view={view}
               farmFilter={farmFilter}
-              filterBadges={farmBadges}
               onChange={onLedgerChange}
               historyHref={(types, row) =>
                 withStockParams(current, {
@@ -273,15 +262,8 @@ export function StockProductDetail({ productId }: { productId: string }) {
               productId={productId}
               farmId={urlFarmId}
               view={readStockHistoryView(search)}
-              leadingBadges={farmBadges}
-              filterPopover={{
-                label: t.users.filter,
-                activeCount: urlFarmId ? 1 : 0,
-                clearLabel: t.common.clearFilters,
-                clearDisabled: !urlFarmId,
-                onClear: () => go({ farmId: null, historyPage: 1 }),
-                children: farmFilter,
-              }}
+              farmFilter={farmFilter}
+              onClearFarm={() => go({ farmId: null, historyPage: 1 })}
               onChange={onHistoryChange}
             />
           )}

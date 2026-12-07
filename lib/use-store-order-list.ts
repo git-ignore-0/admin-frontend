@@ -1,5 +1,6 @@
 "use client";
 
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
@@ -7,6 +8,7 @@ import type { ApiEnvelope } from "@/lib/client-api";
 import { isProtectedDataError, isRequestCanceled } from "@/lib/client-error";
 import {
   listStoreOrders,
+  storeOrderListRevisionKey,
   storeOrderStatusQuery,
   storeOrderHasDeadline,
   storeDeadlineRemainingMs,
@@ -50,13 +52,26 @@ export function useStoreOrderList({
   getErrorMessage: (error: unknown) => string;
 }) {
   const isSessionCurrent = useIsAdminQueryScopeCurrent();
+  const { data: revision = 0 } = useQuery<number>({
+    queryKey: storeOrderListRevisionKey,
+    queryFn: skipToken,
+  });
   const [cache, setCache] = useState<Map<string, OrderPage>>(() => new Map());
   const [failure, setFailure] = useState<{ key?: string; message: string } | null>(null);
   const [refreshKey, setRefreshKey] = useState<string | null>(null);
   const requestId = useRef(0);
   const expiredReloads = useRef(new Set<string>());
   const denied = failure !== null && failure.key === undefined;
-  const key = JSON.stringify([userId, search, sort, status, paymentStatus, createdBy, page]);
+  const key = JSON.stringify([
+    revision,
+    userId,
+    search,
+    sort,
+    status,
+    paymentStatus,
+    createdBy,
+    page,
+  ]);
   const activeKey = useRef<string | null>(null);
   useLayoutEffect(() => {
     activeKey.current = enabled ? key : null;
@@ -70,6 +85,10 @@ export function useStoreOrderList({
     setRefreshKey(null);
     expiredReloads.current.clear();
   }, [retire]);
+  useEffect(() => {
+    setCache((previous) => (previous.size ? new Map() : previous));
+    expiredReloads.current.clear();
+  }, [revision]);
   const retireAccess = useCallback((message: string) => {
     requestId.current += 1;
     setCache(new Map());
@@ -78,7 +97,7 @@ export function useStoreOrderList({
     setFailure({ message });
   }, []);
   const failedCurrentPage = failure?.key === key;
-  const allKey = JSON.stringify([userId, search, sort, "", "", "", 1]);
+  const allKey = JSON.stringify([revision, userId, search, sort, "", "", "", 1]);
   const payload = useMemo(() => {
     const exact = cache.get(key);
     if (exact) return exact;

@@ -19,6 +19,7 @@ import {
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { IconCopy, IconRefresh } from "@tabler/icons-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
@@ -28,6 +29,7 @@ import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { CSAOrderPanel } from "@/components/csa-order-panel";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
+import { StoreOrderDelete, useStoreOrderDeleteIntent } from "@/components/store-order-delete";
 import { FormSelect } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
@@ -65,6 +67,8 @@ import {
   getStoreOrderPrimaryAction,
   IdempotencyKeyStore,
   inspectStoreFarmDraft,
+  isStoreOrderDetailLocation,
+  isStoreOrderMissing,
   MAX_STORE_QUANTITY,
   mutateStoreOrder,
   parseStoreQuantity,
@@ -193,6 +197,7 @@ function StoreOrderDetailContent({
   publicOrigin: string | null;
 }) {
   const { locale, t } = useAdminI18n();
+  const router = useRouter();
   const toast = useToast();
   const c = storeOrdersCopy(locale);
   const { ref: layoutRef, width: contentWidth } = useElementSize();
@@ -206,12 +211,21 @@ function StoreOrderDetailContent({
     StoreOrderIntent,
     StoreOrderConfirmation
   >("store-order", orderId);
+  const deletion = useStoreOrderDeleteIntent(orderId);
+  const {
+    controls: deleteControls,
+    clear: clearDeleteIntent,
+    confirmDeleted,
+    outcome: deleteOutcome,
+    reread: deleteReread,
+  } = deletion;
   const pendingIntent = savedIntent?.phase === "unknown" ? savedIntent.payload : null;
   const unresolved = pendingIntent !== null;
   const approvalInFlight =
     (savedIntent?.phase === "pending" || savedIntent?.phase === "unknown") &&
     savedIntent.payload.action === "approve";
   const [order, setOrder] = useState<StoreOrder | null>(null);
+  const deleteLocked = Boolean(order?.created_by_admin && deletion.locked);
   const orderLabel = order?.reference_code ?? t.breadcrumb.orderDetails;
   const breadcrumbs = useMemo(() => {
     const href = storeOrderListHref(readStoreOrderListContext(new URLSearchParams(listSearch)));
@@ -228,6 +242,7 @@ function StoreOrderDetailContent({
   const [tick, setTick] = useState(0);
   const csaRevision = useRef<string | null>(null);
   const receivedAt = useRef(performance.now());
+  const latestDetailReadFinishedAt = useRef(0);
   const requestId = useRef(0);
   const readController = useRef<AbortController | null>(null);
   const { shareOrder, sharingOrderId, cancelShare } = useStoreOrderShare(publicOrigin, orderId);
@@ -326,15 +341,26 @@ function StoreOrderDetailContent({
       if (confirmation) controls.clear();
     } catch (caught) {
       if (!isCurrent()) return;
+      if (isStoreOrderMissing(caught)) {
+        const deletion = deleteControls.read();
+        if (deletion?.phase === "pending" || deletion?.phase === "unknown") {
+          confirmDeleted(deletion);
+          return;
+        }
+        if (deletion?.phase === "confirmed" && deletion.receipt.kind === "deleted") return;
+      }
       const { message, status } = (caught ?? {}) as { message?: string; status?: number };
       if (isProtectedDataError(caught) || status === 404) retireOrder(true);
       else if (message === "invalid_response") retireOrder(false);
       setError(requestErrorMessage(caught, latestCopy.current.t));
     } finally {
       if (readController.current === controller) readController.current = null;
-      if (isCurrent()) setLoading(false);
+      if (isCurrent()) {
+        latestDetailReadFinishedAt.current = performance.now();
+        setLoading(false);
+      }
     }
-  }, [applyOrder, controls, isMounted, orderId, retireOrder]);
+  }, [applyOrder, confirmDeleted, controls, deleteControls, isMounted, orderId, retireOrder]);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -345,6 +371,49 @@ function StoreOrderDetailContent({
       initialRead.current = false;
     };
   }, []);
+  useLayoutEffect(() => {
+    if (!isMounted() || deleteOutcome?.kind !== "denied" || !isStoreOrderDetailLocation(orderId))
+      return;
+    const current = deleteControls.read();
+    if (current?.phase !== "confirmed" || current.receipt !== deleteOutcome) return;
+    clearDeleteIntent();
+    retireOrder(true);
+    setError(requestErrorMessage(deleteOutcome.error, latestCopy.current.t));
+  }, [clearDeleteIntent, deleteControls, deleteOutcome, isMounted, orderId, retireOrder]);
+  useEffect(() => {
+    if (!isMounted() || deleteOutcome?.kind !== "deleted" || !isStoreOrderDetailLocation(orderId))
+      return;
+    const current = deleteControls.read();
+    if (current?.phase !== "confirmed" || current.receipt !== deleteOutcome) return;
+    clearDeleteIntent();
+    retireOrder(false);
+    toast(latestCopy.current.c.deleted.replace("{code}", deleteOutcome.code));
+    router.replace("/store-orders");
+  }, [
+    clearDeleteIntent,
+    deleteControls,
+    deleteOutcome,
+    isMounted,
+    orderId,
+    retireOrder,
+    router,
+    toast,
+  ]);
+  useLayoutEffect(() => {
+    if (!isMounted() || loading || !order || !deleteReread || actionBusy) return;
+    const current = deleteControls.read();
+    if (current?.phase !== "unknown" || current.payload.reread !== deleteReread) return;
+    deleteControls.settle(current, {
+      ...current,
+      payload: { ...current.payload, reread: "checked" },
+    });
+    // A page read overlapped the reconciliation. Read again before enabling writes.
+    if (latestDetailReadFinishedAt.current > deleteReread.startedAt) {
+      void load();
+    } else {
+      applyOrder(deleteReread.order);
+    }
+  }, [actionBusy, applyOrder, deleteControls, deleteReread, isMounted, load, loading, order]);
   useEffect(() => {
     if (actionBusy || initialRead.current) return;
     initialRead.current = true;
@@ -449,7 +518,8 @@ function StoreOrderDetailContent({
     !approvalInFlight && actions.includes("approve")
       ? inspectStoreFarmDraft(currentOrder, draft)
       : null;
-  const actionLocked = loading || Boolean(error) || reloadRequired || actionBusy;
+  const actionLocked =
+    loading || Boolean(error) || reloadRequired || actionBusy || Boolean(deleteReread);
   const fieldsLocked = actionLocked || unresolved;
   const showCancelNote =
     action === "cancel" && (currentOrder.workflow_version !== 2 || Boolean(currentOrder.csa));
@@ -527,6 +597,7 @@ function StoreOrderDetailContent({
       error ||
       reloadRequired ||
       actionBusy ||
+      deleteLocked ||
       submitting.current
     )
       return;
@@ -609,6 +680,7 @@ function StoreOrderDetailContent({
       !action ||
       currentOrder.id.toLowerCase() !== orderId ||
       actionBusy ||
+      deleteLocked ||
       submitting.current ||
       loading ||
       error ||
@@ -837,7 +909,7 @@ function StoreOrderDetailContent({
           {recoveryAction && (
             <Button
               variant="default"
-              disabled={actionLocked}
+              disabled={actionLocked || deleteLocked}
               onClick={() => openAction(recoveryAction)}
               type="button"
             >
@@ -854,6 +926,7 @@ function StoreOrderDetailContent({
                   color={item === "cancel" || item === "refund" ? "danger" : undefined}
                   disabled={
                     actionLocked ||
+                    deleteLocked ||
                     (pendingIntent !== null && pendingIntent.action !== item) ||
                     (!unresolved && item === "approve" && !farmDraft?.sources)
                   }
@@ -868,6 +941,11 @@ function StoreOrderDetailContent({
               ))}
             </Group>
           )}
+          <StoreOrderDelete
+            order={currentOrder}
+            disabled={actionLocked || pendingIntent !== null}
+            deletion={deletion}
+          />
         </Group>
       </Group>
       {!action &&

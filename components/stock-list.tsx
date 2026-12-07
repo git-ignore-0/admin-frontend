@@ -10,7 +10,6 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { PageHeading } from "@/components/page-heading";
 import { StockFarmSelect, farmName, stockFarmQuery } from "@/components/stock-farm-select";
-import type { StockHistoryBadge } from "@/components/stock-history-list";
 import { StockHistoryPanel, type StockHistoryChange } from "@/components/stock-history-panel";
 import { StockPeriodFilter } from "@/components/stock-period-filter";
 import { StockLedgerPanel, type StockLedgerChange } from "@/components/stock-ledger-table";
@@ -45,21 +44,19 @@ export function StockList() {
   );
   const onLedgerChange = useCallback((change: StockLedgerChange) => go(change), [go]);
   const onHistoryChange = useCallback((change: StockHistoryChange) => go(change), [go]);
-  // Shared with the Farm picker, so the name costs at most one request per Farm.
   const farm = useQuery({ ...stockFarmQuery(farmId ?? ""), enabled: Boolean(farmId) });
   const name = farm.data ? farmName(farm.data, locale) : undefined;
-  const farmBadges: StockHistoryBadge[] = farmId
-    ? [
-        {
-          key: "farm",
-          label: s.farmFilter.replace("{name}", name ?? "…"),
-          onRemove: () => go({ farmId: null, page: 1, historyPage: 1 }),
-        },
-      ]
-    : [];
-  const productHref = (productId: string, values: StockParams = {}) =>
-    stockProductHref(productId, { period, farmId: farmId ?? null, ...values });
-
+  const changeFarm = (id: string | null) => go({ farmId: id, page: 1, historyPage: 1 });
+  const farmFilter = (
+    <StockFarmSelect
+      inPopover
+      label={s.farm}
+      value={farmId}
+      selectedFarm={farm.data ?? null}
+      unresolvedLabel={s.unresolvedFarm}
+      onChange={changeFarm}
+    />
+  );
   return (
     <>
       <PageHeading title={s.stockListTitle} visuallyHiddenTitle />
@@ -92,15 +89,7 @@ export function StockList() {
               farmId={farmId}
               view={view}
               searchable
-              farmFilter={
-                <StockFarmSelect
-                  inPopover
-                  label={s.farm}
-                  value={farmId}
-                  onChange={(id) => go({ farmId: id, page: 1 })}
-                />
-              }
-              filterBadges={farmBadges}
+              farmFilter={farmFilter}
               primaryAction={
                 <Button
                   component={AdminNavigationLink}
@@ -112,9 +101,9 @@ export function StockList() {
               }
               onChange={onLedgerChange}
               historyHref={(types, row) =>
-                productHref(row?.product?.id ?? "", { tab: "history", types, historyPage: 1 })
+                stockProductHref(row?.product?.id ?? "", { tab: "history", period, farmId, types })
               }
-              rowHref={(row) => productHref(row.product?.id ?? "")}
+              rowHref={(row) => stockProductHref(row.product?.id ?? "", { period })}
             />
           )}
         </Tabs.Panel>
@@ -123,7 +112,8 @@ export function StockList() {
             <StockHistoryPanel
               farmId={farmId}
               view={readStockHistoryView(search)}
-              leadingBadges={farmBadges}
+              farmFilter={farmFilter}
+              onClearFarm={() => changeFarm(null)}
               onChange={onHistoryChange}
             />
           )}

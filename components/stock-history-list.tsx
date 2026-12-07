@@ -18,8 +18,6 @@ import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { stockHistoryQuery, type StockHistoryFilter } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 
-export type StockHistoryBadge = { key: string; label: string; onRemove: () => void };
-
 const typeColors = {
   receipt: "gray",
   sale: "blue",
@@ -34,22 +32,22 @@ const typeColors = {
 export function StockHistoryList({
   filter,
   columns,
-  badges,
   filterPopover,
+  onClearTypes,
   onPage,
   onAccessLost,
 }: {
   filter: StockHistoryFilter;
   /** Product and Farm columns; a screen fixed to one of them hides it. */
   columns: { product: boolean; farm: boolean };
-  badges: readonly StockHistoryBadge[];
-  /** Screen-owned filters; with them the list gets the standard toolbar. */
-  filterPopover?: ListFilterOptions;
+  filterPopover: ListFilterOptions;
+  onClearTypes: () => void;
   onPage: (page: number) => void;
   onAccessLost?: (cause: unknown) => void;
 }) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
+  const typeLabel = filter.types?.map((type) => s.historyTypes[type]).join(", ");
   const result = useQuery({ ...stockHistoryQuery(filter) });
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
@@ -120,7 +118,11 @@ export function StockHistoryList({
                     <Status
                       status={entry.type}
                       color={typeColors[entry.type]}
-                      label={s.historyTypes[entry.type]}
+                      label={
+                        entry.cause === "order_deleted"
+                          ? s.returnDeleted
+                          : s.historyTypes[entry.type]
+                      }
                     />
                   </Table.Td>
                   <Table.Td>
@@ -140,7 +142,10 @@ export function StockHistoryList({
                     {formatAdminDate(entry.batch.end_date)}
                   </Table.Td>
                   <Table.Td style={{ overflowWrap: "anywhere" }}>
-                    {entry.order ? (
+                    {/* A deleted order cannot be opened; its code stays for the record. */}
+                    {entry.order?.deleted ? (
+                      s.deletedOrder.replace("{code}", entry.order.reference_code)
+                    ) : entry.order ? (
                       <Anchor
                         component={AdminNavigationLink}
                         href={`/store-orders/${entry.order.id}`}
@@ -167,18 +172,33 @@ export function StockHistoryList({
 
   return (
     <Stack gap="sm" miw={0}>
-      {filterPopover && (
-        <ListToolbar
-          busy={result.isFetching}
-          filterPopover={filterPopover}
-          refresh={{
-            label: s.refresh,
-            onRefresh: () => result.refetch({ cancelRefetch: false }).then(() => undefined),
-            loading: result.isFetching,
-          }}
-        />
+      <ListToolbar
+        busy={result.isFetching}
+        filterPopover={filterPopover}
+        refresh={{
+          label: s.refresh,
+          onRefresh: () => result.refetch({ cancelRefetch: false }).then(() => undefined),
+          loading: result.isFetching,
+        }}
+      />
+      {typeLabel && (
+        <Group gap="xs" aria-label={s.activeFilters} role="group">
+          <Badge
+            variant="light"
+            color="gray"
+            tt="none"
+            rightSection={
+              <CloseButton
+                size="xs"
+                aria-label={s.removeFilter.replace("{label}", typeLabel)}
+                onClick={onClearTypes}
+              />
+            }
+          >
+            {typeLabel}
+          </Badge>
+        </Group>
       )}
-      <StockFilterBadges badges={badges} />
       <DataListPaper>
         {Boolean(data?.data.length) && table}
         <Box p={showingError || (data && result.isFetching) ? "md" : undefined}>
@@ -189,7 +209,7 @@ export function StockHistoryList({
             loadingLabel={s.loadingHistory}
             hasData={Boolean(data)}
             isEmpty={data?.data.length === 0}
-            empty={badges.length ? s.historyFilteredEmpty : s.historyEmpty}
+            empty={filter.farmId || typeLabel ? s.historyFilteredEmpty : s.historyEmpty}
             error={showingError ? requestErrorMessage(result.error, t) : ""}
             onRetry={() => void result.refetch({ cancelRefetch: false })}
             retryLabel={t.common.retry}
@@ -216,36 +236,5 @@ export function StockHistoryList({
         )}
       </DataListPaper>
     </Stack>
-  );
-}
-
-/** Applied filters as removable badges; renders nothing without filters. */
-export function StockFilterBadges({ badges }: { badges: readonly StockHistoryBadge[] }) {
-  const { locale } = useAdminI18n();
-  const s = stockLedgerCopy(locale);
-  if (!badges.length) return null;
-  return (
-    <Group gap="xs" aria-label={s.activeFilters} role="group">
-      <Text size="sm" c="dimmed">
-        {s.activeFilters}:
-      </Text>
-      {badges.map((badge) => (
-        <Badge
-          key={badge.key}
-          variant="light"
-          color="gray"
-          tt="none"
-          rightSection={
-            <CloseButton
-              size="xs"
-              aria-label={s.removeFilter.replace("{label}", badge.label)}
-              onClick={badge.onRemove}
-            />
-          }
-        >
-          {badge.label}
-        </Badge>
-      ))}
-    </Group>
   );
 }

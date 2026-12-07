@@ -399,7 +399,12 @@ it("lets a waiting order choose a Farm from the Backend's proposal and never ask
   const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
   expect(farm).toHaveValue("Farm A · 20 left");
   fireEvent.click(farm);
-  expect(screen.getByRole("option", { name: "Farm B · 3 left" })).toBeVisible();
+  fireEvent.click(screen.getByRole("option", { name: "Farm B · 3 left" }));
+  expect(farm).toHaveValue("Farm A · 20 left");
+  fireEvent.change(screen.getByRole("textbox", { name: /Quantity · Tomato/ }), {
+    target: { value: "3" },
+  });
+  if (!screen.queryByRole("option", { name: "Farm B · 3 left" })) fireEvent.click(farm);
   fireEvent.click(screen.getByRole("option", { name: "Farm B · 3 left" }));
   expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveValue("Farm B · 3 left");
 
@@ -414,9 +419,11 @@ it("waits for the Backend's Farms and says when no Farm has stock", () => {
     lines: [{ ...suggestion.lines[0], farms: [], suggested_farm_id: null }],
   } as unknown as StoreOrderQuote;
   view.rerender(<EditableOrder status="pending_delivery" suggestionQuote={empty} />);
-  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveAccessibleDescription(
-    "No Farm has stock for this product.",
-  );
+  const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
+  expect(farm).toHaveAccessibleDescription("No Farm has stock for this product.");
+  // The note sits under the field, so the field stays level with quantity and price.
+  const note = screen.getByText("No Farm has stock for this product.");
+  expect(farm.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("blocks a discontinued product on a waiting order immediately", () => {

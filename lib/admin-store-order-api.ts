@@ -374,6 +374,55 @@ function storeOrderCommandHeaders(payload: StoreOrderQuoteInput) {
   return { [COMMERCE_CONTRACT_HEADER]: commerceCommandVersion(payload.lines) };
 }
 
+export const storeOrderFarmOptionsKey = ["store-order-create", "farm-options"] as const;
+
+export type StoreOrderFarmOptionsInput = {
+  locale: AdminLocale;
+  lines: { product_id: string; quantity: number; sale_mode?: CommerceSaleMode }[];
+};
+
+export type StoreOrderFarmOptions = {
+  lines: { product_id: string; farms: StoreOrderQuoteFarm[]; suggested_farm_id: string | null }[];
+};
+
+function requireFarmOptions(value: unknown, input: StoreOrderFarmOptionsInput) {
+  if (!isApiObject(value) || !Array.isArray(value.lines)) throw invalidApiResponse();
+  if (value.lines.length !== input.lines.length) throw invalidApiResponse();
+  const lines = value.lines.map((line, index) => {
+    if (
+      !isApiObject(line) ||
+      Object.keys(line).length !== 3 ||
+      typeof line.product_id !== "string" ||
+      line.product_id.toLowerCase() !== input.lines[index].product_id.toLowerCase()
+    )
+      throw invalidApiResponse();
+    const farms = requireQuoteFarms(line.farms, false);
+    const suggested = line.suggested_farm_id;
+    if (
+      suggested !== null &&
+      (!isUuid(suggested) ||
+        !farms.some((farm) => farm.farm_id.toLowerCase() === suggested.toLowerCase()))
+    )
+      throw invalidApiResponse();
+    return { product_id: input.lines[index].product_id, farms, suggested_farm_id: suggested };
+  });
+  return { lines } satisfies StoreOrderFarmOptions;
+}
+
+/** Farms whose batches selling today can fill each line; needs only Products and quantities. */
+export async function getAdminStoreOrderFarmOptions(
+  input: StoreOrderFarmOptionsInput,
+  signal?: AbortSignal,
+) {
+  const data = await api<unknown>(`${storeOrdersPath}/farm-options`, {
+    method: "POST",
+    headers: { [COMMERCE_CONTRACT_HEADER]: commerceCommandVersion(input.lines) },
+    body: JSON.stringify(input),
+    signal,
+  });
+  return requireFarmOptions(data, input);
+}
+
 export async function quoteAdminStoreOrder(payload: StoreOrderQuoteInput, signal?: AbortSignal) {
   const quote = await api<unknown>(`${storeOrdersPath}/quote`, {
     method: "POST",

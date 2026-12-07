@@ -21,6 +21,8 @@ import type {
   StoreSourceLine,
 } from "@/lib/types";
 
+export const storeOrderListRevisionKey = ["store-orders-list-revision"] as const;
+
 export type StoreOrderQuery = {
   userId?: string;
   page?: number;
@@ -486,6 +488,51 @@ export async function getStoreOrderShareToken(
     throw invalidApiResponse();
   }
   return token;
+}
+
+export function isStoreOrderDetailLocation(orderId: string) {
+  return window.location.pathname.toLowerCase() === `/store-orders/${orderId.toLowerCase()}`;
+}
+
+/**
+ * Soft-deletes an Admin-created order. Core then answers 404 for it everywhere, so a
+ * missing order is also a deleted one: a replay after an unknown outcome settles here.
+ */
+export async function deleteStoreOrder(
+  id: string,
+  idempotencyKey: string,
+  signal?: AbortSignal,
+  options?: StoreOrderRequestOptions,
+) {
+  if (!isUuid(id) || !isUuid(idempotencyKey)) throw invalidApiResponse();
+  const orderId = id.toLowerCase();
+  try {
+    const { data, meta } = await apiEnvelope<unknown>(
+      `admin/store-orders/${orderId}/delete`,
+      { method: "POST", body: JSON.stringify({ idempotency_key: idempotencyKey }), signal },
+      { ...options, allowMissingData: true },
+    );
+    const receipt = isApiObject(meta) ? meta.action_receipt : undefined;
+    if (
+      !isApiObject(data) ||
+      data.deleted !== true ||
+      !isApiObject(receipt) ||
+      !isUuid(receipt.order_id) ||
+      receipt.order_id.toLowerCase() !== orderId ||
+      receipt.action !== "delete" ||
+      !isUuid(receipt.idempotency_key) ||
+      receipt.idempotency_key.toLowerCase() !== idempotencyKey.toLowerCase()
+    )
+      throw invalidApiResponse();
+  } catch (error) {
+    if (!isStoreOrderMissing(error)) throw error;
+  }
+  return "deleted" as const;
+}
+
+export function isStoreOrderMissing(error: unknown) {
+  const { status, message } = (error ?? {}) as { status?: number; message?: string };
+  return status === 404 && message === "store_order_not_found";
 }
 
 export async function mutateStoreOrder(

@@ -40,6 +40,7 @@ export function StockFarmSelect({
   inPopover = false,
   error,
   selectedFarm,
+  unresolvedLabel,
 }: {
   value?: string;
   onChange: (farmId: string | null) => void;
@@ -52,6 +53,7 @@ export function StockFarmSelect({
   error?: string;
   /** The selected Farm as the screen already has it; `null` while it is still loading. */
   selectedFarm?: Pick<Farm, "name_vi" | "name_en"> | null;
+  unresolvedLabel?: string;
 }) {
   const { locale } = useAdminI18n();
   const s = stockLedgerCopy(locale);
@@ -62,9 +64,9 @@ export function StockFarmSelect({
     enabled: Boolean(value) && selectedFarm === undefined,
   });
   const known = selectedFarm === undefined ? selected.data : selectedFarm;
-  const selectedName = known ? farmName(known, locale) : undefined;
+  const selectedLabel = known ? farmName(known, locale) : value ? unresolvedLabel : undefined;
   // Mantine fills the search box with the chosen label; that is not a search.
-  const typed = input.trim() === selectedName ? "" : input.trim();
+  const typed = input.trim() === selectedLabel ? "" : input.trim();
   const [search] = useDebouncedValue(typed, 250);
   // Every Farm: Core accepts supply for an inactive Farm, which can be activated again.
   const farms = useQuery({
@@ -74,7 +76,7 @@ export function StockFarmSelect({
     placeholderData: keepPreviousData,
   });
   const options = new Map<string, string>();
-  if (value && selectedName) options.set(value, selectedName);
+  if (value && selectedLabel) options.set(value, selectedLabel);
   for (const farm of farms.data?.data ?? []) options.set(farm.id, farmName(farm, locale));
 
   return (

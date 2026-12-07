@@ -15,6 +15,7 @@ import {
   MAX_ORDER_AMOUNT,
   MAX_ORDER_LINES,
   MAX_ORDER_QUANTITY,
+  type StoreOrderFarmOptionsInput,
   type StoreOrderGuest,
   type StoreOrderInitialStatus,
   type StoreOrderPaymentMethod,
@@ -61,6 +62,8 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
     unitPriceRejected?: boolean;
     /** Waiting orders only; empty until the Admin or the suggestion fills it. */
     farmId: string;
+    /** A previously selected Farm that cannot fill the requested quantity. */
+    rejectedFarmId?: string;
   }[];
   shippingFee: string;
   shippingFeeRejected?: boolean;
@@ -122,7 +125,9 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
     ...draft,
     status,
     lines:
-      status === "delivered" ? draft.lines.map((line) => ({ ...line, farmId: "" })) : draft.lines,
+      status === "delivered"
+        ? draft.lines.map((line) => ({ ...line, farmId: "", rejectedFarmId: undefined }))
+        : draft.lines,
   };
 }
 
@@ -363,12 +368,16 @@ export function validateStoreOrderDraft(
     suggestionLines.length === draft.lines.length &&
     orderLines.length === draft.lines.length;
   const input = complete ? build(orderLines, fee) : null;
-  // What the Backend needs to propose prices, Farms and a delivery fee: no price, Farm or fee yet.
-  const suggestionInput =
-    !errors.adminNote && suggestionLines.length === draft.lines.length
-      ? build(suggestionLines, null)
+  // Farms depend only on the Products and quantities: Core sells from today's batches,
+  // whoever the buyer and whatever the delivery date.
+  const farmOptionsInput: StoreOrderFarmOptionsInput | null =
+    !delivered &&
+    !errors.products &&
+    suggestionLines.length === draft.lines.length &&
+    draft.lines.every(({ product }) => product.status === "active")
+      ? { locale, lines: withCommerceLineModes(suggestionLines) }
       : null;
-  return { input, suggestionInput, errors, perLine, subtotal, fee, total };
+  return { input, farmOptionsInput, errors, perLine, subtotal, fee, total };
 }
 
 export function storeOrderProductName(

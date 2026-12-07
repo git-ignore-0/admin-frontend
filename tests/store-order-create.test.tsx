@@ -141,12 +141,20 @@ const supportedShippingAreas = [
   },
 ];
 
-// A suggestion request (no delivery fee yet) answers the Farms and the fee the form fills in by
-// itself. It is not the review quote the tests count, so it never reaches `orderFetch`.
-function isSuggestion(path: string, init: RequestInit | undefined) {
-  if (path !== quotePath) return false;
-  const body = readBody(init) as StoreOrderQuoteInput;
-  return body.shipping_fee_vnd === undefined;
+// The Farm list the form reads by itself. It is not a quote the tests count, so it never
+// reaches `orderFetch`.
+const farmOptionsPath = `${collection}/farm-options`;
+function farmOptions(init: RequestInit | undefined) {
+  const { lines } = readBody(init) as { lines: { product_id: string }[] };
+  return Response.json({
+    data: {
+      lines: lines.map(({ product_id }) => ({
+        product_id,
+        farms: [{ farm_id: farmId, farm_name: "Farm A", available_quantity: 10 }],
+        suggested_farm_id: farmId,
+      })),
+    },
+  });
 }
 
 function stubOrderFetch(
@@ -164,9 +172,7 @@ function stubOrderFetch(
         },
       });
     }
-    return isSuggestion(path, init)
-      ? makeQuote(readBody(init) as StoreOrderQuoteInput)
-      : orderFetch(path, init);
+    return path === farmOptionsPath ? farmOptions(init) : orderFetch(path, init);
   });
 }
 
@@ -1927,4 +1933,289 @@ it.each([
   expect(weight).toBeInvalid();
   expect(weight).toHaveAccessibleDescription(/Enter a valid weight in kg/);
   expect(screen.queryByText("Check the quantity.")).not.toBeInTheDocument();
+});
+
+it("lists Farms as soon as a Product has a quantity, before the buyer and delivery date", async () => {
+  const requests: string[] = [];
+  stubOrderFetch(async (path) => {
+    requests.push(path);
+    return Response.json({ data: [] });
+  });
+  render(tree());
+  addProduct();
+  expect(screen.getByRole("textbox", { name: "Delivery date" })).toHaveValue("");
+  const farm = screen.getByRole("combobox", { name: /Farm · / });
+  await waitFor(() => expect(farm).toBeEnabled());
+  await waitFor(() => expect(farm).toHaveValue("Farm A · 10 left"));
+  expect(requests).not.toContain(quotePath);
+});
+
+it.each([5, 11])("checks the selected Farm when the quantity changes to %s", async (quantity) => {
+  const otherFarm = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const updatedFarms = deferred<Response>();
+  const fetcher = vi.fn(async (path: string, init: RequestInit) => {
+    if (path === farmOptionsPath) {
+      const { lines } = readBody(init) as { lines: { product_id: string; quantity: number }[] };
+      if (lines[0].quantity === quantity) return updatedFarms.promise;
+      return farmOptions(init);
+    }
+    if (path === shippingQuotePath)
+      return Response.json({ data: { supported: true, shipping_fee_vnd: "30000" } });
+    if (path === quotePath) return makeQuote(readBody(init) as StoreOrderQuoteInput);
+    return Response.json({ data: [] });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(tree());
+  selectOrder("payment_pending", "user");
+  addProduct();
+  const farm = screen.getByRole("combobox", { name: /Farm · / });
+  await waitFor(() => expect(farm).toHaveValue("Farm A · 10 left"));
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("30.000"),
+  );
+
+  fireEvent.change(screen.getByRole("textbox", { name: /Quantity/ }), {
+    target: { value: String(quantity) },
+  });
+  expect(farm).toBeDisabled();
+  submitDraft();
+  expect(fetcher.mock.calls.some(([path]) => path === quotePath)).toBe(false);
+  await waitFor(() =>
+    expect(
+      fetcher.mock.calls.some(
+        ([path, init]) =>
+          path === farmOptionsPath &&
+          (readBody(init) as { lines: { quantity: number }[] }).lines[0].quantity === quantity,
+      ),
+    ).toBe(true),
+  );
+  await act(async () => {
+    updatedFarms.resolve(
+      Response.json({
+        data: {
+          lines: [
+            {
+              product_id: product.id,
+              farms: [
+                { farm_id: farmId, farm_name: "Farm A", available_quantity: 9 },
+                { farm_id: otherFarm, farm_name: "Farm B", available_quantity: 20 },
+              ],
+              suggested_farm_id: otherFarm,
+            },
+          ],
+        },
+      }),
+    );
+  });
+  if (quantity === 11) {
+    expect(await screen.findByText("Farm A has 9 left. This order needs 11.")).toBeVisible();
+    expect(farm).toHaveValue("");
+    submitDraft();
+    expect(fetcher.mock.calls.some(([path]) => path === quotePath)).toBe(false);
+    selectOption(farm, otherFarm);
+    expect(farm).toHaveValue("Farm B · 20 left");
+  } else {
+    await waitFor(() => expect(farm).toHaveValue("Farm A · 9 left"));
+  }
+  submitDraft();
+  expect(await screen.findByRole("dialog", { name: "Review order details" })).toBeVisible();
+  const reviewRequest = fetcher.mock.calls.find(([path]) => path === quotePath);
+  expect(readBody(reviewRequest?.[1])).toMatchObject({
+    lines: [{ quantity, farm_id: quantity === 11 ? otherFarm : farmId }],
+  });
+});
+
+it("shows a product-specific Farm options error only on the affected row", async () => {
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path === farmOptionsPath) {
+      return Response.json(
+        { errors: [{ code: "store_product_changed", context: { product_ids: [product.id] } }] },
+        { status: 400 },
+      );
+    }
+    return Response.json({ data: [] });
+  });
+  render(tree());
+  addProduct();
+  pickedProduct = { ...discontinuedProduct, status: "active" };
+  addProduct();
+  const message = "This product cannot be used for the selected status.";
+  const tomato = screen.getByRole("listitem", { name: "Tomato" });
+  const basil = screen.getByRole("listitem", { name: "Basil" });
+  expect(await within(tomato).findByText(message)).toBeVisible();
+  expect(within(basil).queryByText(message)).not.toBeInTheDocument();
+});
+
+it("retries a failed Farm options read without changing the draft", async () => {
+  let farmReads = 0;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path === farmOptionsPath) {
+      return ++farmReads === 1 ? businessError("upstream_unavailable", 503) : farmOptions(init);
+    }
+    return Response.json({ data: [] });
+  });
+  render(tree());
+  addProduct();
+  const quantity = screen.getByRole("textbox", { name: /Quantity/ });
+  fireEvent.change(quantity, { target: { value: "3" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: /Farm · / })).toHaveValue("Farm A · 10 left"),
+  );
+  expect(quantity).toHaveValue("3");
+  expect(farmReads).toBe(2);
+});
+
+it.each(["quote", "confirm", "create"] as const)(
+  "refreshes the Farm options when the %s rejects the selected stock source",
+  async (rejectionStage) => {
+    const otherFarm = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const refreshed = deferred<Response>();
+    let farmReads = 0;
+    let stockChanged = false;
+    const writes: StoreOrderCreateInput[] = [];
+    const rejectFarm = (code: string, context: Record<string, unknown>) =>
+      Response.json(
+        { errors: [{ code, context: { product_id: product.id, ...context } }] },
+        { status: 409 },
+      );
+    function options(availableA: number, availableB: number, suggested: string) {
+      return Response.json({
+        data: {
+          lines: [
+            {
+              product_id: product.id,
+              farms: [
+                { farm_id: farmId, farm_name: "Farm A", available_quantity: availableA },
+                { farm_id: otherFarm, farm_name: "Farm B", available_quantity: availableB },
+              ],
+              suggested_farm_id: suggested,
+            },
+          ],
+        },
+      });
+    }
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (path === shippingQuotePath)
+        return Response.json({ data: { supported: true, shipping_fee_vnd: "30000" } });
+      if (path === farmOptionsPath)
+        return ++farmReads === 1 ? options(10, 1, farmId) : refreshed.promise;
+      if (path === quotePath) {
+        const input = readBody(init) as StoreOrderQuoteInput;
+        if (stockChanged && rejectionStage !== "create" && input.lines[0].farm_id === farmId) {
+          return rejectionStage === "quote"
+            ? rejectFarm("store_stock_changed", { available_quantity: 1 })
+            : rejectFarm("store_farm_invalid", { farm_id: farmId });
+        }
+        return makeQuote(input);
+      }
+      if (path === collection) {
+        const input = readBody(init) as StoreOrderCreateInput;
+        writes.push(input);
+        if (stockChanged && rejectionStage === "create" && input.lines[0].farm_id === farmId)
+          return rejectFarm("store_requote_required", { reason: "stock_changed" });
+        return created(input, { id: orderId });
+      }
+      return Response.json({ data: [] });
+    });
+    render(tree());
+    await setupDraft();
+    if (rejectionStage === "quote") {
+      stockChanged = true;
+      submitDraft();
+    } else {
+      submitDraft();
+      await screen.findByRole("dialog", { name: "Review order details" });
+      stockChanged = true;
+      await approveQuote();
+    }
+    await waitFor(() => expect(farmReads).toBe(2));
+    expect(screen.getByRole("button", { name: "Create order" })).toBeDisabled();
+    await act(async () => refreshed.resolve(options(1, 10, otherFarm)));
+
+    const farm = screen.getByRole("combobox", { name: /Farm · / });
+    await waitFor(() => expect(farm).toHaveValue(""));
+    selectOption(farm, otherFarm);
+    expect(farm).toHaveValue("Farm B · 10 left");
+    expect(screen.getByRole("textbox", { name: /Quantity/ })).toHaveValue("2");
+    submitDraft();
+    await approveQuote();
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/store-orders/${orderId}`));
+    expect(writes.at(-1)?.lines[0]).toMatchObject({ farm_id: otherFarm, quantity: 2 });
+    if (rejectionStage === "create") {
+      expect(writes).toHaveLength(2);
+      expect(writes[0].idempotency_key).not.toBe(writes[1].idempotency_key);
+    }
+  },
+);
+
+it.each([403, 503])("keeps a rejected Farm out of review after a %i lookup", async (status) => {
+  let farmReads = 0;
+  const quotes: StoreOrderQuoteInput[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.startsWith(shippingAreasPath)) return Response.json({ data: supportedShippingAreas });
+    if (path === shippingQuotePath)
+      return Response.json({ data: { supported: true, shipping_fee_vnd: "30000" } });
+    if (path === farmOptionsPath) {
+      farmReads += 1;
+      if (farmReads === 2)
+        return businessError(status === 403 ? "forbidden" : "upstream_unavailable", status);
+      return farmOptions(init);
+    }
+    if (path === quotePath) {
+      const input = readBody(init) as StoreOrderQuoteInput;
+      quotes.push(input);
+      return quotes.length === 1 ? businessError("store_stock_changed", 409) : makeQuote(input);
+    }
+    return Response.json({ data: [] });
+  });
+  render(tree());
+  await setupDraft("payment_pending", "guest");
+  const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Create order" });
+  fireEvent.click(submit);
+  if (status === 403) {
+    expect(
+      await screen.findByText("This account is not allowed to perform this action."),
+    ).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Detailed address" })).not.toBeInTheDocument();
+    expect(submit).not.toBeInTheDocument();
+    expect(quotes).toHaveLength(1);
+    return;
+  }
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(submit).toBeDisabled();
+  fireEvent.submit(submit.form!);
+  expect(quotes).toHaveLength(1);
+  fireEvent.click(retry);
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(screen.getByRole("textbox", { name: "Detailed address" })).toHaveValue(address.address);
+  fireEvent.click(submit);
+  await screen.findByRole("dialog", { name: "Review order details" });
+  expect(quotes).toHaveLength(2);
+  expect(quotes[1].lines[0]).toMatchObject({ farm_id: farmId, quantity: 2 });
+});
+
+it("refreshes Farm options when the Vietnam selling day changes", async () => {
+  vi.setSystemTime(new Date("2026-12-05T16:59:30Z"));
+  const fetcher = vi.fn(async (path: string, init: RequestInit) => {
+    if (path !== farmOptionsPath) return Response.json({ data: [] });
+    if (adminTodayIso() === "2026-12-05") return farmOptions(init);
+    return Response.json({
+      data: { lines: [{ product_id: product.id, farms: [], suggested_farm_id: null }] },
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(tree());
+  addProduct();
+  const farm = screen.getByRole("combobox", { name: /Farm · / });
+  await waitFor(() => expect(farm).toHaveValue("Farm A · 10 left"));
+  await act(async () => {
+    vi.setSystemTime(new Date("2026-12-05T17:00:30Z"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() =>
+    expect(fetcher.mock.calls.filter(([path]) => path === farmOptionsPath)).toHaveLength(2),
+  );
+  await waitFor(() => expect(farm).toHaveValue(""));
+  expect(farm).toHaveAccessibleDescription(/No Farm has stock for this product\./);
 });

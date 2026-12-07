@@ -122,7 +122,8 @@ function nonempty(value: unknown): value is string {
 function isFarmDeleteReason(value: unknown): value is FarmDeleteReason {
   if (isApiObject(value) && value.code === "stock_reserved") return true;
   if (!isApiObject(value) || !uuid(value.id) || !nonempty(value.label)) return false;
-  if (value.code === "store_order" || value.code === "farm_supply_request") return true;
+  if (value.code === "store_order" || value.code === "farm_supply_request")
+    return value.deleted === undefined || typeof value.deleted === "boolean";
   return (
     (value.code === "supplying_product" ||
       value.code === "legacy_supply" ||

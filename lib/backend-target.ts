@@ -203,7 +203,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
   }
   if (resource === "store-orders") {
     if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);
-    if (id === "quote" || id === "close-creation")
+    if (id === "quote" || id === "farm-options" || id === "close-creation")
       return path.length === 3 && normalizedMethod === "POST";
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return path.length === 3 && normalizedMethod === "GET";
@@ -219,6 +219,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
         "refund",
         "deliver",
         "restock",
+        "delete",
       ].includes(action)
     );
   }

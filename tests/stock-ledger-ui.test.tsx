@@ -91,7 +91,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("orders the stock list like the formula and keeps the Farm filter in every link", async () => {
+it("opens the product overview for all Farms while keeping Farm-specific stock links scoped", async () => {
   search = new URLSearchParams(`search=xanh&farm=${farmId}`);
   respond({
     "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
@@ -117,7 +117,7 @@ it("orders the stock list like the formula and keeps the Farm filter in every li
   const period = "from=2026-12-01&to=2026-12-31";
   expect(table.getByRole("link", { name: "Cải ngọt" })).toHaveAttribute(
     "href",
-    `${product}?${period}&farm=${farmId}`,
+    `${product}?${period}`,
   );
   expect(table.getByRole("link", { name: "1, xem lịch sử hỏng, mất: Cải ngọt" })).toHaveAttribute(
     "href",
@@ -133,7 +133,10 @@ it("orders the stock list like the formula and keeps the Farm filter in every li
     "href",
     `/stock/receipts/new?farm=${farmId}`,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Bỏ lọc Trang trại: Trang trại A" }));
+  expect(screen.queryByText("Đang lọc:")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
   expect(push).toHaveBeenLastCalledWith("/stock?search=xanh", { scroll: false });
   fireEvent.click(screen.getByRole("radio", { name: "Tháng trước" }));
   expect(push).toHaveBeenLastCalledWith(
@@ -169,6 +172,25 @@ it("shows history filters as removable badges named from the rows", async () => 
   });
 });
 
+it("clears the Farm from the stock history filter without clearing the movement type", async () => {
+  search = new URLSearchParams(`tab=history&farm=${farmId}&type=damaged`);
+  respond({
+    "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
+    [`admin/farms/${farmId}`]: { data: fullFarm },
+  });
+  view(<StockList />);
+
+  expect(await screen.findByText("Dập")).toBeVisible();
+  expect(screen.queryByText("Trang trại: Trang trại A")).not.toBeInTheDocument();
+  expect(screen.queryByText("Đang lọc:")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  await waitFor(() => {
+    expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(push).toHaveBeenLastCalledWith("/stock?tab=history&type=damaged", { scroll: false });
+});
+
 const farmB = {
   id: "44444444-4444-4444-8444-444444444444",
   name_vi: "Trang trại B",
@@ -187,6 +209,35 @@ const farmRows = {
     },
   },
 };
+
+it.each([
+  { scope: "all products", stock: <StockList />, historyHref: "/stock?tab=history" },
+  {
+    scope: "one product",
+    stock: <StockProductDetail productId={productId} />,
+    historyHref: `/stock/products/${productId}?tab=history`,
+  },
+])(
+  "shows an unresolved Farm while $scope history is filtered by it",
+  async ({ stock, historyHref }) => {
+    const unresolvedFarmId = "55555555-5555-4555-8555-555555555555";
+    search = new URLSearchParams(`tab=history&farm=${unresolvedFarmId}`);
+    respond({
+      ...farmRows,
+      "admin/stock-history": { data: [], meta: { page: 1, page_size: 30, total: 0 } },
+    });
+    view(stock);
+
+    expect(await screen.findByText("Không có biến động khớp bộ lọc.")).toBeVisible();
+    await waitFor(() => expect(paths()).toContain(`/api/backend/admin/farms/${unresolvedFarmId}`));
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+    expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue(
+      "Trang trại đã chọn (chưa rõ tên)",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+    expect(push).toHaveBeenLastCalledWith(historyHref, { scroll: false });
+  },
+);
 
 it("opens the batches tab on the first Farm and receives stock for it", async () => {
   search = new URLSearchParams("tab=batches");
@@ -347,7 +398,15 @@ it("filters history by Farm, keeps the page period on tab change and drops the F
   expect(screen.getByRole("radio", { name: "Tháng trước" })).toBeChecked();
   expect(screen.queryByRole("button", { name: /^Bỏ lọc 01\/11/u })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Bộ lọc (1)" })).toBeVisible();
-  expect(await screen.findByText("Trang trại: Trang trại A")).toBeVisible();
+  expect(screen.queryByText("Đang lọc:")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(push).toHaveBeenLastCalledWith(
+    `/stock/products/${productId}?tab=history&from=2026-11-01&to=2026-11-30`,
+    { scroll: false },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
 
   fireEvent.click(screen.getByRole("tab", { name: "Tổng quan" }));
   expect(push).toHaveBeenLastCalledWith(
@@ -486,6 +545,36 @@ it("shows a receipt without a recorded actor as unknown, not as the system", asy
   const rows = await screen.findAllByRole("row");
   const actors = rows.slice(1).map((row) => row.lastElementChild?.textContent);
   expect(actors).toEqual(["—", "Hệ thống"]);
+});
+
+it("shows a deleted order's code as plain text and its deletion as a return", async () => {
+  search = new URLSearchParams("tab=history");
+  const order = { id: farmId, reference_code: "DH1024", deleted: true };
+  const sale = {
+    ...historyEntry,
+    id: historyEntry.id.replace("damaged", "sale"),
+    type: "sale",
+    reason: "",
+    cause: null,
+    order,
+  };
+  const back = {
+    ...historyEntry,
+    id: historyEntry.id.replace("damaged", "return").slice(0, -1) + "8",
+    type: "return",
+    quantity: 3,
+    reason: "",
+    cause: "order_deleted",
+    order,
+  };
+  respond({
+    "admin/stock-history": { data: [sale, back], meta: { page: 1, page_size: 30, total: 2 } },
+  });
+  view(<StockList />);
+
+  expect(await screen.findByText("Hoàn do xóa đơn")).toBeVisible();
+  expect(screen.getAllByText("DH1024 (đã xóa)")).toHaveLength(2);
+  expect(screen.queryByRole("link", { name: /DH1024/ })).not.toBeInTheDocument();
 });
 
 it("does not page a new filter by the previous filter's page count", async () => {

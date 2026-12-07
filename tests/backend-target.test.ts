@@ -23,10 +23,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 129 canonical route shapes and 185 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(129);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(129);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(185);
+  it("covers the 131 canonical route shapes and 187 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(131);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(131);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(187);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -156,9 +156,18 @@ describe("backend API target", () => {
     expect(isAllowedBackendRequest("GET", [...base, id])).toBe(true);
     expect(isAllowedBackendRequest("PATCH", [...base, id])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, id])).toBe(false);
-    for (const action of ["approve", "cancel", "record-payment", "refund", "deliver", "restock"])
+    for (const action of [
+      "approve",
+      "cancel",
+      "record-payment",
+      "refund",
+      "deliver",
+      "restock",
+      "delete",
+    ])
       expect(isAllowedBackendRequest("POST", [...base, id, action])).toBe(true);
     expect(isAllowedBackendRequest("GET", [...base, id, "approve"])).toBe(false);
+    expect(isAllowedBackendRequest("DELETE", [...base, id, "delete"])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, id, "unknown"])).toBe(false);
     expect(isAllowedBackendRequest("GET", [...base, "not-a-uuid"])).toBe(false);
   });

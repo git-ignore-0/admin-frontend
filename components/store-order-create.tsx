@@ -3,11 +3,12 @@
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import { Alert, Box, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
-import { keepPreviousData, onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
   type FormEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -35,13 +36,17 @@ import { StoreOrderProductPicker } from "@/components/store-order-product-picker
 import { useToast } from "@/components/toast-provider";
 import { adminTodayIso, formatAdminDate } from "@/lib/admin-date";
 import {
+  getAdminStoreOrderFarmOptions,
+  storeOrderFarmOptionsKey,
   quoteAdminStoreOrder,
+  type StoreOrderFarmOptionsInput,
   type StoreOrderInitialStatus,
   type StoreOrderGuest,
   type StoreOrderQuote,
   type StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
 import {
+  apiErrorContext,
   isProtectedDataError,
   isUncertainMutationError,
   requestErrorMessage,
@@ -195,7 +200,7 @@ export function StoreOrderCreate({
   const lastFocusedAttempt = useRef(0);
   const feedback = useRef<HTMLDivElement>(null);
   const recipientHeading = useId();
-  function resetDraft() {
+  const resetDraft = useCallback(() => {
     scope.retire();
     quotingRef.current = false;
     setQuoting(false);
@@ -207,7 +212,14 @@ export function StoreOrderCreate({
     setPicker(false);
     setPreviousError(undefined);
     setRejectedGuestArea(undefined);
-  }
+  }, [scope]);
+  const denyAccess = useCallback(
+    (error: unknown) => {
+      resetDraft();
+      setQuoteError(error);
+    },
+    [resetDraft],
+  );
 
   const creation = useStoreOrderCreation({
     onConfirmed(id) {
@@ -219,6 +231,7 @@ export function StoreOrderCreate({
       setDraft(draft);
       setShowErrors(true);
       if (isUnsupportedAreaRejection(issue)) refreshRejectedArea(draft);
+      refreshRejectedFarmOptions(issue);
     },
     onAccessDenied: resetDraft,
   });
@@ -274,36 +287,72 @@ export function StoreOrderCreate({
   const submitLabel = c.createOrder;
   const activeReview =
     review && matchesReviewRequest(review, preview.input, shippingAreaKey) ? review : null;
-  // Farm suggestions depend on the full draft and its requested quantities.
-  const [suggestionKey] = useDebouncedValue(JSON.stringify(preview.suggestionInput), 400);
+  // Farms depend only on the Products and their quantities (today's batches).
+  const farmOptionsKey = JSON.stringify(preview.farmOptionsInput);
+  const [suggestionKey] = useDebouncedValue(farmOptionsKey, 400);
+  const suggestionInput = useMemo(
+    () =>
+      suggestionKey === farmOptionsKey
+        ? (JSON.parse(suggestionKey) as StoreOrderFarmOptionsInput | null)
+        : null,
+    [farmOptionsKey, suggestionKey],
+  );
+  const suggestionQueryKey = [...storeOrderFarmOptionsKey, today, suggestionKey] as const;
   const suggestionQuery = useQuery({
-    queryKey: ["store-order-create", "suggestion", suggestionKey],
-    enabled: preview.suggestionInput !== null && !locked && !activeReview,
+    queryKey: suggestionQueryKey,
+    enabled: !locked && !activeReview,
     retry: false,
     gcTime: 0,
-    placeholderData: keepPreviousData,
-    queryFn: ({ signal }) => quoteAdminStoreOrder(JSON.parse(suggestionKey), signal),
+    queryFn: suggestionInput
+      ? ({ signal }) => getAdminStoreOrderFarmOptions(suggestionInput, signal)
+      : skipToken,
   });
+  // A rejected source needs a fresh Farm list before review.
+  const recheckingFarmOptions =
+    suggestionQuery.fetchStatus !== "idle" &&
+    queryClient.getQueryState(suggestionQueryKey)?.isInvalidated;
+  const suggestionPending = Boolean(
+    preview.farmOptionsInput &&
+    (!suggestionInput || suggestionQuery.isPending || recheckingFarmOptions),
+  );
   const suggestion =
-    suggestionQuery.data && suggestionQuery.isSuccess && preview.suggestionInput
+    suggestionInput && suggestionQuery.isSuccess && !suggestionPending
       ? suggestionQuery.data
       : undefined;
-  useEffect(() => {
-    if (!suggestion || locked) return;
+  const suggestionIssue =
+    suggestionInput && !locked && suggestionQuery.isError ? suggestionQuery.error : undefined;
+  const farmSelectionBlocked =
+    Boolean(preview.farmOptionsInput && !suggestion) ||
+    draft.lines.some((line) => line.rejectedFarmId);
+  useLayoutEffect(() => {
+    if (isProtectedDataError(suggestionIssue)) denyAccess(suggestionIssue);
+  }, [denyAccess, suggestionIssue]);
+  useLayoutEffect(() => {
+    if (!suggestionInput || !suggestion || locked) return;
+    const quantities = new Map(
+      suggestionInput.lines.map((line) => [line.product_id, line.quantity]),
+    );
     setDraft((current) => {
       let changed = false;
       const lines = current.lines.map((line) => {
         const row = suggestion.lines.find((candidate) => candidate.product_id === line.product.id);
-        if (!row || current.status === "delivered") return line;
-        if (row.farms.some((farm) => farm.farm_id === line.farmId)) return line;
-        const farmId = row.suggested_farm_id ?? "";
-        if (farmId === line.farmId) return line;
+        const quantity = quantities.get(line.product.id);
+        if (!row || quantity === undefined || current.status === "delivered" || line.rejectedFarmId)
+          return line;
+        if (line.farmId) {
+          const selected = row.farms.find((farm) => farm.farm_id === line.farmId);
+          if (selected && selected.available_quantity >= quantity) return line;
+          changed = true;
+          return { ...line, farmId: "", rejectedFarmId: line.farmId };
+        }
+        const proposed = row.farms.find((farm) => farm.farm_id === row.suggested_farm_id);
+        if (!proposed || proposed.available_quantity < quantity) return line;
         changed = true;
-        return { ...line, farmId };
+        return { ...line, farmId: proposed.farm_id };
       });
       return changed ? { ...current, lines } : current;
     });
-  }, [suggestion, locked]);
+  }, [suggestion, suggestionInput, locked]);
   const guestAreaRejected =
     draft.buyerType === "guest" && rejectedGuestArea === guestAreaKey(draft.guest);
   const storageError = creation.storage.status === "blocked" ? creation.storage.issue : undefined;
@@ -313,6 +362,18 @@ export function StoreOrderCreate({
       setRejectedGuestArea(guestAreaKey(rejectedDraft.guest));
     }
     void guestAddress.query.refetch({ cancelRefetch: false });
+  }
+
+  function refreshRejectedFarmOptions(error: unknown) {
+    if (!(error instanceof Error) || isProtectedDataError(error)) return;
+    if (
+      error.message === "store_stock_changed" ||
+      error.message === "store_farm_invalid" ||
+      (error.message === "store_requote_required" &&
+        apiErrorContext<{ reason?: string }>(error)?.reason === "stock_changed")
+    ) {
+      void queryClient.invalidateQueries({ queryKey: storeOrderFarmOptionsKey });
+    }
   }
 
   async function revalidateGuestArea(guest: StoreOrderGuest) {
@@ -362,18 +423,17 @@ export function StoreOrderCreate({
   }
 
   function showQuoteError(error: unknown) {
+    if (isProtectedDataError(error)) return denyAccess(error);
     setQuoteError(error);
     setValidationAttempt((version) => version + 1);
     if (isUnsupportedAreaRejection(error)) refreshRejectedArea(draft);
-    if (isProtectedDataError(error)) {
-      setDraft(blankStoreOrderDraft<StoreProduct>());
-      setPicker(false);
-    }
+    refreshRejectedFarmOptions(error);
   }
 
   async function reviewOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!creation.canSubmit() || quotingRef.current || protectedError) return;
+    if (!creation.canSubmit() || quotingRef.current || protectedError || farmSelectionBlocked)
+      return;
     setShowErrors(true);
     setQuoteError(undefined);
     setPreviousError(undefined);
@@ -507,20 +567,28 @@ export function StoreOrderCreate({
   const problem: ClientApiError | undefined = issue instanceof Error ? issue : undefined;
   const issueCode = problem?.message ?? "";
   const validationError = problem ? { error: problem, draft } : previousError;
-  const backendErrors = keepUnchangedOrderErrors(
-    storeOrderCreateErrors(
-      validationError?.error,
-      validationError?.draft.lines.map(({ product }) => product) ?? [],
+  function readOrderErrors(error: ClientApiError | undefined, source: OrderDraft | undefined) {
+    return storeOrderCreateErrors(
+      error,
+      source?.lines.map(({ product }) => product) ?? [],
       copy.guestInvalid,
       (mode) => (mode === "weight" ? commerceWeightCopy(locale).quantityError : copy.quantityError),
       copy.moneyError,
       copy.productUnavailable,
       copy.stockChanged,
       copy.farmInvalid,
-    ),
+    );
+  }
+  const backendErrors = keepUnchangedOrderErrors(
+    readOrderErrors(validationError?.error, validationError?.draft),
     validationError?.draft,
     draft,
   );
+  const suggestionLineErrors = suggestionIssue ? readOrderErrors(suggestionIssue, draft).lines : {};
+  const lineErrors = { ...backendErrors.lines };
+  for (const [id, error] of Object.entries(suggestionLineErrors)) {
+    lineErrors[id] = { ...lineErrors[id], ...error };
+  }
   const feedbackStage =
     intent?.phase ?? (recovery ? "unknown" : issue != null ? issueCode || "failed" : "");
   useLayoutEffect(() => {
@@ -561,6 +629,10 @@ export function StoreOrderCreate({
     store_order_amount_out_of_range: copy.totalError,
     store_duplicate_product: copy.productsRequired,
   };
+  const suggestionError =
+    suggestionIssue && Object.keys(suggestionLineErrors).length === 0
+      ? (businessErrors[suggestionIssue.message] ?? requestErrorMessage(suggestionIssue, t))
+      : undefined;
   const guestErrors = { ...backendErrors.buyer };
   if (guestAreaRejected && guestAddress.ward) {
     guestErrors.ward_code ??= t.csaCustomers.shippingAreaUnsupported;
@@ -796,9 +868,19 @@ export function StoreOrderCreate({
                   lines={draft.lines}
                   preview={preview}
                   suggestion={suggestion}
-                  suggestionPending={suggestionQuery.isFetching}
+                  suggestionPending={suggestionPending}
+                  suggestionFeedback={
+                    suggestionError && (
+                      <RecoveryAlert
+                        message={suggestionError}
+                        retryLabel={t.common.retry}
+                        loading={suggestionQuery.isFetching}
+                        onRetry={() => void suggestionQuery.refetch({ cancelRefetch: false })}
+                      />
+                    )
+                  }
                   showErrors={showErrors}
-                  lineErrors={backendErrors.lines}
+                  lineErrors={lineErrors}
                   productsError={backendErrors.products ? copy.productsRequired : undefined}
                   disabled={locked}
                   onPicker={() => setPicker(true)}
@@ -858,6 +940,7 @@ export function StoreOrderCreate({
                 loading={quoting || busy}
                 disabled={
                   locked ||
+                  farmSelectionBlocked ||
                   creation.storage.status !== "ready" ||
                   (draft.buyerType === "user" &&
                     Boolean(draft.userId) &&

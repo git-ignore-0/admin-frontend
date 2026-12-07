@@ -66,6 +66,38 @@ it("reads Farm history with every filter in the query and checks each row", asyn
   }
 });
 
+it("reads deleted orders and deletion returns, and history from a Core without them", async () => {
+  const order = { id: farmId, reference_code: "DH1024", deleted: true };
+  const back = {
+    ...historyEntry,
+    id: historyEntry.id.replace("damaged", "return"),
+    type: "return",
+    quantity: 3,
+    reason: "",
+    order,
+  };
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...back, cause: "order_deleted" }, historyEntry],
+      meta: { page: 1, page_size: 30, total: 2 },
+    }),
+  );
+  const page = await listStockHistory({ page: 1 });
+  expect(page.data[0]).toMatchObject({ cause: "order_deleted", order: { deleted: true } });
+  // An older Core sends neither field.
+  expect(page.data[1]).toMatchObject({ cause: null, order: null });
+
+  for (const entry of [
+    { ...back, cause: "other" },
+    { ...back, order: { ...order, deleted: "yes" } },
+  ]) {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ data: [entry], meta: { page: 1, page_size: 30, total: 1 } }),
+    );
+    await expect(listStockHistory({ page: 1 })).rejects.toThrow("invalid_response");
+  }
+});
+
 it("reads the history of every Farm and product without a scope", async () => {
   fetchMock.mockResolvedValueOnce(
     Response.json({ data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } }),

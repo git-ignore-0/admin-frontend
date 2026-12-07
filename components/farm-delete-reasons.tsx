@@ -1,11 +1,12 @@
 "use client";
 
-import { Anchor, List } from "@mantine/core";
+import { Anchor, List, Text } from "@mantine/core";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { LockReasonList } from "@/components/lock-disclosure";
 import { farmsCopy } from "@/lib/farms-copy";
+import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import { stockProductHref } from "@/lib/stock-ledger-navigation";
 import type { FarmDeleteReason } from "@/lib/types";
 
@@ -39,9 +40,16 @@ export function FarmDeleteReasons({
           <List.Item key={reason.code}>
             {c.deleteReasons[reason.code]}
             {" · "}
-            <Anchor component={AdminNavigationLink} href={href} size="sm">
-              {label}
-            </Anchor>
+            {"deleted" in reason && reason.deleted ? (
+              // A deleted order still blocks, as stock history, but cannot be opened.
+              <Text component="span" size="sm">
+                {stockLedgerCopy(locale).deletedOrder.replace("{code}", label)}
+              </Text>
+            ) : (
+              <Anchor component={AdminNavigationLink} href={href} size="sm">
+                {label}
+              </Anchor>
+            )}
           </List.Item>
         );
       })}

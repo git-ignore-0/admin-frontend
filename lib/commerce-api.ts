@@ -277,7 +277,8 @@ function requireStoreProductDetail(
         !lockReasonCodes.has(reason.code) ||
         [reason.id, reason.farm_id, reason.label, reason.farm_name_vi, reason.farm_name_en].some(
           (value) => value != null && typeof value !== "string",
-        )
+        ) ||
+        (reason.deleted != null && typeof reason.deleted !== "boolean")
       )
         throw invalidApiResponse();
     });

@@ -158,20 +158,33 @@ describe("recorded order input", () => {
     });
   });
 
-  it("asks only for what the Backend needs to suggest prices, Farms and the fee", () => {
+  it("asks for Farms with only the Products and quantities", () => {
     const result = validateStoreOrderDraft(
-      draft({ shippingFee: "", lines: [{ product, quantity: "2", unitPrice: "", farmId: "" }] }),
+      draft({
+        userId: null,
+        deliveryDate: "",
+        shippingFee: "",
+        lines: [{ product, quantity: "2", unitPrice: "", farmId: "" }],
+      }),
       "vi",
       now,
     );
     expect(result.input).toBeNull();
-    expect(result.suggestionInput).toMatchObject({
-      kind: "recorded",
+    expect(result.farmOptionsInput).toEqual({
+      locale: "vi",
       lines: [{ product_id: product.id, quantity: 2 }],
     });
-    expect(result.suggestionInput).not.toHaveProperty("shipping_fee_vnd");
-    expect(result.suggestionInput?.lines[0]).not.toHaveProperty("unit_price_vnd");
-    expect(result.suggestionInput?.lines[0]).not.toHaveProperty("farm_id");
+  });
+
+  it("asks for no Farm for a delivered order or an unreadable quantity", () => {
+    const lines = [{ product, quantity: "2", unitPrice: "", farmId: "" }];
+    expect(
+      validateStoreOrderDraft(draft({ status: "delivered", lines }), "vi", now).farmOptionsInput,
+    ).toBeNull();
+    expect(
+      validateStoreOrderDraft(draft({ lines: [{ ...lines[0], quantity: "" }] }), "vi", now)
+        .farmOptionsInput,
+    ).toBeNull();
   });
 
   it("requires a Farm for a waiting order only", () => {
@@ -272,7 +285,6 @@ describe("buyer, prices and totals", () => {
     (guestPhoneEntry) => {
       const result = validateStoreOrderDraft(draft({ guestPhoneEntry }), "vi", now);
       expect(result.input).toBeNull();
-      expect(result.suggestionInput).toBeNull();
       expect(result.errors.guest.phone_number).toBe("invalid");
     },
   );

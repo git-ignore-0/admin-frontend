@@ -64,6 +64,7 @@ admin/csa-purchase-requests/{request}/payments/{sequence}/confirm	POST	no
 admin/csa-purchase-requests/{request}/payments/{sequence}/reject	POST	no
 admin/store-orders	GET,POST	no
 admin/store-orders/quote	POST	no
+admin/store-orders/farm-options	POST	no
 admin/store-orders/close-creation	POST	no
 admin/store-orders/{order}	GET	no
 admin/store-orders/{order}/approve	POST	no
@@ -73,6 +74,7 @@ admin/store-orders/{order}/close-refund-request	POST	no
 admin/store-orders/{order}/refund	POST	no
 admin/store-orders/{order}/deliver	POST	no
 admin/store-orders/{order}/restock	POST	no
+admin/store-orders/{order}/delete	POST	no
 admin/dashboard	GET	no
 admin/site-settings	GET,PATCH	no
 admin/membership-payment-settings	GET,PATCH	no

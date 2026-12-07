@@ -49,6 +49,8 @@ export type ProductLockReason = {
   farm_name_vi?: string;
   farm_name_en?: string;
   label?: string;
+  /** For an order reason: a deleted order still blocks but cannot be opened. */
+  deleted?: boolean;
 };
 
 type ProductCapability = { allowed: boolean; reasons: ProductLockReason[] };
@@ -650,7 +652,13 @@ export type FarmDeleteReason =
       name_vi: string;
       name_en: string;
     }
-  | { code: "store_order" | "farm_supply_request"; id: string; label: string }
+  | {
+      code: "store_order" | "farm_supply_request";
+      id: string;
+      label: string;
+      /** A deleted order still blocks, as stock history, but cannot be opened. */
+      deleted?: boolean;
+    }
   /** Deleting would take stock that orders or CSA selections still hold. */
   | { code: "stock_reserved" };
 

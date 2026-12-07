@@ -7,6 +7,7 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { LockDisclosure, LockReasonList } from "@/components/lock-disclosure";
 import { Status } from "@/components/nfv-controls";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
+import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import type { ProductLockReason, ProductStatus } from "@/lib/types";
 
 export function ProductLifecycleStatus({ status }: { status: ProductStatus }) {
@@ -66,8 +67,12 @@ export function ProductLockReasons({ reasons }: { reasons: ProductLockReason[] }
           locale === "vi"
             ? reason.farm_name_vi || reason.farm_name_en
             : reason.farm_name_en || reason.farm_name_vi;
-        const reference = (farm ? farmName : reason.label) || id;
-        const href = id && UUID_PATH_SEGMENT.test(id) ? `${path}/${id}` : null;
+        const label = (farm ? farmName : reason.label) || id;
+        // A deleted order still blocks, as stock history, but cannot be opened.
+        const deleted = order && reason.deleted === true;
+        const reference =
+          deleted && label ? stockLedgerCopy(locale).deletedOrder.replace("{code}", label) : label;
+        const href = !deleted && id && UUID_PATH_SEGMENT.test(id) ? `${path}/${id}` : null;
         return (
           <List.Item key={reason.code}>
             {copy.productLockReasons[reason.code]}

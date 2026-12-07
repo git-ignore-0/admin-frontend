@@ -42,10 +42,16 @@ export type StockHistoryEntry = {
     unit_label_vi: string;
     unit_label_en: string;
   };
-  order: { id: string; reference_code: string } | null;
+  /** `deleted`: an Admin deleted the order; it can no longer be opened. */
+  order: { id: string; reference_code: string; deleted: boolean } | null;
   reason: string;
+  /** Why a sale or return happened when not by the plain order flow. */
+  cause: StockHistoryCause | null;
   actor: { id: string; name: string } | null;
 };
+
+export const stockHistoryCauses = ["order_deleted"] as const;
+export type StockHistoryCause = (typeof stockHistoryCauses)[number];
 
 const stockLedgerNumbers = [
   "opening",
@@ -233,7 +239,19 @@ function requireHistoryEntry(entry: StockHistoryEntry, filter: StockHistoryFilte
     !isCommerceSaleMode(batch.sale_mode) ||
     !text(batch.unit_label_vi) ||
     !text(batch.unit_label_en) ||
-    !(order === null || (isApiObject(order) && uuid(order.id) && text(order.reference_code))) ||
+    !(
+      order === null ||
+      (isApiObject(order) &&
+        uuid(order.id) &&
+        text(order.reference_code) &&
+        (order.deleted === undefined || typeof order.deleted === "boolean"))
+    ) ||
+    // An older Core sends neither `deleted` nor `cause`.
+    !(
+      value.cause === undefined ||
+      value.cause === null ||
+      stockHistoryCauses.includes(value.cause as StockHistoryCause)
+    ) ||
     !text(value.reason, true) ||
     !(actor === null || (isApiObject(actor) && uuid(actor.id) && text(actor.name, true)))
   )
@@ -258,7 +276,14 @@ export function listStockHistory(filter: StockHistoryFilter, signal?: AbortSigna
       filter.page,
     );
     if (page.meta.page_size !== HISTORY_PAGE_SIZE) throw invalidApiResponse();
-    return page;
+    return {
+      ...page,
+      data: page.data.map((entry) => ({
+        ...entry,
+        cause: entry.cause ?? null,
+        order: entry.order && { ...entry.order, deleted: entry.order.deleted ?? false },
+      })),
+    };
   });
 }
 
