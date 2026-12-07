@@ -27,7 +27,7 @@ import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, type FilterOptions } from "@/components/list-toolbar";
 import { FormField } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { RecordDetailField } from "@/components/record-detail-fields";
@@ -116,6 +116,8 @@ type Props<P extends FarmSupplyProduct> = {
   onRetry?: () => void;
   search: string;
   onSearch: (value: string) => void;
+  /** Extra filters, such as category, beside the search. */
+  filterPopover?: FilterOptions;
   pagination?: { page: number; pageSize: number; total: number; onChange: (page: number) => void };
   locked?: boolean;
   cancelDisabled?: boolean;
@@ -145,6 +147,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
   onRetry,
   search,
   onSearch,
+  filterPopover,
   pagination,
   locked = false,
   cancelDisabled = false,
@@ -459,6 +462,7 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
             </Paper>
             <ListToolbar
               growSearch
+              filterPopover={filterPopover}
               refresh={
                 onRetry && {
                   label: c.refresh,
@@ -487,7 +491,11 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
                   embedded
                   loadingPlaceholder={table}
                   empty={emptyLabel ?? c.empty}
-                  noResults={search ? (noResultsLabel ?? c.noResults) : undefined}
+                  noResults={
+                    search || filterPopover?.activeCount
+                      ? (noResultsLabel ?? c.noResults)
+                      : undefined
+                  }
                   loading={initialLoading}
                   loadingLabel={f.loadingSupply}
                   hasData={Boolean(products)}

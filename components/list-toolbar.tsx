@@ -45,7 +45,9 @@ type SearchOptions = {
   | { appliedValue: string; formatAppliedValue: (value: string) => string }
 );
 
-type FilterOptions = {
+export type ListFilterOptions = FilterOptions;
+
+export type FilterOptions = {
   label: string;
   title?: string;
   activeCount?: number;

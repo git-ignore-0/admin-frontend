@@ -619,6 +619,7 @@ describe("admin sidebar navigation", () => {
       "/store-catalog/products",
       "/store-catalog/categories",
       "/farms",
+      "/stock",
       "/farm-supply-requests",
       "/csa-rounds",
       "/csa-purchase-requests",
@@ -639,7 +640,7 @@ describe("admin sidebar navigation", () => {
     expect(new Set(routes).size).toBe(routes.length);
     expect(
       sections.find((section) => section.key === "farms")?.items.map((item) => item.label),
-    ).toEqual(["Farm list", "Supply requests"]);
+    ).toEqual(["Farm list", "Stock", "Supply requests"]);
     expect(sections.map((section) => section.key)).toEqual([
       "overview",
       "store",

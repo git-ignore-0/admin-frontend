@@ -73,6 +73,7 @@ describe("Farmer proxy boundary", () => {
   it.each([
     [["farm"], ""],
     [["products"], "?search=Tomato&page=2"],
+    [["products"], `?category_id=${id}&page=1`],
     [["supply-requests"], "?page=2"],
     [["supply-requests", id], ""],
   ])("forwards allowed GET %j without Admin credentials", async (path, query) => {
@@ -94,6 +95,23 @@ describe("Farmer proxy boundary", () => {
     expect(options.cache).toBe("no-store");
   });
 
+  it("reads the public category tree for the picker without forwarding the Farm token", async () => {
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", fetcher);
+    const response = await route("GET", ["categories"], "?locale=vi", {
+      headers: { "X-NFV-Commerce-Contract": "2" },
+    });
+    expect(response.status).toBe(200);
+    const [target, options] = fetcher.mock.calls[0];
+    expect(String(target)).toBe(
+      "https://auth.example.test/api/v1/public/store-categories?locale=vi",
+    );
+    expect(Object.fromEntries(new Headers(options.headers))).toEqual({
+      accept: "application/json",
+      "x-nfv-commerce-contract": "2",
+    });
+  });
+
   it.each([
     ["GET", ["../admin", "farms"], "", 404],
     ["GET", ["supply-requests", "not-a-uuid"], "", 404],
@@ -105,6 +123,11 @@ describe("Farmer proxy boundary", () => {
     ["GET", ["products"], "?page=10001", 400],
     ["GET", ["products"], "?search=" + "x".repeat(201), 400],
     ["GET", ["supply-requests"], "?farm_id=" + id, 400],
+    ["GET", ["products"], "?category_id=not-a-uuid", 400],
+    ["GET", ["supply-requests"], "?category_id=" + id, 400],
+    ["GET", ["categories"], "?locale=fr", 400],
+    ["GET", ["categories"], "?search=x", 400],
+    ["POST", ["categories"], "", 404],
     ["GET", ["supply-requests", id], "?edit=1", 400],
     ["POST", ["supply-requests"], "?search=x", 400],
   ])("rejects %s %j %s at the boundary", async (method, path, query, status) => {

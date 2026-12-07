@@ -115,7 +115,8 @@ export function FarmBatchDialog({
             saleMode={batch.sale_mode}
             unitSize={batch.unit_size}
             unitLabel={locale === "vi" ? batch.unit_label_vi : batch.unit_label_en}
-            startDisabled={batch.status === "active"}
+            // Core dates sales and write-offs from the selling start, so it stays put.
+            startDisabled={batch.status === "active" || Boolean(batch.written_off_quantity)}
             disabled={disabled}
             limits={limits}
             onChange={(value) => {

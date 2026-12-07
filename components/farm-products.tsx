@@ -1,7 +1,20 @@
 "use client";
 
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
-import { Box, Button, Checkbox, Divider, Group, Stack, Table, Text } from "@mantine/core";
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Checkbox,
+  Divider,
+  Group,
+  Menu,
+  Stack,
+  Table,
+  Text,
+  VisuallyHidden,
+} from "@mantine/core";
+import { IconDots } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -11,6 +24,7 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { FarmProductBulkRemoveDialog } from "@/components/farm-product-bulk-remove-dialog";
 import { FarmProductPicker } from "@/components/farm-product-picker";
+import { FarmSourceDeleteDialog } from "@/components/farm-source-delete-dialog";
 import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
@@ -35,13 +49,14 @@ import { farmProductCategoriesQuery } from "@/lib/farm-supply-query";
 import { listFarmProducts } from "@/lib/farms-api";
 import { farmsCopy } from "@/lib/farms-copy";
 import { formatDecimalInput } from "@/lib/numeric-input";
+import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
+import { stockListHref, stockProductHref } from "@/lib/stock-ledger-navigation";
 import type { Farm, FarmProduct } from "@/lib/types";
 import { useFarmProductBulkRemove } from "@/lib/use-farm-product-bulk-remove";
 import { useFarmProductLinkWrite } from "@/lib/use-farm-product-link-write";
 
 type Props = {
   farm: Farm;
-  canAddSupply?: boolean;
   onRefreshFarm?: () => void | Promise<void>;
   isTabActive?: boolean;
   onAccessLost?: (cause: unknown) => void;
@@ -53,15 +68,10 @@ function sameSource(a: FarmProduct, b: FarmProduct) {
   return a.id === b.id && a.product_id === b.product_id && a.version === b.version;
 }
 
-export function FarmProducts({
-  farm,
-  canAddSupply,
-  onRefreshFarm,
-  isTabActive = true,
-  onAccessLost,
-}: Props) {
+export function FarmProducts({ farm, onRefreshFarm, isTabActive = true, onAccessLost }: Props) {
   const { locale, t } = useAdminI18n();
   const c = farmsCopy(locale);
+  const s = stockLedgerCopy(locale);
   const quantity = new Intl.NumberFormat(locale);
   const toast = useToast();
   const router = useRouter();
@@ -77,9 +87,10 @@ export function FarmProducts({
   const [selection, setSelection] = useState<RemovalSelection>();
   const [confirmation, setConfirmation] = useState<RemovalSelection>();
   const [dismissedIntent, setDismissedIntent] = useState<string>();
+  const [deleting, setDeleting] = useState<FarmProduct>();
   const addButton = useRef<HTMLButtonElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
-  const linkWrite = useFarmProductLinkWrite(farm.id, undefined, onAccessLost);
+  const linkWrite = useFarmProductLinkWrite(farm.id, onAccessLost);
   const pickerOpen = isTabActive && (addOpen ?? linkWrite.unresolved);
   const readsEnabled = isTabActive && !access.error && currentSession();
   const query = useQuery({
@@ -183,6 +194,11 @@ export function FarmProducts({
     }
   }
 
+  function removeOne(row: FarmProduct) {
+    if (removeWrite.unresolved || removeWrite.failure) setDismissedIntent(undefined);
+    else if (!selectionLocked) setConfirmation({ scope, products: [row] });
+  }
+
   function closeRemoval() {
     if (removeWrite.pending) return;
     if (intentKey) setDismissedIntent(intentKey);
@@ -196,7 +212,7 @@ export function FarmProducts({
   const table = (
     <Table.ScrollContainer
       type="native"
-      minWidth={520}
+      minWidth={560}
       role="region"
       aria-label={c.productsAndSupply}
       aria-hidden={initialLoading || undefined}
@@ -218,12 +234,15 @@ export function FarmProducts({
             </Table.Th>
             <Table.Th scope="col">{c.productColumn}</Table.Th>
             <Table.Th scope="col">{c.saleUnit}</Table.Th>
-            <Table.Th scope="col">{c.currentStock}</Table.Th>
+            <Table.Th scope="col">{c.sellableStock}</Table.Th>
+            <Table.Th scope="col" w={52}>
+              <VisuallyHidden>{c.moreActions}</VisuallyHidden>
+            </Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {initialLoading ? (
-            <TableSkeletonRows columns={4} height={48} />
+            <TableSkeletonRows columns={5} height={48} />
           ) : (
             rows.map((row) => {
               const name = locale === "vi" ? row.name_vi : row.name_en;
@@ -250,7 +269,10 @@ export function FarmProducts({
                       <Stack gap={4} miw={0} style={{ overflowWrap: "anywhere" }}>
                         <DataListRecordLink
                           component={AdminNavigationLink}
-                          href={farmHref(params, { id: farm.id, productId: row.product_id })}
+                          href={stockProductHref(row.product_id, {
+                            tab: "batches",
+                            farmId: farm.id,
+                          })}
                         >
                           {name}
                         </DataListRecordLink>
@@ -268,9 +290,32 @@ export function FarmProducts({
                     {locale === "vi" ? row.unit_label_vi : row.unit_label_en}
                   </Table.Td>
                   <Table.Td>
-                    {row.sale_mode === "weight"
-                      ? formatCommerceQuantity(row.available_quantity, row.sale_mode, locale)
-                      : quantity.format(row.available_quantity)}
+                    {row.sellable_quantity === undefined
+                      ? "—"
+                      : row.sale_mode === "weight"
+                        ? formatCommerceQuantity(row.sellable_quantity, row.sale_mode, locale)
+                        : quantity.format(row.sellable_quantity)}
+                  </Table.Td>
+                  <Table.Td>
+                    <Menu position="bottom-end" returnFocus>
+                      <Menu.Target>
+                        <ActionIcon
+                          variant="subtle"
+                          color="gray"
+                          aria-label={c.productMoreActions.replace("{name}", name)}
+                        >
+                          <IconDots size={18} aria-hidden />
+                        </ActionIcon>
+                      </Menu.Target>
+                      <Menu.Dropdown>
+                        <Menu.Item disabled={selectionLocked} onClick={() => removeOne(row)}>
+                          {c.removeLink}
+                        </Menu.Item>
+                        <Menu.Item color="danger" onClick={() => setDeleting(row)}>
+                          {c.deleteSource}
+                        </Menu.Item>
+                      </Menu.Dropdown>
+                    </Menu>
                   </Table.Td>
                 </Table.Tr>
               );
@@ -361,19 +406,13 @@ export function FarmProducts({
                 ? `${c.removeProducts} (${quantity.format(selected.length)})`
                 : c.removeProducts}
             </Button>
-            {canAddSupply &&
-            !removeWrite.unresolved &&
-            !linkWrite.blocked &&
-            !linkWrite.unresolved ? (
-              <Button
-                component={AdminNavigationLink}
-                href={farmHref(params, { id: farm.id, bulk: true })}
-              >
-                {c.addSupply}
-              </Button>
-            ) : (
-              <Button disabled>{c.addSupply}</Button>
-            )}
+            <Button
+              component={AdminNavigationLink}
+              variant="default"
+              href={stockListHref({ farmId: farm.id })}
+            >
+              {s.viewStock}
+            </Button>
           </Group>
         }
       />
@@ -429,6 +468,16 @@ export function FarmProducts({
           categoriesQuery={categoriesQuery}
           onAccessLost={onAccessLost}
           onClose={() => setAddOpen(false)}
+          returnFocusRef={addButton}
+        />
+      )}
+      {isTabActive && deleting && (
+        <FarmSourceDeleteDialog
+          farmId={farm.id}
+          productId={deleting.product_id}
+          name={locale === "vi" ? deleting.name_vi : deleting.name_en}
+          onClose={() => setDeleting(undefined)}
+          onAccessLost={onAccessLost}
           returnFocusRef={addButton}
         />
       )}

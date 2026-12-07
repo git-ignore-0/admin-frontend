@@ -52,6 +52,8 @@ import { formatDecimalInput } from "@/lib/numeric-input";
 import { descriptionDocument, descriptionText } from "@/lib/store-product-description";
 import { storeProductHref } from "@/lib/store-product-navigation";
 import type { StoreProductDetail as ProductDetail } from "@/lib/types";
+import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
+import { stockProductHref } from "@/lib/stock-ledger-navigation";
 
 export function StoreProductDetail({ productId }: { productId: string }) {
   return <ProductDetailContent key={productId} productId={productId} />;
@@ -440,6 +442,13 @@ function ProductDetailContent({ productId }: { productId: string }) {
                     onClick={() => setDialog("transition")}
                   >
                     {transitionLabel}
+                  </Button>
+                  <Button
+                    component={AdminNavigationLink}
+                    href={stockProductHref(item.id)}
+                    variant="default"
+                  >
+                    {stockLedgerCopy(locale).viewStock}
                   </Button>
                   {item.capabilities.delete.allowed && (
                     <Menu position="bottom-end" shadow="sm">

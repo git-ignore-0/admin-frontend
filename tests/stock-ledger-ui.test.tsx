@@ -1,0 +1,605 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { AdminI18nProvider } from "@/components/admin-i18n-provider";
+import { AdminQueryProvider } from "@/components/admin-query-provider";
+import { StockFarmSelect } from "@/components/stock-farm-select";
+import { StockList } from "@/components/stock-list";
+import { StockProductDetail } from "@/components/stock-product-detail";
+import { ToastProvider } from "@/components/toast-provider";
+import {
+  farm,
+  farmId,
+  historyEntry,
+  ledgerMeta,
+  ledgerRow,
+  unit,
+  numbers,
+  product,
+  productId,
+} from "@/tests/stock-ledger-fixtures";
+
+const push = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: push, refresh: vi.fn() }),
+  useSearchParams: () => useSyncExternalStore(subscribe, () => search),
+  usePathname: () => "/",
+}));
+let search = new URLSearchParams();
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+const fetchMock = vi.fn();
+vi.stubGlobal("fetch", fetchMock);
+
+const fullFarm = {
+  ...farm,
+  location_vi: "Đà Lạt",
+  location_en: "Da Lat",
+  contact_phone: "",
+  description_vi: "",
+  description_en: "",
+  image: null,
+  photos: [],
+  is_active: true,
+  in_stock_product_count: 1,
+  out_of_stock_product_count: 0,
+  capabilities: { delete: { allowed: true, reasons: [] } },
+  version: 1,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+};
+
+function respond(routes: Record<string, unknown>) {
+  fetchMock.mockImplementation(async (url: string) => {
+    const path = new URL(url, "https://admin.test").pathname.replace("/api/backend/", "");
+    return path in routes
+      ? Response.json(routes[path])
+      : Response.json({ errors: [{ code: "not_found" }] }, { status: 404 });
+  });
+}
+
+/** The default period while the clock reads 5 December 2026. */
+const monthPeriod = "from=2026-12-01&to=2026-12-31";
+
+const paths = () =>
+  fetchMock.mock.calls.map(([url]) => new URL(url, "https://admin.test").pathname);
+
+function view(node: React.ReactNode) {
+  return render(
+    <AdminI18nProvider initialLocale="vi">
+      <ToastProvider>
+        <AdminQueryProvider>{node}</AdminQueryProvider>
+      </ToastProvider>
+    </AdminI18nProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-05T03:00:00Z"));
+  search = new URLSearchParams();
+  push.mockReset();
+  fetchMock.mockReset();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it("orders the stock list like the formula and keeps the Farm filter in every link", async () => {
+  search = new URLSearchParams(`search=xanh&farm=${farmId}`);
+  respond({
+    "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
+    [`admin/farms/${farmId}`]: { data: fullFarm },
+  });
+  view(<StockList />);
+
+  expect(await screen.findByText("1 sản phẩm bỏ đi từ 15%")).toBeVisible();
+  const table = within(screen.getByRole("table", { name: "Bảng nhập – xuất – tồn" }));
+  expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+    "Sản phẩm",
+    "Đầu kỳ",
+    "+ Nhập",
+    "− Bán",
+    "+ Hoàn",
+    "− Hết hạn",
+    "− Hủy lô",
+    "− Hỏng, mất",
+    "= Cuối kỳ",
+    "% bỏ đi",
+  ]);
+  const product = `/stock/products/${productId}`;
+  const period = "from=2026-12-01&to=2026-12-31";
+  expect(table.getByRole("link", { name: "Cải ngọt" })).toHaveAttribute(
+    "href",
+    `${product}?${period}&farm=${farmId}`,
+  );
+  expect(table.getByRole("link", { name: "1, xem lịch sử hỏng, mất: Cải ngọt" })).toHaveAttribute(
+    "href",
+    `${product}?tab=history&${period}&farm=${farmId}&type=damaged%2Clost`,
+  );
+  expect(table.queryByRole("link", { name: /hủy lô/u })).toBeNull();
+  expect(table.getByText("40%")).toBeVisible();
+  expect(
+    new URL(fetchMock.mock.calls[0][0], "https://admin.test").searchParams.get("farm_id"),
+  ).toBe(farmId);
+
+  expect(await screen.findByRole("link", { name: "Nhập hàng cho Trang trại A" })).toHaveAttribute(
+    "href",
+    `/stock/receipts/new?farm=${farmId}`,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Bỏ lọc Trang trại: Trang trại A" }));
+  expect(push).toHaveBeenLastCalledWith("/stock?search=xanh", { scroll: false });
+  fireEvent.click(screen.getByRole("radio", { name: "Tháng trước" }));
+  expect(push).toHaveBeenLastCalledWith(
+    `/stock?search=xanh&farm=${farmId}&from=2026-11-01&to=2026-11-30`,
+    { scroll: false },
+  );
+  // One ledger page and one Farm label; no batch or source reads for list rows.
+  expect(paths()).toEqual([
+    "/api/backend/admin/stock-ledger",
+    `/api/backend/admin/farms/${farmId}`,
+  ]);
+});
+
+it("shows history filters as removable badges named from the rows", async () => {
+  search = new URLSearchParams(`tab=history&from=2026-12-01&to=2026-12-31&type=damaged,lost`);
+  respond({
+    "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
+  });
+  view(<StockList />);
+
+  expect(await screen.findByText("Dập")).toBeVisible();
+  expect(screen.getByText("−3")).toBeVisible();
+  const query = new URL(fetchMock.mock.calls[0][0], "https://admin.test").searchParams;
+  expect(Object.fromEntries(query)).toMatchObject({
+    type: "damaged,lost",
+    start: "2026-12-01",
+    end: "2026-12-31",
+  });
+  expect(query.has("farm_id")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Bỏ lọc Hư hỏng, Thất thoát" }));
+  expect(push).toHaveBeenLastCalledWith("/stock?tab=history&from=2026-12-01&to=2026-12-31", {
+    scroll: false,
+  });
+});
+
+const farmB = {
+  id: "44444444-4444-4444-8444-444444444444",
+  name_vi: "Trang trại B",
+  name_en: "Farm B",
+};
+const farmRows = {
+  "admin/stock-ledger": {
+    data: [
+      { ...ledgerRow, product: undefined, farm },
+      { ...ledgerRow, product: undefined, farm: farmB, closing: 0 },
+    ],
+    meta: {
+      ...ledgerMeta,
+      total: 2,
+      summary: { product, totals: [{ unit, ...numbers, damaged: 1, lost: 2 }] },
+    },
+  },
+};
+
+it("opens the batches tab on the first Farm and receives stock for it", async () => {
+  search = new URLSearchParams("tab=batches");
+  respond(farmRows);
+  view(<StockProductDetail productId={productId} />);
+
+  expect(await screen.findByRole("heading", { name: "Cải ngọt" })).toBeVisible();
+  expect(screen.getByText(/Có thể bán 10 · Đang giữ cho đơn 0/u)).toBeVisible();
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "Tổng quan",
+    "Lịch sử kho",
+    "Lô hàng",
+  ]);
+  const picker = screen.getByRole("combobox", { name: "Trại cung cấp" });
+  await waitFor(() => expect(picker).toHaveValue("Trang trại A · còn 5"));
+  expect(screen.getByRole("link", { name: "Nhập hàng cho Trang trại A" })).toHaveAttribute(
+    "href",
+    `/stock/receipts/new?farm=${farmId}&product=${productId}&${monthPeriod}`,
+  );
+  // The Farm comes from the ledger, so only its batches are read on top.
+  await waitFor(() =>
+    expect(paths()).toContain(`/api/backend/admin/farms/${farmId}/products/${productId}`),
+  );
+  expect(paths()).not.toContain(`/api/backend/admin/farms/${farmId}`);
+  expect(push).not.toHaveBeenCalled();
+
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("option", { name: /^Trang trại B/u }));
+  expect(push).toHaveBeenLastCalledWith(
+    `/stock/products/${productId}?tab=batches&farm=${farmB.id}`,
+    { scroll: false },
+  );
+});
+
+it("rounds a waste rate down so it never shows as the high-waste threshold", async () => {
+  respond({
+    "admin/stock-ledger": {
+      data: [{ ...ledgerRow, waste_rate: 0.1499 }],
+      meta: { ...ledgerMeta, summary: { high_waste: 0 } },
+    },
+  });
+  view(<StockList />);
+
+  const table = within(await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" }));
+  expect(table.getByText("14,9%")).toBeVisible();
+  expect(table.queryByText("15%")).toBeNull();
+});
+
+it("keeps the Farm totals in the ledger tab and opens a Farm's batches from its row", async () => {
+  respond(farmRows);
+  view(<StockProductDetail productId={productId} />);
+
+  const total = within((await screen.findByRole("rowheader", { name: "Tổng" })).closest("tr")!);
+  const base = `/stock/products/${productId}?tab=history&from=2026-12-01&to=2026-12-31`;
+  expect(total.getByRole("link", { name: "3, xem lịch sử hỏng, mất: Tổng" })).toHaveAttribute(
+    "href",
+    `${base}&type=damaged%2Clost`,
+  );
+  expect(total.getByText("53,3%")).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "1, xem lịch sử hỏng, mất: Trang trại A" }),
+  ).toHaveAttribute("href", `${base}&farm=${farmId}&type=damaged%2Clost`);
+  expect(screen.getByRole("link", { name: "Trang trại A" })).toHaveAttribute(
+    "href",
+    `/stock/products/${productId}?tab=batches&farm=${farmId}`,
+  );
+  expect(screen.queryByRole("link", { name: /^Nhập hàng/u })).not.toBeInTheDocument();
+  expect(paths()).toEqual(["/api/backend/admin/stock-ledger"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  fireEvent.click(await screen.findByRole("combobox", { name: "Trang trại" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Trang trại B" }));
+  expect(push).toHaveBeenLastCalledWith(`/stock/products/${productId}?farm=${farmB.id}`, {
+    scroll: false,
+  });
+});
+
+it("heads the product with its whole stock and flags units not yet closed", async () => {
+  const [row] = farmRows["admin/stock-ledger"].data;
+  respond({
+    "admin/stock-ledger": {
+      data: [{ ...row, unclosed: 2 }],
+      meta: {
+        ...ledgerMeta,
+        summary: {
+          product,
+          totals: [{ unit, ...numbers, unclosed: 2 }],
+          // Other Farms and an order hold not placed at a Farm count too.
+          stock: { reserved: 4, sellable: 9 },
+        },
+      },
+    },
+  });
+  view(<StockProductDetail productId={productId} />);
+
+  expect(await screen.findByText(/Có thể bán 9 · Đang giữ cho đơn 4/u)).toBeVisible();
+  const note = "2 còn trong lô đã đóng, chưa được ghi giảm. Lệnh đóng lô hằng đêm sẽ chốt số này.";
+  expect(screen.getAllByRole("img", { name: note })).toHaveLength(2);
+});
+
+it("keeps stock of an earlier unit on its own row and total", async () => {
+  // The product was sold by weight before; that Farm still has a row for it.
+  const kg = { sale_mode: "weight", unit_size: "1.000", unit_label_vi: "kg", unit_label_en: "kg" };
+  const earlier = { ...numbers, received: 2000, sold: 0, expired: 0, damaged: 0, closing: 0 };
+  search = new URLSearchParams("tab=batches");
+  respond({
+    "admin/stock-ledger": {
+      data: [
+        { ...ledgerRow, product: undefined, farm },
+        { ...ledgerRow, ...earlier, unit: kg, product: undefined, farm, sellable: 0 },
+      ],
+      meta: {
+        ...ledgerMeta,
+        total: 2,
+        summary: {
+          product,
+          totals: [
+            { unit, ...numbers },
+            { unit: kg, ...earlier },
+          ],
+        },
+      },
+    },
+  });
+  view(<StockProductDetail productId={productId} />);
+
+  expect(await screen.findByRole("heading", { name: "Cải ngọt" })).toBeVisible();
+  // One Farm in the picker, with the stock of its current unit.
+  const picker = screen.getByRole("combobox", { name: "Trại cung cấp" });
+  await waitFor(() => expect(picker).toHaveValue("Trang trại A · còn 5"));
+  fireEvent.click(picker);
+  expect(await screen.findAllByRole("option", { name: /^Trang trại A/u })).toHaveLength(1);
+
+  search = new URLSearchParams();
+  cleanup();
+  view(<StockProductDetail productId={productId} />);
+  expect(await screen.findByRole("rowheader", { name: "Tổng (bó)" })).toBeVisible();
+  const kgTotal = within(screen.getByRole("rowheader", { name: "Tổng (kg)" }).closest("tr")!);
+  expect(kgTotal.getByText("2 kg")).toBeVisible();
+  expect(screen.getByText("Đơn vị cũ: kg")).toBeVisible();
+});
+
+it("filters history by Farm, keeps the page period on tab change and drops the Farm", async () => {
+  search = new URLSearchParams(`tab=history&farm=${farmId}&from=2026-11-01&to=2026-11-30`);
+  respond({
+    ...farmRows,
+    "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
+  });
+  view(<StockProductDetail productId={productId} />);
+
+  expect(await screen.findByText("Dập")).toBeVisible();
+  const history = fetchMock.mock.calls
+    .map(([url]) => new URL(url, "https://admin.test"))
+    .find((url) => url.pathname.endsWith("stock-history"))!;
+  expect(history.searchParams.get("farm_id")).toBe(farmId);
+  expect(history.searchParams.get("start")).toBe("2026-11-01");
+  // One period picker above the tabs, shown as such rather than as a history badge.
+  expect(screen.getByRole("radio", { name: "Tháng trước" })).toBeChecked();
+  expect(screen.queryByRole("button", { name: /^Bỏ lọc 01\/11/u })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bộ lọc (1)" })).toBeVisible();
+  expect(await screen.findByText("Trang trại: Trang trại A")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Tổng quan" }));
+  expect(push).toHaveBeenLastCalledWith(
+    `/stock/products/${productId}?from=2026-11-01&to=2026-11-30`,
+    { scroll: false },
+  );
+});
+
+it("opens the Farm from the URL and names it on the receipt action", async () => {
+  search = new URLSearchParams(`tab=batches&farm=${farmB.id}`);
+  respond(farmRows);
+  view(<StockProductDetail productId={productId} />);
+
+  const picker = await screen.findByRole("combobox", { name: "Trại cung cấp" });
+  await waitFor(() => expect(picker).toHaveValue("Trang trại B · còn 5"));
+  expect(screen.getByRole("link", { name: "Nhập hàng cho Trang trại B" })).toHaveAttribute(
+    "href",
+    `/stock/receipts/new?farm=${farmB.id}&product=${productId}&${monthPeriod}`,
+  );
+  await waitFor(() =>
+    expect(paths()).toContain(`/api/backend/admin/farms/${farmB.id}/products/${productId}`),
+  );
+  expect(paths().filter((path) => path.endsWith("stock-ledger"))).toHaveLength(1);
+  expect(paths()).not.toContain(`/api/backend/admin/farms/${farmB.id}`);
+});
+
+it("keeps a Farm linked before its first batch in the picker after switching Farms", async () => {
+  const farmC = {
+    id: "55555555-5555-4555-8555-555555555555",
+    name_vi: "Trang trại C",
+    name_en: "Farm C",
+  };
+  // Farm C supplies the product but has no batch, so it has no ledger row.
+  search = new URLSearchParams(`tab=batches&farm=${farmId}`);
+  respond({
+    "admin/stock-ledger": {
+      ...farmRows["admin/stock-ledger"],
+      meta: {
+        ...farmRows["admin/stock-ledger"].meta,
+        summary: {
+          ...farmRows["admin/stock-ledger"].meta.summary,
+          farms: [
+            { ...farm, supplying: true, stock: 5 },
+            { ...farmB, supplying: true, stock: 0 },
+            { ...farmC, supplying: true, stock: 0 },
+          ],
+        },
+      },
+    },
+  });
+  view(<StockProductDetail productId={productId} />);
+
+  const picker = await screen.findByRole("combobox", { name: "Trại cung cấp" });
+  await waitFor(() => expect(picker).toHaveValue("Trang trại A · còn 5"));
+  fireEvent.click(picker);
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+    "Trang trại A · còn 5",
+    "Trang trại B · còn 0",
+    "Trang trại C · còn 0",
+  ]);
+  fireEvent.click(screen.getByRole("option", { name: "Trang trại C · còn 0" }));
+  expect(push).toHaveBeenLastCalledWith(
+    `/stock/products/${productId}?tab=batches&farm=${farmC.id}`,
+    { scroll: false },
+  );
+  // The picker names Farm C from the ledger, without reading the Farm itself.
+  expect(paths()).not.toContain(`/api/backend/admin/farms/${farmC.id}`);
+});
+
+it("names an earlier pack size by its size even when the current size is on another page", async () => {
+  respond({
+    "admin/stock-ledger": {
+      data: [
+        {
+          ...ledgerRow,
+          product: { ...product, unit_size: "0.750" },
+          unit: { ...unit, unit_size: "0.500" },
+        },
+      ],
+      meta: { ...ledgerMeta, total: 1 },
+    },
+  });
+  view(<StockList />);
+
+  // Only the earlier size is on this page; the product's current size still tells them apart.
+  expect(await screen.findByText(/Đơn vị cũ: bó, cỡ 0,5$/)).toBeVisible();
+});
+
+it("names two pack sizes that share a label by their size", async () => {
+  respond({
+    "admin/stock-ledger": {
+      data: [
+        {
+          ...ledgerRow,
+          product: { ...product, unit_size: "0.750" },
+          unit: { ...unit, unit_size: "0.500" },
+        },
+        {
+          ...ledgerRow,
+          product: { ...product, unit_size: "0.750" },
+          unit: { ...unit, unit_size: "0.750" },
+        },
+      ],
+      meta: { ...ledgerMeta, total: 2 },
+    },
+  });
+  view(<StockList />);
+
+  // The row in the earlier size says which one it is; the current size needs no note.
+  expect(await screen.findByText(/Đơn vị cũ: bó, cỡ 0,5$/)).toBeVisible();
+  expect(screen.queryByText(/cỡ 0,75/)).not.toBeInTheDocument();
+});
+
+it("shows a receipt without a recorded actor as unknown, not as the system", async () => {
+  search = new URLSearchParams("tab=history");
+  const receipt = {
+    ...historyEntry,
+    id: historyEntry.id.replace("damaged", "receipt"),
+    type: "receipt",
+    quantity: 10,
+    reason: "",
+    actor: null,
+  };
+  const expired = {
+    ...historyEntry,
+    id: historyEntry.id.replace("damaged", "expired").slice(0, -1) + "8",
+    type: "expired",
+    reason: "",
+    actor: null,
+  };
+  respond({
+    "admin/stock-history": { data: [receipt, expired], meta: { page: 1, page_size: 30, total: 2 } },
+  });
+  view(<StockList />);
+
+  const rows = await screen.findAllByRole("row");
+  const actors = rows.slice(1).map((row) => row.lastElementChild?.textContent);
+  expect(actors).toEqual(["—", "Hệ thống"]);
+});
+
+it("does not page a new filter by the previous filter's page count", async () => {
+  respond({ "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta } });
+  view(<StockList />);
+  await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
+
+  // The new filter's page 2 is still loading; the old result had one page.
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  search = new URLSearchParams("search=xanh&page=2");
+  listeners.forEach((listener) => listener());
+  await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("does not reload the Farm list on window focus once the picker is closed", async () => {
+  const { focusManager } = await import("@tanstack/react-query");
+  respond({ "admin/farms": { data: [farm], meta: { page: 1, page_size: 20, total: 1 } } });
+  view(<StockFarmSelect label="Trang trại" onChange={vi.fn()} />);
+  const picker = screen.getByRole("combobox", { name: "Trang trại" });
+  fireEvent.click(picker);
+  await waitFor(() => expect(paths()).toContain("/api/backend/admin/farms"));
+  fireEvent.keyDown(picker, { key: "Escape" });
+  const reads = fetchMock.mock.calls.length;
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(fetchMock.mock.calls.length).toBe(reads);
+  focusManager.setFocused(undefined);
+});
+
+it("refreshes the stock screens when supply links change", async () => {
+  const { QueryClient } = await import("@tanstack/react-query");
+  const { invalidateFarmProductLinks } = await import("@/lib/farm-supply-query");
+  const { stockReportKey } = await import("@/lib/stock-ledger-api");
+  const client = new QueryClient();
+  const key = [...stockReportKey, "ledger", {}];
+  client.setQueryData(key, { data: [] });
+  invalidateFarmProductLinks(client, farmId, [productId], true);
+  expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+});
+
+it("does not show the previous filter's rows while the new filter loads", async () => {
+  respond({ "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta } });
+  view(<StockList />);
+  expect(await screen.findByRole("link", { name: "Cải ngọt" })).toBeVisible();
+
+  // Farm B is still loading: Farm A's numbers must not link into Farm B's history.
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  search = new URLSearchParams(`farm=${farmId}`);
+  listeners.forEach((listener) => listener());
+  await waitFor(() =>
+    expect(screen.queryByRole("link", { name: "Cải ngọt" })).not.toBeInTheDocument(),
+  );
+});
+
+it("shows a weight below zero with its sign before the kilograms", async () => {
+  const kg = { sale_mode: "weight", unit_size: "1.000", unit_label_vi: "kg", unit_label_en: "kg" };
+  respond({
+    "admin/stock-ledger": {
+      data: [
+        {
+          ...ledgerRow,
+          product: { ...product, sale_mode: "weight", unit_label_vi: "kg", unit_label_en: "kg" },
+          unit: kg,
+          opening: -500,
+          received: 0,
+          sold: 0,
+          returned: 0,
+          expired: 0,
+          damaged: 0,
+          lost: 734,
+          closing: -1234,
+          waste_rate: null,
+          sellable: 0,
+        },
+      ],
+      meta: { ...ledgerMeta, summary: { high_waste: 0 } },
+    },
+  });
+  view(<StockList />);
+  const table = within(await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" }));
+  expect(table.getByText("-0,5 kg")).toBeVisible();
+  expect(table.getByText("-1,234 kg")).toBeVisible();
+});
+
+it("does not offer to receive stock at a Farm that removed the product", async () => {
+  search = new URLSearchParams(`tab=batches&farm=${farmB.id}`);
+  respond({
+    "admin/stock-ledger": {
+      ...farmRows["admin/stock-ledger"],
+      meta: {
+        ...farmRows["admin/stock-ledger"].meta,
+        summary: {
+          ...farmRows["admin/stock-ledger"].meta.summary,
+          farms: [
+            { ...farm, supplying: true, stock: 5 },
+            { ...farmB, supplying: false, stock: 0 },
+          ],
+        },
+      },
+    },
+  });
+  view(<StockProductDetail productId={productId} />);
+
+  const receive = await screen.findByRole("button", { name: "Nhập hàng cho Trang trại B" });
+  // No text squeezed into the toolbar: the reason shows as a toast on click.
+  expect(screen.queryByText(/đã gỡ sản phẩm này/u)).toBeNull();
+  fireEvent.click(receive);
+  expect(
+    await screen.findByText("Trang trại B đã gỡ sản phẩm này nên không nhập hàng được."),
+  ).toBeVisible();
+  expect(screen.queryByRole("link", { name: /Nhập hàng/u })).toBeNull();
+});

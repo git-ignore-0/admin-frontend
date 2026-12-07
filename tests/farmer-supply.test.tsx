@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { FarmerSupply } from "@/components/farmer-supply";
+import { selectOption } from "@/tests/select-option";
 import {
+  farmerCategories,
   farmerFarm,
   farmerProducts,
   farmerRequest,
@@ -17,6 +19,7 @@ import {
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/components/toast-provider", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/lib/farm-supply-request-api", () => ({
+  farmerCategories: vi.fn(),
   farmerFarm: vi.fn(),
   farmerProducts: vi.fn(),
   farmerRequest: vi.fn(),
@@ -190,6 +193,34 @@ describe("Farmer access and scope retirement", () => {
 });
 
 describe("Farmer entry and history", () => {
+  it("narrows the product picker by category, like the Admin receipt", async () => {
+    const greens = uuid(900);
+    vi.mocked(farmerCategories).mockResolvedValue([
+      {
+        id: greens,
+        parent_id: null,
+        slug: "greens",
+        translations: [{ locale: "en", name: "Greens" }],
+      },
+    ]);
+    renderFarmer();
+    await quantity(1);
+    // Categories are read only once the filter opens.
+    expect(farmerCategories).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/u }));
+    const control = await screen.findByRole("combobox", { name: "Category" });
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(farmerCategories).toHaveBeenCalledWith(farmA, "en", expect.any(AbortSignal));
+    selectOption(control, greens);
+    await waitFor(() =>
+      expect(farmerProducts).toHaveBeenLastCalledWith(
+        farmA,
+        { search: "", category_id: greens, page: 1 },
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
   it("keeps draft through search, tabs and language switches and sends the Farmer contract", async () => {
     renderFarmer();
     const input = await quantity(1);
@@ -212,7 +243,7 @@ describe("Farmer entry and history", () => {
     await waitFor(() =>
       expect(farmerProducts).toHaveBeenLastCalledWith(
         farmA,
-        { search: "SKU1", page: 1 },
+        { search: "SKU1", category_id: "", page: 1 },
         expect.any(AbortSignal),
       ),
     );

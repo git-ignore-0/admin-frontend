@@ -68,15 +68,25 @@ export function stockBatchRangeForPreset(
   };
 }
 
+/** Days Core accepts for batches and stock reports (`STOCK_DATE_MIN`/`MAX` in farms/stock.py). */
+export const STOCK_DATE_MIN = "2000-01-01";
+export const STOCK_DATE_MAX = "2099-12-31";
+
+export function isStockDay(value: string) {
+  return value >= STOCK_DATE_MIN && value <= STOCK_DATE_MAX;
+}
+
 export function validateStockBatchDates(draft: StockBatchDates, today = adminTodayIso()) {
   const errors: Partial<
     Record<keyof StockBatchDates, "required" | "invalid_date" | "date_order" | "expired">
   > = {};
   const startDate = adminDateInputToIso(draft.start_date);
   const endDate = adminDateInputToIso(draft.end_date);
-  if (!startDate) errors.start_date = draft.start_date ? "invalid_date" : "required";
-  if (!endDate) errors.end_date = draft.end_date ? "invalid_date" : "required";
-  if (startDate && endDate) {
+  if (!startDate || !isStockDay(startDate))
+    errors.start_date = draft.start_date ? "invalid_date" : "required";
+  if (!endDate || !isStockDay(endDate))
+    errors.end_date = draft.end_date ? "invalid_date" : "required";
+  if (startDate && endDate && !errors.start_date && !errors.end_date) {
     if (endDate < startDate) errors.end_date = "date_order";
     else if (endDate < today) errors.end_date = "expired";
   }

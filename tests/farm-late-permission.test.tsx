@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({
   listFarmProducts: vi.fn(),
   getFarmProduct: vi.fn(),
   listFarmStockBatches: vi.fn(),
-  removeFarmProduct: vi.fn(),
+  deleteFarmProduct: vi.fn(),
   deleteFarm: vi.fn(),
   saveFarm: vi.fn(),
   listAvailableFarmProducts: vi.fn(),
@@ -79,6 +79,7 @@ const source: FarmProductDetail = {
   next_expiry_date: null,
   capabilities: {
     can_remove: true,
+    can_delete: true,
     can_create_batch: true,
     can_readd: false,
     blockers: { readd: { code: "farm_product_not_removed" } },
@@ -112,11 +113,7 @@ function screenFor(view: "source" | "farm" | "list" | "editor", binding = "origi
       <ToastProvider>
         <AdminQueryProvider key={binding}>
           <CaptureClient />
-          {view === "list" ? (
-            <FarmList />
-          ) : (
-            <FarmDetail farmId={farm.id} productId={view === "source" ? "product" : undefined} />
-          )}
+          {view === "list" ? <FarmList /> : <FarmDetail farmId={farm.id} />}
         </AdminQueryProvider>
       </ToastProvider>
     </AdminI18nProvider>
@@ -133,10 +130,20 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function startRemove() {
-  fireEvent.click(await screen.findByRole("button", { name: "Gỡ sản phẩm" }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Gỡ sản phẩm" }));
-  await waitFor(() => expect(api.removeFarmProduct).toHaveBeenCalledOnce());
+async function openDelete() {
+  fireEvent.click(
+    await screen.findByRole("button", { name: `Thao tác khác cho ${source.name_vi}` }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Xóa sản phẩm khỏi trang trại" }));
+  return within(await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }));
+}
+
+async function startDelete() {
+  const dialog = await openDelete();
+  const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+  await waitFor(() => expect(api.deleteFarmProduct).toHaveBeenCalledOnce());
 }
 
 beforeEach(() => {
@@ -154,11 +161,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it("retires an active cached Farm after a late Remove 403 without sending a GET until retry", async () => {
+it("retires an active cached Farm after a late Delete 403 without sending a GET until retry", async () => {
   const pending = deferred();
-  api.removeFarmProduct.mockReturnValue(pending.promise);
+  api.deleteFarmProduct.mockReturnValue(pending.promise);
   const screenView = render(screenFor("source"));
-  await startRemove();
+  await startDelete();
   screenView.rerender(screenFor("farm"));
   expect(await screen.findByRole("heading", { name: farm.name_vi })).toBeVisible();
   expect(api.getFarm).toHaveBeenCalledTimes(1);
@@ -175,9 +182,9 @@ it("retires an active cached Farm after a late Remove 403 without sending a GET 
 
 it("ignores a late Farm permission denial after a new AdminQueryProvider session is mounted", async () => {
   const pending = deferred();
-  api.removeFarmProduct.mockReturnValue(pending.promise);
+  api.deleteFarmProduct.mockReturnValue(pending.promise);
   const screenView = render(screenFor("source"));
-  await startRemove();
+  await startDelete();
   screenView.rerender(screenFor("farm", "new"));
   expect(await screen.findByRole("heading", { name: farm.name_vi })).toBeVisible();
   await act(async () => pending.reject(deny()));
@@ -198,29 +205,6 @@ async function startAdd() {
   fireEvent.click(picker.getByRole("button", { name: "Thêm sản phẩm" }));
   await waitFor(() => expect(api.linkFarmProducts).toHaveBeenCalledOnce());
 }
-
-it("retires the active source after late Add denial and prevents an earlier GET from hydrating the cache", async () => {
-  const pending = deferred();
-  api.linkFarmProducts.mockReturnValue(pending.promise);
-  const activeSourceRead = deferred();
-  api.getFarmProduct.mockResolvedValueOnce(source).mockReturnValueOnce(activeSourceRead.promise);
-  const screenView = render(screenFor("source"));
-  expect(await screen.findByRole("heading", { name: source.name_vi })).toBeVisible();
-  screenView.rerender(screenFor("farm"));
-  await startAdd();
-  screenView.rerender(screenFor("source"));
-  await waitFor(() => expect(api.getFarmProduct).toHaveBeenCalledTimes(2));
-  const signal = api.getFarmProduct.mock.calls[1][2] as AbortSignal;
-  await act(async () => pending.reject(deny()));
-  expect(await screen.findByRole("alert")).toHaveTextContent("không có quyền");
-  expect(screen.queryByRole("heading", { name: source.name_vi })).not.toBeInTheDocument();
-  expect(signal.aborted).toBe(true);
-  await act(async () => activeSourceRead.resolve(source));
-  expect(screen.queryByRole("link", { name: "Bổ sung nguồn cung" })).not.toBeInTheDocument();
-  expect(
-    client.getQueryData(["farm-supply", farm.id, "source", source.product_id]),
-  ).toBeUndefined();
-});
 
 it("refreshes only the applicable cached list when a successful Add settles after navigation", async () => {
   const pending = deferred();
@@ -329,6 +313,7 @@ it("does not publish a late Farm save after access was retired elsewhere in the 
   fireEvent.click(submit);
   await waitFor(() => expect(api.saveFarm).toHaveBeenCalledOnce());
   screenView.rerender(screenFor("source"));
+  await openDelete();
   expect(await screen.findByRole("alert")).toHaveTextContent("không có quyền");
   await act(async () => save.resolve({ ...farm, name_vi: "Tên của phản hồi cũ", version: 2 }));
   expect(screen.queryByText("Tên của phản hồi cũ")).not.toBeInTheDocument();
@@ -353,15 +338,15 @@ it("retires Farm List when an obsolete Farm delete receives a same-session denia
 });
 
 it("keeps authorized reads after a write is rejected by the BFF CSRF check", async () => {
-  api.removeFarmProduct.mockRejectedValue(
+  api.deleteFarmProduct.mockRejectedValue(
     Object.assign(new Error("csrf_rejected"), { status: 403 }),
   );
   render(screenFor("source"));
-  await startRemove();
+  await startDelete();
   expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
     "không có quyền",
   );
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Hủy" }));
-  expect(screen.getByRole("heading", { name: source.name_vi })).toBeVisible();
+  expect(screen.getByRole("heading", { name: farm.name_vi })).toBeVisible();
   expect(api.getFarmProduct).toHaveBeenCalledTimes(1);
 });

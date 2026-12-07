@@ -1740,26 +1740,31 @@ describe("admin backend proxy", () => {
       [collection, "?scope=history"],
       [source, "?page=1"],
       [batches, "?scope=expired"],
-      [batches, "?status=historical"],
+      // Core lists every batch of a period; there is no status filter to forward.
+      [batches, "?status=active"],
       [batches, "?scope=all&scope=history"],
-      [history, "?search=R01"],
+      [batches, "?start=2026-12-01"],
+      [batches, "?end=2026-12-31"],
+      [batches, "?start=2026-12-31&end=2026-12-01"],
+      [batches, "?start=01-12-2026&end=2026-12-31"],
+      // The source history endpoint was removed with the Farm product detail page.
+      [history, "?page=2"],
     ] as const) {
       expect((await invoke("GET", path, query)).status).toBe(404);
     }
     expect((await invoke("PATCH", source)).status).toBe(404);
-    expect((await invoke("DELETE", source)).status).toBe(404);
-    expect((await invoke("POST", [...source, "remove"], "?page=1")).status).toBe(404);
-    expect((await invoke("POST", [...source, "remove", "extra"])).status).toBe(404);
-    expect((await invoke("POST", [...collection, "bad-id", "re-add"])).status).toBe(404);
+    expect((await invoke("DELETE", source, "?page=1")).status).toBe(404);
+    // Single remove and re-add were dropped; bulk remove and the product picker replace them.
+    expect((await invoke("POST", [...source, "remove"])).status).toBe(404);
+    expect((await invoke("POST", [...source, "re-add"])).status).toBe(404);
     expect(upstream).not.toHaveBeenCalled();
 
     const allowed = [
       ["GET", collection, "?page=2&supply_status=removed&search=R01"],
       ["GET", source, ""],
-      ["GET", batches, "?page=1&scope=history&status=active"],
-      ["GET", history, "?page=2"],
-      ["POST", [...source, "remove"], ""],
-      ["POST", [...source, "re-add"], ""],
+      ["GET", batches, "?page=1&scope=history"],
+      // Exact query the stock screen sends for a period.
+      ["GET", batches, "?page=1&scope=current&start=2026-12-01&end=2026-12-31"],
     ] as const;
     for (const [method, path, query] of allowed) {
       const response = await invoke(method, path, query);
@@ -2599,30 +2604,27 @@ describe("Farm bulk removal proxy", () => {
   });
 });
 
-it.each(["legacy", "mixed", "single"])(
+it.each(["legacy", "mixed"])(
   "forwards only exact session-bound %s Farm linking requests",
   async (mode) => {
     const key = "55555555-5555-4555-8555-555555555555";
     const productId = "33333333-3333-4333-8333-333333333333";
-    const bulk = mode !== "single";
-    const tail = bulk ? "products/bulk" : `products/${productId}/re-add`;
+    const tail = "products/bulk";
     const prefix = `admin/farms/${key}/`;
     const path = prefix + tail;
     const body = JSON.stringify(
-      mode === "single"
-        ? { idempotency_key: key, expected_link_id: productId, expected_version: 2 }
-        : mode === "legacy"
-          ? { idempotency_key: key, product_ids: [productId] }
-          : {
-              idempotency_key: key,
-              items: [
-                { product_id: productId, expected_source: null },
-                {
-                  product_id: "44444444-4444-4444-8444-444444444444",
-                  expected_source: { id: key, version: 2 },
-                },
-              ],
-            },
+      mode === "legacy"
+        ? { idempotency_key: key, product_ids: [productId] }
+        : {
+            idempotency_key: key,
+            items: [
+              { product_id: productId, expected_source: null },
+              {
+                product_id: "44444444-4444-4444-8444-444444444444",
+                expected_source: { id: key, version: 2 },
+              },
+            ],
+          },
     );
     const request = (method: "GET" | "POST" | "PATCH", query = "", target = path, headers = {}) =>
       ({ GET, POST, PATCH })[method](
@@ -2686,15 +2688,15 @@ it.each(["legacy", "mixed", "single"])(
     expect(await recovery.json()).toEqual(miss);
     expect(recovery.headers.get("cache-control")).toBe("private, no-store");
     const committed = {
-      data: bulk ? { farm_id: key, created_count: mode === "mixed" ? 2 : 1 } : null,
+      data: { farm_id: key, created_count: mode === "mixed" ? 2 : 1 },
       meta: { idempotent_replay: false },
     };
     const replayed = { ...committed, meta: { idempotent_replay: true } };
     upstream
-      .mockResolvedValueOnce(Response.json(committed, { status: bulk ? 201 : 200 }))
+      .mockResolvedValueOnce(Response.json(committed, { status: 201 }))
       .mockResolvedValueOnce(Response.json(replayed));
     const post = await request("POST");
-    expect(post.status).toBe(bulk ? 201 : 200);
+    expect(post.status).toBe(201);
     expect(await post.json()).toEqual(committed);
     const get = await request("GET", receipt);
     expect(get.status).toBe(200);

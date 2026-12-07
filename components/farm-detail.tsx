@@ -25,7 +25,6 @@ import {
   type FarmInformationHandle,
 } from "@/components/farm-editor";
 import { FarmProducts } from "@/components/farm-products";
-import { FarmSourceDetail } from "@/components/farm-source-detail";
 import { DataState, Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { RecoveryAlert } from "@/components/recovery-alert";
@@ -70,20 +69,19 @@ import {
 import { farmDeleteCapability, getFarm, saveFarm } from "@/lib/farms-api";
 import { farmsCopy } from "@/lib/farms-copy";
 import { mediaUrlForWidth } from "@/lib/media";
+import { settleFarmSourceDeletions } from "@/lib/use-farm-source-write";
 import type { Farm } from "@/lib/types";
 
-type Props = { farmId: string; productId?: string };
+type Props = { farmId: string };
 type FarmAction = "delete" | "activate" | "deactivate";
 type HeaderIntent = { action: FarmAction; before: Farm };
 type HeaderRecovery = { intent: HeaderIntent; conflict: boolean };
 
-export function FarmDetail({ farmId, productId }: Props) {
-  return (
-    <FarmDetailContent key={`${farmId}:${productId ?? ""}`} farmId={farmId} productId={productId} />
-  );
+export function FarmDetail({ farmId }: Props) {
+  return <FarmDetailContent key={farmId} farmId={farmId} />;
 }
 
-function FarmDetailContent({ farmId, productId }: Props) {
+function FarmDetailContent({ farmId }: Props) {
   const { locale, t } = useAdminI18n();
   const c = farmsCopy(locale);
   const router = useRouter();
@@ -134,7 +132,7 @@ function FarmDetailContent({ farmId, productId }: Props) {
     // Recheck any previously verified supply eligibility on Farm entry. Leaf routes share the snapshot.
     structuralSharing: shareFarmDetail,
     refetchOnMount: (query) =>
-      (!productId && typeof query.state.data?.capabilities?.can_add_supply === "boolean") ||
+      typeof query.state.data?.capabilities?.can_add_supply === "boolean" ||
       farmDetailNeedsRead(query.state),
   });
   const gone = farmQuery.data === null || isFarmGone(queryClient, farmId);
@@ -145,14 +143,13 @@ function FarmDetailContent({ farmId, productId }: Props) {
       : null;
   const name = farm ? (locale === "vi" ? farm.name_vi : farm.name_en) : "";
   const listHref = farmHref(search);
-  const items = useMemo(() => {
-    const list = { label: c.list, href: listHref };
-    if (!productId) return [list, { label: name || t.breadcrumb.farmDetails }];
-    return [list, { label: t.breadcrumb.productDetails }];
-  }, [c.list, listHref, name, productId, t.breadcrumb.farmDetails, t.breadcrumb.productDetails]);
+  const items = useMemo(
+    () => [{ label: c.list, href: listHref }, { label: name || t.breadcrumb.farmDetails }],
+    [c.list, listHref, name, t.breadcrumb.farmDetails],
+  );
   const breadcrumb = (
     <AdminBreadcrumbForRoute
-      pathname={farmHref(null, { id: farmId, productId })}
+      pathname={farmHref(null, { id: farmId })}
       search={search?.toString() ?? ""}
       items={items}
     />
@@ -206,25 +203,21 @@ function FarmDetailContent({ farmId, productId }: Props) {
   }, [access.error]);
 
   useEffect(() => {
-    if (productId) return;
     if (gone) {
       if (deleteNavigation.current && isCurrent() && !access.error) router.replace(listHref);
       deleteNavigation.current = false;
     } else if (deletionFlow.pending || deletionFlow.issue?.kind === "uncertain") {
       deleteNavigation.current = true;
     }
-  }, [
-    access.error,
-    deletionFlow.issue,
-    deletionFlow.pending,
-    gone,
-    isCurrent,
-    listHref,
-    productId,
-    router,
-  ]);
+  }, [access.error, deletionFlow.issue, deletionFlow.pending, gone, isCurrent, listHref, router]);
 
+  // A source deletion left unconfirmed when its dialog closed keeps Farm deletion locked;
+  // checking again settles it from Core too.
+  const settleSourceDeletions = () => {
+    if (supplyWriting) void settleFarmSourceDeletions(queryClient, farmId, { isCurrent });
+  };
   const reload = () => {
+    settleSourceDeletions();
     if (access.error) retryFarmAccess(queryClient);
     else if (unavailable) setUnavailable(null);
     else void farmQuery.refetch();
@@ -300,12 +293,17 @@ function FarmDetailContent({ farmId, productId }: Props) {
         currentDeleteCapability()?.allowed !== true
       )
         return;
-      if (latest.version !== intent.before.version) {
+      // A batch received or edited changes the supply revision but not the Farm version.
+      const shown = farmDeleteCapability(intent.before.capabilities)?.revision;
+      if (
+        latest.version !== intent.before.version ||
+        shown !== currentDeleteCapability()?.revision
+      ) {
         setDialog({ ...intent, before: latest });
         setActionError(c.deleteReviewChanged);
         return;
       }
-      const operation = deletionFlow.run("delete");
+      const operation = deletionFlow.run("delete", shown);
       if (!operation) return;
       deleteNavigation.current = true;
       setActionError("");
@@ -424,10 +422,7 @@ function FarmDetailContent({ farmId, productId }: Props) {
     return (
       <>
         {breadcrumb}
-        <PageHeading
-          title={productId ? t.breadcrumb.productDetails : t.breadcrumb.farmDetails}
-          visuallyHiddenTitle
-        />
+        <PageHeading title={t.breadcrumb.farmDetails} visuallyHiddenTitle />
         {!isCurrent() ? (
           <RecoveryAlert
             message={t.common.sessionChanged}
@@ -454,33 +449,16 @@ function FarmDetailContent({ farmId, productId }: Props) {
       .filter(Boolean)
       .join(" ") || c.deleteUnverified;
   function checkDelete() {
+    settleSourceDeletions();
     const operation = deletionFlow.run("verify");
     if (!operation) return;
-    if (!productId) deleteNavigation.current = true;
+    deleteNavigation.current = true;
     void operation.then(({ issue }) => {
       if (issue?.kind !== "uncertain" && !isFarmGone(queryClient, farmId)) {
         deleteNavigation.current = false;
       }
     });
   }
-  if (productId) {
-    return (
-      <>
-        {(deleting || deleteIssue) &&
-          (deleting ? (
-            <DataState kind="loading" title={c.loading} />
-          ) : (
-            <RecoveryAlert
-              message={deleteMessage}
-              retryLabel={c.checkLatestFarm}
-              onRetry={checkDelete}
-            />
-          ))}
-        <FarmSourceDetail farm={farm} productId={productId} onAccessLost={retireRecord} />
-      </>
-    );
-  }
-
   const labels: Record<FarmDetailTab, string> = {
     products: c.productsAndSupply,
     information: c.overview,
@@ -499,11 +477,6 @@ function FarmDetailContent({ farmId, productId }: Props) {
   const headerLocked =
     detailWriting || deleting || Boolean(headerRecovery || error || uncertainDelete);
   const actionsDisabled = busyOwner !== null || headerLocked || informationLocked;
-  const canAddSupply =
-    !actionsDisabled &&
-    !supplyWriting &&
-    farmQuery.fetchStatus === "idle" &&
-    verifiedFarmDetail(queryClient, farmId)?.capabilities?.can_add_supply === true;
   const deleteDialog = dialog?.action === "delete";
   const deletion =
     deleteDialog && !supplyWriting && !linkBlocksDelete ? currentDeleteCapability() : undefined;
@@ -627,7 +600,6 @@ function FarmDetailContent({ farmId, productId }: Props) {
             {(visited.products || tab === "products") && (
               <FarmProducts
                 farm={farm}
-                canAddSupply={canAddSupply}
                 onRefreshFarm={() => invalidateFarmDetail(queryClient, farmId)}
                 isTabActive={tab === "products"}
                 onAccessLost={retireRecord}
@@ -725,7 +697,7 @@ function FarmDetailContent({ farmId, productId }: Props) {
               {deletion?.allowed === false && deleteIssue?.verification !== "failed" && (
                 <>
                   <Text>{c.protectedFarm}</Text>
-                  <FarmDeleteReasons farmId={farm.id} search={search} reasons={deletion.reasons} />
+                  <FarmDeleteReasons farmId={farm.id} reasons={deletion.reasons} />
                   <Text size="sm" c="dimmed">
                     {c.deleteRepresentativeReasons}
                   </Text>
@@ -734,7 +706,7 @@ function FarmDetailContent({ farmId, productId }: Props) {
               {rejectedReasons && (
                 <>
                   <Text>{c.deletePreviousReasons}</Text>
-                  <FarmDeleteReasons farmId={farm.id} search={search} reasons={rejectedReasons} />
+                  <FarmDeleteReasons farmId={farm.id} reasons={rejectedReasons} />
                   <Text size="sm" c="dimmed">
                     {c.deleteRepresentativeReasons}
                   </Text>

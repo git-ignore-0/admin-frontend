@@ -4,10 +4,13 @@ export const COMMERCE_CONTRACT_HEADER = "X-NFV-Commerce-Contract";
 
 export function usesCommerceContract(path: readonly string[]) {
   const [scope, resource, endpoint, branch] = path;
-  if (scope === "farmer") return resource === "products" || resource === "supply-requests";
+  if (scope === "farmer")
+    // Categories follow the contract too: under v2 they include weight-only categories.
+    return resource === "products" || resource === "supply-requests" || resource === "categories";
   if (scope !== "admin") return false;
   if (resource === "store-products") return path[2] !== "media";
   if (resource === "store-orders" || resource === "farm-supply-requests") return true;
+  if (resource === "stock-history" || resource === "stock-ledger") return path.length === 2;
   if (resource === "vouchers" || resource === "csa-coupons") {
     return path.length === 3 && endpoint === "preview";
   }

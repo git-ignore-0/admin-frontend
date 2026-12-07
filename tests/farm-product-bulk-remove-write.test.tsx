@@ -27,8 +27,7 @@ const api = vi.hoisted(() => ({
   removeFarmProductsBulk: vi.fn(),
   recoverFarmProductBulkRemove: vi.fn(),
   linkFarmProducts: vi.fn(),
-  readdFarmProduct: vi.fn(),
-  removeFarmProduct: vi.fn(),
+  deleteFarmProduct: vi.fn(),
   updateFarmStockBatch: vi.fn(),
   cancelFarmStockBatch: vi.fn(),
   postFarmBulkSupply: vi.fn(),
@@ -179,40 +178,35 @@ it("blocks overlapping writers and survives route remounts within the same sessi
   let checkOtherWriters!: () => void;
   let disabled!: boolean;
   function Related() {
-    const link = useFarmProductLinkWrite(farmId, undefined);
-    const readd = useFarmProductLinkWrite(farmId, productId);
+    const link = useFarmProductLinkWrite(farmId);
     const sourceWrite = useFarmSourceWrite(farmId, productId);
     const bulk = useFarmBulkWrite(farmId);
     const deletion = useFarmDeletion(farmId);
-    disabled = link.blocked && readd.blocked && sourceWrite.isWriting && bulk.blocked;
+    disabled = link.blocked && sourceWrite.isWriting && bulk.blocked;
     checkOtherWriters = () => {
       const batch = {} as FarmStockBatch;
       const detail = source as FarmProductDetail;
       const filter = { scope: "current" as const, page: 1 };
       expect(
         link.submit(
-          {
-            kind: "link",
-            products: [
-              {
-                id: productId,
-                sku: "FARM-01",
-                name_vi: "Rau",
-                name_en: "Greens",
-                unit_size: "1",
-                unit_label_vi: "kg",
-                unit_label_en: "kg",
-                link_state: "unlinked",
-                removed_source: null,
-                primary_image: null,
-              },
-            ],
-          },
+          [
+            {
+              id: productId,
+              sku: "FARM-01",
+              name_vi: "Rau",
+              name_en: "Greens",
+              unit_size: "1",
+              unit_label_vi: "kg",
+              unit_label_en: "kg",
+              link_state: "unlinked",
+              removed_source: null,
+              primary_image: null,
+            },
+          ],
           confirmed,
         ),
       ).toBeUndefined();
-      expect(readd.submit({ kind: "readd", source }, confirmed)).toBeUndefined();
-      void sourceWrite.submit({ kind: "remove", source: detail }, filter, confirmed);
+      void sourceWrite.submit({ kind: "delete_source", source: detail }, filter, confirmed);
       void sourceWrite.submit({ kind: "edit", source: detail, batch }, filter, confirmed, {
         start_date: "2026-12-01",
         end_date: "2026-12-31",
@@ -262,8 +256,7 @@ it("blocks overlapping writers and survives route remounts within the same sessi
 
   for (const call of [
     api.linkFarmProducts,
-    api.readdFarmProduct,
-    api.removeFarmProduct,
+    api.deleteFarmProduct,
     api.updateFarmStockBatch,
     api.cancelFarmStockBatch,
     api.postFarmBulkSupply,

@@ -3,9 +3,15 @@ import { listStoreCategories } from "@/lib/commerce-api";
 import { invalidateFarmDetail } from "@/lib/farm-detail-snapshot";
 import { farmListKey, farmSupplyKey } from "@/lib/farm-query";
 import { getFarmProduct, listFarmStockBatches } from "@/lib/farms-api";
-import type { FarmBatchScope, FarmProduct, StockBatchStatus } from "@/lib/types";
+import type { FarmBatchScope, FarmProduct } from "@/lib/types";
+import { stockReportKey } from "@/lib/stock-ledger-api";
 
-export type FarmBatchFilter = { scope: FarmBatchScope; status?: StockBatchStatus; page: number };
+export type FarmBatchFilter = {
+  scope: FarmBatchScope;
+  /** ISO dates; batches whose selling days overlap them. */
+  period?: { start: string; end: string };
+  page: number;
+};
 
 export function farmProductCategoriesQuery(farmId: string) {
   return queryOptions({
@@ -50,6 +56,8 @@ export function invalidateFarmProductLinks(
     if (confirmed) {
       invalidateFarmDetail(client, farmId);
       void client.invalidateQueries({ queryKey: farmListKey });
+      // The stock screens list supplying Farms and their stock.
+      void client.invalidateQueries({ queryKey: stockReportKey });
     }
     void client.invalidateQueries({
       queryKey: scope,

@@ -29,26 +29,17 @@ import {
   farmProductLinkIds,
   linkFarmProducts,
   MAX_FARM_PRODUCT_LINKS,
-  readdFarmProduct,
   recoverFarmProductLinking,
-  recoverFarmProductReadd,
   type FarmProductLinkIntent,
-  type FarmProductReaddIntent,
 } from "@/lib/farms-api";
 import { isUncertainFarmSupplyWrite } from "@/lib/farm-stock";
 import { invalidateFarmProductLinks } from "@/lib/farm-supply-query";
-import type { AvailableFarmProduct, FarmProduct, LinkableFarmProduct } from "@/lib/types";
+import type { AvailableFarmProduct, LinkableFarmProduct } from "@/lib/types";
 
-type Input =
-  | { kind: "link"; products: readonly LinkableFarmProduct[] }
-  | { kind: "readd"; source: FarmProduct };
-type Intent =
-  | {
-      kind: "link";
-      payload: FarmProductLinkIntent;
-      products: readonly (AvailableFarmProduct | LinkableFarmProduct)[];
-    }
-  | { kind: "readd"; productId: string; payload: FarmProductReaddIntent };
+type Intent = {
+  payload: FarmProductLinkIntent;
+  products: readonly (AvailableFarmProduct | LinkableFarmProduct)[];
+};
 type Attempt = {
   kind: "submit" | "recover" | "retry";
   intent: Intent;
@@ -74,14 +65,6 @@ const linkingConflicts = new Set([
   "farm_product_identity_changed",
   "farm_product_changed",
 ]);
-const readdConflicts = new Set([
-  "farm_product_not_removed",
-  "farm_product_version_conflict",
-  "farm_product_identity_changed",
-  "farm_product_changed",
-  "product_inactive",
-  "product_not_selling",
-]);
 
 function settleFailure(attempt: Attempt, cause: unknown): Failure {
   const itemCodes: Record<string, string> = {};
@@ -103,12 +86,9 @@ function settleFailure(attempt: Attempt, cause: unknown): Failure {
 
   const { intent } = attempt;
   const missingProduct = status === 404 && message === "not_found";
-  const itemConflict =
-    intent.kind === "link" && ((status === 409 && linkingConflicts.has(message)) || missingProduct);
-  // Known Backend conflicts after an exact replay are evaluated after receipt lookup.
-  const revisionConflict = status === 409 && intent.kind === "readd" && readdConflicts.has(message);
+  const itemConflict = (status === 409 && linkingConflicts.has(message)) || missingProduct;
 
-  if (itemConflict && intent.kind === "link") {
+  if (itemConflict) {
     const ids = farmProductLinkIds(intent.payload);
     for (const error of Array.isArray(payload?.errors) ? payload.errors : []) {
       if (
@@ -127,8 +107,7 @@ function settleFailure(attempt: Attempt, cause: unknown): Failure {
     }
   }
   const scopedItemConflict = itemConflict && Object.keys(itemCodes).length > 0;
-  if (attempt.kind === "retry" && !scopedItemConflict && !revisionConflict)
-    return { kind: "unknown", cause, itemCodes };
+  if (attempt.kind === "retry" && !scopedItemConflict) return { kind: "unknown", cause, itemCodes };
 
   return {
     kind: status === 409 || scopedItemConflict ? "conflict" : "rejected",
@@ -137,17 +116,13 @@ function settleFailure(attempt: Attempt, cause: unknown): Failure {
   };
 }
 
-export function useFarmProductLinkWrite(
-  farmId: string,
-  productId: string | undefined,
-  onAccessLost?: (cause: unknown) => void,
-) {
+export function useFarmProductLinkWrite(farmId: string, onAccessLost?: (cause: unknown) => void) {
   const client = useQueryClient();
   const sessionCurrent = useIsAdminQueryScopeCurrent();
-  const record = useAdminRecordScope(`${farmId}:${productId ?? ""}`);
+  const record = useAdminRecordScope(farmId);
   const access = useFarmAccess();
   const cache = client.getMutationCache();
-  const mutationKey = farmProductLinkWriteKey(farmId, productId);
+  const mutationKey = farmProductLinkWriteKey(farmId);
   const filters = { mutationKey, exact: true };
   const writeFilters = farmDeleteSupplyWriteFilters(farmId);
   const otherWrites: MutationFilters = {
@@ -203,16 +178,10 @@ export function useFarmProductLinkWrite(
     mutationFn: async (attempt: Attempt): Promise<Outcome> => {
       if (!permitted(attempt.revision)) return {};
       const { kind, intent, revision } = attempt;
-      const ids = intent.kind === "link" ? farmProductLinkIds(intent.payload) : [intent.productId];
+      const ids = farmProductLinkIds(intent.payload);
       try {
-        if (intent.kind === "link") {
-          if (kind === "recover") await recoverFarmProductLinking(farmId, intent.payload);
-          else await linkFarmProducts(farmId, intent.payload);
-        } else if (kind === "recover") {
-          await recoverFarmProductReadd(farmId, intent.productId, intent.payload);
-        } else {
-          await readdFarmProduct(farmId, intent.productId, intent.payload);
-        }
+        if (kind === "recover") await recoverFarmProductLinking(farmId, intent.payload);
+        else await linkFarmProducts(farmId, intent.payload);
       } catch (cause) {
         if (!permitted(revision)) return {};
         if (farmAccessDenied(cause)) {
@@ -235,7 +204,11 @@ export function useFarmProductLinkWrite(
     },
   });
 
-  function run(kind: Attempt["kind"], onSuccess: (intent: Intent) => void, input?: Input) {
+  function run(
+    kind: Attempt["kind"],
+    onSuccess: (intent: Intent) => void,
+    input?: readonly LinkableFarmProduct[],
+  ) {
     const currentRecord = record.capture();
     const { revision } = farmAccess(client);
     const previous = cache.findAll(filters).at(-1);
@@ -258,54 +231,30 @@ export function useFarmProductLinkWrite(
       )
         return;
       const idempotency_key = crypto.randomUUID();
-      if (input.kind === "link") {
-        const ids = input.products.map(({ id }) => id);
-        if (
-          productId ||
-          !ids.length ||
-          ids.length > MAX_FARM_PRODUCT_LINKS ||
-          new Set(ids).size !== ids.length
-        )
-          return;
-        const products = Object.freeze(
-          input.products.map((product) =>
-            product.link_state === "removed"
-              ? Object.freeze({
-                  ...product,
-                  removed_source: Object.freeze({ ...product.removed_source }),
-                })
-              : Object.freeze({ ...product }),
-          ),
-        );
-        const items = Object.freeze(
-          products.map(({ id: product_id, removed_source }) =>
-            Object.freeze({
-              product_id,
-              expected_source: removed_source
-                ? Object.freeze({ id: removed_source.id, version: removed_source.version })
-                : null,
-            }),
-          ),
-        );
-        intent = {
-          kind: "link",
-          payload: Object.freeze({ idempotency_key, items }),
-          products,
-        };
-      } else {
-        const { source } = input;
-        if (source.farm_id !== farmId || source.product_id !== productId) return;
-        intent = {
-          kind: "readd",
-          productId,
-          payload: Object.freeze({
-            idempotency_key,
-            expected_link_id: source.id,
-            expected_version: source.version,
-            previous_generation: source.supply_generation,
+      const ids = input.map(({ id }) => id);
+      if (!ids.length || ids.length > MAX_FARM_PRODUCT_LINKS || new Set(ids).size !== ids.length)
+        return;
+      const products = Object.freeze(
+        input.map((product) =>
+          product.link_state === "removed"
+            ? Object.freeze({
+                ...product,
+                removed_source: Object.freeze({ ...product.removed_source }),
+              })
+            : Object.freeze({ ...product }),
+        ),
+      );
+      const items = Object.freeze(
+        products.map(({ id: product_id, removed_source }) =>
+          Object.freeze({
+            product_id,
+            expected_source: removed_source
+              ? Object.freeze({ id: removed_source.id, version: removed_source.version })
+              : null,
           }),
-        };
-      }
+        ),
+      );
+      intent = { payload: Object.freeze({ idempotency_key, items }), products };
     } else {
       const original = previous?.state.variables as Attempt | undefined;
       if (previousFailure?.kind !== "unknown" || !original || original.revision !== revision)
@@ -349,7 +298,8 @@ export function useFarmProductLinkWrite(
     failure,
     intent: current?.attempt?.intent,
     clearFailure,
-    submit: (input: Input, onSuccess: (intent: Intent) => void) => run("submit", onSuccess, input),
+    submit: (products: readonly LinkableFarmProduct[], onSuccess: (intent: Intent) => void) =>
+      run("submit", onSuccess, products),
     recover: (onSuccess: (intent: Intent) => void) => run("recover", onSuccess),
     retry: (onSuccess: (intent: Intent) => void) => run("retry", onSuccess),
   };

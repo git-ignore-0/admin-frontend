@@ -10,11 +10,13 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { FarmSupplyForm } from "@/components/farm-bulk-supply-form";
+import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
+import { StockReceiptFarm } from "@/components/stock-receipt-farm";
 import { ListState } from "@/components/list-state";
 import { PageHeading } from "@/components/page-heading";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { useToast } from "@/components/toast-provider";
-import { requestErrorMessage } from "@/lib/client-error";
+import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import {
   emptyFarmBulkSupplyDraft,
   farmBulkSupplyInput,
@@ -27,7 +29,8 @@ import {
   farmDetailRead,
   shareFarmDetail,
 } from "@/lib/farm-detail-snapshot";
-import { farmHref, normalizeFarmSupplySearch, readFarmSupplyProduct } from "@/lib/farm-navigation";
+import { normalizeFarmSupplySearch } from "@/lib/farm-navigation";
+import { farmProductCategoriesQuery } from "@/lib/farm-supply-query";
 import {
   farmAccess,
   farmAccessDenied,
@@ -42,33 +45,48 @@ import {
   useFarmAccess,
 } from "@/lib/farm-query";
 import { getFarm, getFarmProduct, listFarmProducts, type FarmBulkIntent } from "@/lib/farms-api";
-import { farmsCopy } from "@/lib/farms-copy";
+import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
+import {
+  STOCK_RECEIPT_PATH,
+  readStockReceiptPeriod,
+  stockListHref,
+  stockProductHref,
+} from "@/lib/stock-ledger-navigation";
 import type { FarmProduct } from "@/lib/types";
 import { useFarmBulkWrite } from "@/lib/use-farm-bulk-write";
 
-export function FarmBulkSupply({ farmId }: { farmId: string }) {
+type Props = { farmId: string; productId?: string };
+
+/** Supply entry for one Farm, opened from the stock screens. */
+export function FarmBulkSupply({ farmId, productId }: Props) {
   const { revision } = useFarmAccess();
-  return <BulkSupplyScreen key={`${farmId}:${revision}`} farmId={farmId} />;
+  return <BulkSupplyScreen key={`${farmId}:${revision}`} farmId={farmId} productId={productId} />;
 }
 
-function BulkSupplyScreen({ farmId }: { farmId: string }) {
+function BulkSupplyScreen({ farmId, productId }: Props) {
   const { locale, t } = useAdminI18n();
-  const c = farmsCopy(locale);
   const vi = locale === "vi";
-  const title = t.breadcrumb.addFarmSupply;
+  const s = stockLedgerCopy(locale);
+  const title = s.receiptTitle;
   const client = useQueryClient();
   const currentSession = useIsAdminQueryScopeCurrent();
   const router = useRouter();
   const params = useSearchParams();
   const toast = useToast();
   const access = useFarmAccess();
-  const path = farmHref(null, { id: farmId, bulk: true });
-  const listHref = farmHref(params);
-  const sourceId = readFarmSupplyProduct(params);
-  const returnHref = farmHref(params, { id: farmId, tab: "products", productId: sourceId });
-  const farmHrefWithContext = farmHref(params, { id: farmId, tab: "products" });
+  const sourceId = productId;
+  // Stock opens unfiltered: the Farm chosen here is not a filter the user set there.
+  const stockHref = stockListHref();
+  // Back on the batches tab in the period it was opened from, where the new batch shows.
+  const period = readStockReceiptPeriod(params);
+  const returnHref = sourceId
+    ? stockProductHref(sourceId, { tab: "batches", farmId, period })
+    : stockHref;
   const [appliedSearch, setSearch] = useState<string>();
   const [page, setPage] = useState(1);
+  // A long product list narrows faster by category; read categories once the filter opens.
+  const [categoryId, setCategoryId] = useState("");
+  const [categoriesRequested, setCategoriesRequested] = useState(false);
   const draftKey = farmBulkDraftKey(farmId);
   const { data: cachedDraft } = useQuery<FarmBulkSupplyDraft>({
     queryKey: draftKey,
@@ -109,8 +127,24 @@ function BulkSupplyScreen({ farmId }: { farmId: string }) {
   });
   const search =
     appliedSearch ?? (shortcut.data?.capabilities.can_create_batch ? shortcut.data.sku : "");
+  // Opened for one product the Farm cannot take stock of (removed, or never linked):
+  // say so instead of listing the Farm's other products as if they were that one.
+  const shortcutBlocked =
+    Boolean(sourceId) &&
+    appliedSearch === undefined &&
+    (shortcut.data
+      ? !shortcut.data.capabilities.can_create_batch
+      : (shortcut.error as ClientApiError | null)?.status === 404);
   const products = useQuery({
-    queryKey: [...farmSupplyKey(farmId), "eligible", "supplying", "active", search, page],
+    queryKey: [
+      ...farmSupplyKey(farmId),
+      "eligible",
+      "supplying",
+      "active",
+      search,
+      categoryId,
+      page,
+    ],
     queryFn: ({ signal }) =>
       listFarmProducts(
         farmId,
@@ -119,10 +153,18 @@ function BulkSupplyScreen({ farmId }: { farmId: string }) {
           productStatus: "active",
           page,
           search,
+          ...(categoryId ? { category_id: categoryId } : {}),
         },
         signal,
       ),
-    enabled: Boolean(snapshot) && (!sourceId || appliedSearch !== undefined || !shortcut.isPending),
+    enabled:
+      Boolean(snapshot) &&
+      !shortcutBlocked &&
+      (!sourceId || appliedSearch !== undefined || !shortcut.isPending),
+  });
+  const categories = useQuery({
+    ...farmProductCategoriesQuery(farmId),
+    enabled: Boolean(snapshot) && (categoriesRequested || Boolean(categoryId)),
   });
   const accessCause = [farmQuery.error, shortcut.error, products.error].find(farmAccessDenied);
   const farm = accessCause ? undefined : snapshot;
@@ -136,14 +178,9 @@ function BulkSupplyScreen({ farmId }: { farmId: string }) {
   }, [accessCause, client, currentSession]);
   const write = useFarmBulkWrite(farmId);
   const { confirmedIntent, acknowledgeSuccess } = write;
-  const farmName = farm ? (vi ? farm.name_vi : farm.name_en) : undefined;
   const crumbs = useMemo(
-    () => [
-      { label: c.list, href: listHref },
-      ...(farmName ? [{ label: farmName, href: farmHrefWithContext }] : []),
-      { label: title },
-    ],
-    [c.list, listHref, farmName, farmHrefWithContext, title],
+    () => [{ label: t.common.stock, href: stockHref }, { label: title }],
+    [stockHref, t.common.stock, title],
   );
 
   const lastPage = products.data
@@ -376,72 +413,129 @@ function BulkSupplyScreen({ farmId }: { farmId: string }) {
   if (!currentSession()) return null;
   return (
     <>
-      <AdminBreadcrumbForRoute pathname={path} search={params.toString()} items={crumbs} />
+      <AdminBreadcrumbForRoute
+        pathname={STOCK_RECEIPT_PATH}
+        search={params.toString()}
+        items={crumbs}
+      />
       <PageHeading title={title} visuallyHiddenTitle />
-      {!farm || detailError ? (
-        <ListState
-          empty={vi ? "Không tìm thấy trang trại" : "Farm not found"}
-          error={detailError ? requestErrorMessage(detailError, t) : ""}
-          hasData={false}
-          isEmpty={!farm}
-          loading={farmQuery.isFetching && !detailError}
-          loadingLabel={vi ? "Đang tải trang trại" : "Loading farm"}
-          retryLabel={vi ? "Thử lại" : "Try again"}
-          onRetry={() => {
-            if (access.error) retryFarmAccess(client);
-            else void farmQuery.refetch();
-          }}
+      <Stack gap="md" miw={0}>
+        <StockReceiptFarm
+          farmId={farmId}
+          productId={productId}
+          selectedFarm={farm ?? null}
+          disabled={write.locked || reviewing}
         />
-      ) : (
-        <FarmSupplyForm
-          locale={locale}
-          draft={draft}
-          onDraftChange={editDraft}
-          products={data?.data.map(farmBulkSupplyProduct)}
-          remaining={(product) => product.available_quantity}
-          submitLabel={vi ? "Lưu nguồn cung" : "Save supply"}
-          loading={products.isPending}
-          refreshing={products.isFetching && !products.isPending}
-          error={products.error ? requestErrorMessage(products.error, t) : undefined}
-          onRetry={() => {
-            void products.refetch();
-          }}
-          search={search}
-          onSearch={(value) => {
-            const normalized = normalizeFarmSupplySearch(value);
-            if (normalized === search && page === 1) void products.refetch();
-            else {
-              setSearch(normalized);
-              setPage(1);
+        {!farm || detailError ? (
+          <ListState
+            empty={vi ? "Không tìm thấy trang trại" : "Farm not found"}
+            error={detailError ? requestErrorMessage(detailError, t) : ""}
+            hasData={false}
+            isEmpty={!farm}
+            loading={farmQuery.isFetching && !detailError}
+            loadingLabel={vi ? "Đang tải trang trại" : "Loading farm"}
+            retryLabel={vi ? "Thử lại" : "Try again"}
+            onRetry={() => {
+              if (access.error) retryFarmAccess(client);
+              else void farmQuery.refetch();
+            }}
+          />
+        ) : shortcutBlocked ? (
+          <Alert color="yellow" role="status">
+            <Stack gap="sm" align="flex-start">
+              <Text size="sm">
+                {shortcut.data
+                  ? (vi
+                      ? "{product} không còn được {farm} cung cấp nên không nhập hàng được."
+                      : "{farm} no longer supplies {product}, so stock cannot be received for it."
+                    )
+                      .replace("{product}", vi ? shortcut.data.name_vi : shortcut.data.name_en)
+                      .replace("{farm}", vi ? farm.name_vi : farm.name_en)
+                  : vi
+                    ? "Trang trại này không cung cấp sản phẩm đã chọn nên không nhập hàng được."
+                    : "This Farm does not supply the chosen product, so stock cannot be received for it."}
+              </Text>
+              <Button variant="default" onClick={() => router.replace(returnHref)}>
+                {vi ? "Quay lại kho" : "Back to stock"}
+              </Button>
+            </Stack>
+          </Alert>
+        ) : (
+          <FarmSupplyForm
+            locale={locale}
+            draft={draft}
+            onDraftChange={editDraft}
+            products={data?.data.map(farmBulkSupplyProduct)}
+            remaining={(product) => product.available_quantity}
+            submitLabel={vi ? "Lưu nguồn cung" : "Save supply"}
+            loading={products.isPending}
+            refreshing={products.isFetching && !products.isPending}
+            error={products.error ? requestErrorMessage(products.error, t) : undefined}
+            onRetry={() => {
+              void products.refetch();
+            }}
+            search={search}
+            filterPopover={{
+              label: t.users.filter,
+              activeCount: categoryId ? 1 : 0,
+              onOpen: () => setCategoriesRequested(true),
+              clearLabel: t.common.clearFilters,
+              clearDisabled: !categoryId,
+              onClear: () => {
+                setCategoryId("");
+                setPage(1);
+              },
+              children: (
+                <FarmProductCategoryFilter
+                  categories={categories.data ?? []}
+                  value={categoryId}
+                  onChange={(value) => {
+                    setCategoryId(value ?? "");
+                    setPage(1);
+                  }}
+                  pending={categories.isPending}
+                  fetching={categories.isFetching}
+                  disabled={!categories.isSuccess || categories.isFetching}
+                  error={categories.error ? requestErrorMessage(categories.error, t) : undefined}
+                />
+              ),
+            }}
+            onSearch={(value) => {
+              const normalized = normalizeFarmSupplySearch(value);
+              if (normalized === search && page === 1) void products.refetch();
+              else {
+                setSearch(normalized);
+                setPage(1);
+              }
+            }}
+            pagination={
+              data && {
+                page,
+                pageSize: data.meta.page_size,
+                total: data.meta.total,
+                onChange: setPage,
+              }
             }
-          }}
-          pagination={
-            data && {
-              page,
-              pageSize: data.meta.page_size,
-              total: data.meta.total,
-              onChange: setPage,
+            locked={write.locked || reviewing}
+            submitDisabled={
+              write.blocked ||
+              failure?.kind === "conflict" ||
+              Boolean(products.error) ||
+              products.isPending
             }
-          }
-          locked={write.locked || reviewing}
-          submitDisabled={
-            write.blocked ||
-            failure?.kind === "conflict" ||
-            Boolean(products.error) ||
-            products.isPending
-          }
-          cancelDisabled={write.locked}
-          submitting={write.pending}
-          errors={(failure && { ...failure.fieldErrors, items: itemErrors }) || undefined}
-          review={recovery}
-          onSubmit={(input) => {
-            if (write.locked || write.blocked || failure?.kind === "conflict" || products.error)
-              return;
-            write.submit(farmBulkSupplyInput(input), saved);
-          }}
-          onCancel={cancel}
-        />
-      )}
+            cancelDisabled={write.locked}
+            submitting={write.pending}
+            errors={(failure && { ...failure.fieldErrors, items: itemErrors }) || undefined}
+            review={recovery}
+            onSubmit={(input) => {
+              if (write.locked || write.blocked || failure?.kind === "conflict" || products.error)
+                return;
+              write.submit(farmBulkSupplyInput(input), saved);
+            }}
+            onCancel={cancel}
+          />
+        )}
+      </Stack>
       {confirmDiscard && usable && !accessCause && (
         <ConfirmationDialog
           title={vi ? "Bỏ bản nhập nguồn cung?" : "Discard supply draft?"}

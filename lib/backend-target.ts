@@ -29,17 +29,14 @@ export const MAX_ORDER_LINES = 50;
 export const UUID_PATH_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isFarmReceiptPath(path: string[]) {
-  const [scope, resource, farm, collection, item, action] = path;
+  const [scope, resource, farm, collection, item] = path;
   return (
     scope === "admin" &&
     resource === "farms" &&
     UUID_PATH_SEGMENT.test(farm ?? "") &&
-    ((path.length === 5 && ["products", "stock-batches"].includes(collection) && item === "bulk") ||
-      (path.length === 5 && collection === "products" && item === "bulk-remove") ||
-      (path.length === 6 &&
-        collection === "products" &&
-        UUID_PATH_SEGMENT.test(item) &&
-        action === "re-add"))
+    path.length === 5 &&
+    ((["products", "stock-batches"].includes(collection) && item === "bulk") ||
+      (collection === "products" && item === "bulk-remove"))
   );
 }
 
@@ -62,6 +59,9 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
   if (path[0] !== "admin") return false;
 
   const [, resource, id, action, extra] = path;
+  if (resource === "stock-history" || resource === "stock-ledger") {
+    return path.length === 2 && normalizedMethod === "GET";
+  }
   if (resource === "csa-round-configurations") {
     if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);
     if (!UUID_PATH_SEGMENT.test(id)) return false;
@@ -123,15 +123,14 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (action !== "products") return false;
     if (extra === undefined) return path.length === 4 && READ.has(normalizedMethod);
     if (!UUID_PATH_SEGMENT.test(extra)) return false;
-    if (path.length === 5) return normalizedMethod === "GET";
-    const sourceAction = path[5];
-    if (sourceAction === "history") return path.length === 6 && normalizedMethod === "GET";
-    if (sourceAction === "remove") return path.length === 6 && normalizedMethod === "POST";
-    if (sourceAction !== "batches") return false;
+    if (path.length === 5) return ["GET", "DELETE"].includes(normalizedMethod);
+    if (path[5] !== "batches") return false;
     if (path.length === 6) return CRUD_COLLECTION.has(normalizedMethod);
     if (!UUID_PATH_SEGMENT.test(path[6] ?? "")) return false;
-    if (path.length === 7) return normalizedMethod === "PATCH";
-    return path.length === 8 && path[7] === "cancel" && normalizedMethod === "POST";
+    if (path.length === 7) return ["GET", "PATCH", "DELETE"].includes(normalizedMethod);
+    return (
+      path.length === 8 && ["cancel", "write-offs"].includes(path[7]) && normalizedMethod === "POST"
+    );
   }
   if (["store-categories", "store-products"].includes(resource)) {
     if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);

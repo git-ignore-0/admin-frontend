@@ -6,23 +6,23 @@ import { farmBatchQuery } from "@/lib/farm-supply-query";
 import {
   linkFarmProducts,
   recoverFarmProductLinking,
-  recoverFarmProductReadd,
   cancelFarmStockBatch,
+  createFarmStockWriteOff,
   deleteFarm,
+  farmDeleteCapability,
   deleteFarmImage,
+  deleteFarmProduct,
+  deleteFarmStockBatch,
   getFarm,
   getFarmProduct,
   listFarms,
   listFarmProducts,
-  listFarmProductHistory,
   listAvailableFarmProducts,
   listFarmStockBatches,
   saveFarm,
   parseFarmDeleteReasons,
   parseFarmSourceBlocker,
-  readdFarmProduct,
   recoverFarmProductBulkRemove,
-  removeFarmProduct,
   removeFarmProductsBulk,
   updateFarmStockBatch,
   enableFarmTracker,
@@ -133,6 +133,19 @@ it("rejects unversioned rows in the v2 Farm source list", async () => {
   );
   await expect(listFarmProducts(farmId)).rejects.toThrow("invalid_response");
 });
+it("reads sellable stock in the Farm source list and rejects more than the unreserved stock", async () => {
+  const row = { ...farmProduct, primary_image: null, sellable_quantity: 1 };
+  const meta = { page: 1, page_size: 20, total: 1 };
+  fetchMock.mockResolvedValueOnce(Response.json({ data: [row], meta }));
+  await expect(listFarmProducts(farmId)).resolves.toMatchObject({ data: [row] });
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...row, sellable_quantity: farmProduct.available_quantity + 1 }],
+      meta,
+    }),
+  );
+  await expect(listFarmProducts(farmId)).rejects.toThrow("invalid_response");
+});
 const stockBatch: FarmStockBatch = {
   sale_mode: "unit",
   unit_size: farmProduct.unit_size,
@@ -173,21 +186,6 @@ const sourceCapabilities = {
   blockers: { readd: { code: "farm_product_not_removed" } },
 };
 const sourceDetail = { ...farmProduct, capabilities: sourceCapabilities };
-const sourceHistoryEvent = {
-  sale_mode: "unit" as const,
-  id: batchId,
-  action: "farm.product.lifecycle_backfill",
-  created_at: "2026-10-26T00:00:00Z",
-  actor: null,
-  context: {
-    farm_id: farmId,
-    product_id: productId,
-    supply_generation: 1,
-    provenance: "legacy_disabled_link",
-    classified_at: "2026-10-26T00:00:00Z",
-  },
-};
-
 const storeOrderReason = { code: "store_order", id: batchId, label: "NFV-000123" };
 const supplyingProductReason = {
   code: "supplying_product",
@@ -261,9 +259,30 @@ it("reads the same representative reason groups from a DELETE rejection", async 
   const error = { code: "farm_in_use", context: { reasons: deleteReasons } };
   fetchMock.mockResolvedValueOnce(Response.json({ errors: [error] }, { status: 409 }));
 
-  const caught = await deleteFarm(farmId).catch((cause: unknown) => cause);
+  const revision = "a".repeat(64);
+  const caught = await deleteFarm(farmId, revision).catch((cause: unknown) => cause);
   const context = apiErrorContext<unknown>(caught);
   expect(isApiObject(context) && parseFarmDeleteReasons(context.reasons)).toEqual(deleteReasons);
+  // The deletion names the supply its confirmation showed.
+  expect(JSON.parse(fetchMock.mock.lastCall?.[1].body)).toEqual({ expected_revision: revision });
+});
+
+it("reads the supply revision of a delete capability and rejects a malformed one", () => {
+  const revision = "b".repeat(64);
+  expect(farmDeleteCapability({ delete: { allowed: true, reasons: [], revision } })).toEqual({
+    allowed: true,
+    reasons: [],
+    revision,
+  });
+  // An older Core has no revision yet.
+  expect(farmDeleteCapability({ delete: { allowed: true, reasons: [] } })).toEqual({
+    allowed: true,
+    reasons: [],
+  });
+  for (const bad of ["", "B".repeat(64), "b".repeat(63), 1])
+    expect(farmDeleteCapability({ delete: { allowed: true, reasons: [], revision: bad } })).toBe(
+      undefined,
+    );
 });
 
 it.each([
@@ -276,6 +295,57 @@ it.each([
   ["duplicate reason group", [storeOrderReason, { ...storeOrderReason, id: linkId }]],
 ])("rejects %s in the DELETE reasons list", (_case, reasons) => {
   expect(parseFarmDeleteReasons(reasons)).toBeUndefined();
+});
+
+it("reads stock history and held stock as Farm delete reasons", () => {
+  const history = { ...supplyingProductReason, code: "stock_history" };
+  expect(parseFarmDeleteReasons([history, { code: "stock_reserved" }])).toEqual([
+    history,
+    { code: "stock_reserved" },
+  ]);
+  expect(parseFarmDeleteReasons([{ ...history, name_vi: undefined }])).toBeUndefined();
+});
+
+it("deletes a batch and a source with their revisions and expects no content", async () => {
+  fetchMock
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await deleteFarmStockBatch(farmId, productId, batchId, 3);
+  await deleteFarmProduct(farmId, productId, farmProduct);
+  const source = `/api/backend/admin/farms/${farmId}/products/${productId}`;
+  expect(fetchMock.mock.calls[0][0]).toBe(`${source}/batches/${batchId}`);
+  expect(fetchMock.mock.calls[0][1].method).toBe("DELETE");
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ version: 3 });
+  expect(fetchMock.mock.calls[1][0]).toBe(source);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    expected_link_id: linkId,
+    expected_version: 1,
+  });
+});
+
+it("validates the delete capability of a source when Core reports it", async () => {
+  const blocked = {
+    ...sourceDetail,
+    capabilities: {
+      ...sourceCapabilities,
+      can_delete: false,
+      blockers: {
+        ...sourceCapabilities.blockers,
+        delete: {
+          code: "farm_product_in_use",
+          context: { reasons: [{ ...supplyingProductReason, code: "stock_history" }] },
+        },
+      },
+    },
+  };
+  fetchMock.mockResolvedValueOnce(Response.json({ data: blocked }));
+  await expect(getFarmProduct(farmId, productId)).resolves.toEqual(blocked);
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: { ...blocked, capabilities: { ...blocked.capabilities, can_delete: true } },
+    }),
+  );
+  await expect(getFarmProduct(farmId, productId)).rejects.toThrow("invalid_response");
 });
 
 it("validates source detail and passes the request signal to the BFF", async () => {
@@ -334,113 +404,6 @@ it("preserves the order references and remaining supply reported in blocker cont
       context: { ...shortfall.context, shortfall_units: -1 },
     }),
   ).toBeUndefined();
-});
-
-it("fetches paginated lifecycle history with a nullable actor and migration provenance", async () => {
-  const envelope = { data: [sourceHistoryEvent], meta: { page: 2, page_size: 20, total: 21 } };
-  fetchMock.mockResolvedValueOnce(Response.json(envelope));
-  await expect(listFarmProductHistory(farmId, productId, { page: 2 })).resolves.toEqual(envelope);
-  expect(fetchMock.mock.calls[0][0]).toBe(
-    `/api/backend/admin/farms/${farmId}/products/${productId}/history?page=2`,
-  );
-});
-
-it.each([
-  { action: "farm.legacy.unknown" },
-  { actor: { id: "foreign", name: "User" } },
-  { context: { farm_id: productId } },
-  { context: { classified_at: "yesterday" } },
-])("rejects malformed or wrongly scoped source history (%j)", async (override) => {
-  fetchMock.mockResolvedValueOnce(
-    Response.json({
-      data: [{ ...sourceHistoryEvent, ...override }],
-      meta: { page: 1, page_size: 20, total: 1 },
-    }),
-  );
-  await expect(listFarmProductHistory(farmId, productId)).rejects.toThrow("invalid_response");
-});
-
-it("removes a source using the original link identity and source revision", async () => {
-  fetchMock.mockResolvedValueOnce(Response.json({ data: sourceRemoved }));
-  await expect(removeFarmProduct(farmId, productId, farmProduct)).resolves.toEqual(sourceRemoved);
-  expect(fetchMock.mock.calls[0][0]).toBe(
-    `/api/backend/admin/farms/${farmId}/products/${productId}/remove`,
-  );
-  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-    expected_link_id: linkId,
-    expected_version: 1,
-  });
-});
-
-it.each([
-  { id: batchId },
-  { version: 1 },
-  { supply_generation: 2 },
-  { supply_status: "supplying" },
-])(
-  "rejects a remove response that cannot confirm the requested lifecycle change (%j)",
-  async (override) => {
-    fetchMock.mockResolvedValueOnce(Response.json({ data: { ...sourceRemoved, ...override } }));
-    await expect(removeFarmProduct(farmId, productId, farmProduct)).rejects.toThrow(
-      "invalid_response",
-    );
-    expect(fetchMock).toHaveBeenCalledOnce();
-  },
-);
-
-it("verifies the re-add receipt and projected identity without inferring the current lifecycle state", async () => {
-  const intent = {
-    idempotency_key: batchId,
-    expected_link_id: linkId,
-    expected_version: sourceRemoved.version,
-    previous_generation: sourceRemoved.supply_generation,
-  };
-  const action_receipt = {
-    idempotency_key: batchId,
-    action: "readd_farm_product",
-    resource_id: linkId,
-  };
-  const meta = { action_receipt, idempotent_replay: true };
-  const readded = {
-    ...farmProduct,
-    version: 3,
-    supply_generation: 2,
-    initial_quantity: 0,
-    available_quantity: 0,
-    active_batch_count: 0,
-    next_expiry_date: null,
-  };
-  const changed = { ...sourceRemoved, version: 4, supply_generation: 2 };
-  fetchMock
-    .mockResolvedValueOnce(
-      Response.json({ data: readded, meta: { ...meta, idempotent_replay: false } }),
-    )
-    .mockResolvedValueOnce(Response.json({ data: changed, meta }))
-    .mockResolvedValueOnce(Response.json({ data: null, meta }));
-  await expect(readdFarmProduct(farmId, productId, intent)).resolves.toEqual(readded);
-  await expect(recoverFarmProductReadd(farmId, productId, intent)).resolves.toEqual(changed);
-  await expect(recoverFarmProductReadd(farmId, productId, intent)).resolves.toBeNull();
-  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
-    expected_link_id: linkId,
-    expected_version: sourceRemoved.version,
-    idempotency_key: batchId,
-  });
-  expect(fetchMock.mock.calls[1][0]).toBe(
-    `/api/backend/admin/farms/${farmId}/products/${productId}/re-add?creation_key=${batchId}`,
-  );
-  for (const invalid of [
-    { meta },
-    { data: sourceRemoved, meta },
-    { data: { ...changed, farm_id: productId }, meta },
-    { data: { ...changed, product_id: farmId }, meta },
-    { data: null, meta: { ...meta, idempotent_replay: false } },
-    { data: null, meta: { ...meta, action_receipt: { ...action_receipt, resource_id: farmId } } },
-  ]) {
-    fetchMock.mockResolvedValueOnce(Response.json(invalid));
-    await expect(recoverFarmProductReadd(farmId, productId, intent)).rejects.toThrow(
-      "invalid_response",
-    );
-  }
 });
 
 it("rejects absent picker units and wrong pagination", async () => {
@@ -766,7 +729,7 @@ it("writes only the appropriate source or batch revision and accepts a newer sou
   await listFarmStockBatches(
     farmId,
     productId,
-    { page: 2, status: "active", scope: "current" },
+    { page: 2, scope: "current" },
     { source: farmProduct },
   );
   await updateFarmStockBatch(
@@ -783,7 +746,7 @@ it("writes only the appropriate source or batch revision and accepts a newer sou
   await cancelFarmStockBatch(farmId, productId, batchId, 3, farmProduct);
 
   const base = `/api/backend/admin/farms/${farmId}/products/${productId}/batches`;
-  expect(fetchMock.mock.calls[0][0]).toBe(`${base}?page=2&scope=current&status=active`);
+  expect(fetchMock.mock.calls[0][0]).toBe(`${base}?page=2&scope=current`);
   expect(fetchMock.mock.calls[1][0]).toBe(`${base}/${batchId}`);
   expect(fetchMock.mock.calls[1][1].method).toBe("PATCH");
   expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
@@ -1172,3 +1135,64 @@ it.each([
     }
   },
 );
+
+it("records a stock write-off and verifies the returned row and batch", async () => {
+  const input = {
+    kind: "damaged" as const,
+    quantity: 3,
+    reason: "Dập",
+    idempotency_key: "77777777-7777-4777-8777-777777777777",
+  };
+  const writeOff = {
+    id: "88888888-8888-4888-8888-888888888888",
+    batch_id: batchId,
+    kind: "damaged",
+    quantity: 3,
+    effective_date: "2026-10-27",
+    reason: "Dập",
+    actor_id: null,
+    created_at: "2026-10-27T01:00:00Z",
+  };
+  const batch = {
+    ...stockBatch,
+    version: 4,
+    written_off_quantity: 3,
+    remaining_quantity: 7,
+    available_quantity: 7,
+  };
+  fetchMock.mockResolvedValueOnce(Response.json({ data: { write_off: writeOff, batch } }));
+
+  const result = await createFarmStockWriteOff(farmId, productId, stockBatch, input, farmProduct);
+
+  expect(result.batch.written_off_quantity).toBe(3);
+  expect(result.writeOff.id).toBe(writeOff.id);
+  const [url, init] = fetchMock.mock.calls[0];
+  expect(url).toBe(
+    `/api/backend/admin/farms/${farmId}/products/${productId}/batches/${batchId}/write-offs`,
+  );
+  expect(init.method).toBe("POST");
+  expect(new Headers(init.headers).get("X-NFV-Commerce-Contract")).toBe("2");
+  expect(JSON.parse(init.body)).toEqual({ ...input, version: 3, sale_mode: "unit" });
+
+  for (const data of [
+    { write_off: { ...writeOff, quantity: 4 }, batch },
+    { write_off: { ...writeOff, kind: "lost" }, batch },
+    { write_off: { ...writeOff, batch_id: linkId }, batch },
+    { write_off: writeOff, batch: { ...batch, written_off_quantity: undefined } },
+    { write_off: writeOff, batch: { ...batch, version: 3 } },
+    { write_off: writeOff, batch: { ...batch, written_off_quantity: -1 } },
+  ]) {
+    fetchMock.mockResolvedValueOnce(Response.json({ data }));
+    await expect(
+      createFarmStockWriteOff(farmId, productId, stockBatch, input, farmProduct),
+    ).rejects.toThrow("invalid_response");
+  }
+});
+
+it("accepts batches and sources from a Core without write-off totals", async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ data: [stockBatch], meta: { page: 1, page_size: 20, total: 1 } }),
+  );
+  const page = await listFarmStockBatches(farmId, productId, {}, { source: farmProduct });
+  expect(page.data[0].written_off_quantity).toBeUndefined();
+});

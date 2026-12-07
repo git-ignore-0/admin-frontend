@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import FarmBulkSupplyPage from "@/app/(admin)/farms/[id]/stock-batches/new/page";
 import {
@@ -12,7 +12,14 @@ import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { ToastProvider } from "@/components/toast-provider";
 import { FarmBulkSupply } from "@/components/farm-bulk-supply";
-import { getFarm, getFarmProduct, listFarmProducts, postFarmBulkSupply } from "@/lib/farms-api";
+import { StockReceipt } from "@/components/stock-receipt";
+import {
+  getFarm,
+  getFarmProduct,
+  listFarmProducts,
+  listFarms,
+  postFarmBulkSupply,
+} from "@/lib/farms-api";
 import type { FarmBulkSupplyDraft, FarmBulkSupplyProduct } from "@/lib/farm-bulk-draft";
 import type { FarmSupplyInput } from "@/lib/farm-supply-form";
 import {
@@ -21,7 +28,9 @@ import {
   retireFarmAccess,
   retryFarmAccess,
 } from "@/lib/farm-query";
-import type { Farm, FarmProduct, FarmProductDetail } from "@/lib/types";
+import { listStoreCategories } from "@/lib/commerce-api";
+import type { Farm, FarmProduct, FarmProductDetail, StoreCategory } from "@/lib/types";
+import { selectOption } from "@/tests/select-option";
 
 const nav = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -46,7 +55,12 @@ vi.mock("@/lib/farms-api", async (original) => ({
   getFarm: vi.fn(),
   getFarmProduct: vi.fn(),
   listFarmProducts: vi.fn(),
+  listFarms: vi.fn(),
   postFarmBulkSupply: vi.fn(),
+}));
+vi.mock("@/lib/commerce-api", async (original) => ({
+  ...(await original<typeof import("@/lib/commerce-api")>()),
+  listStoreCategories: vi.fn(),
 }));
 vi.mock("@/components/farm-bulk-supply-form", () => ({
   FarmSupplyForm: ({
@@ -57,6 +71,8 @@ vi.mock("@/components/farm-bulk-supply-form", () => ({
     onDraftChange,
     onSubmit,
     review,
+    emptyLabel,
+    filterPopover,
   }: {
     pagination?: { page: number; onChange: (page: number) => void };
     onSearch: (value: string) => void;
@@ -65,8 +81,11 @@ vi.mock("@/components/farm-bulk-supply-form", () => ({
     onDraftChange: (draft: FarmBulkSupplyDraft) => void;
     onSubmit: (input: FarmSupplyInput<FarmBulkSupplyProduct>) => void;
     review?: ReactNode;
+    emptyLabel?: string;
+    filterPopover?: { onOpen?: () => void; children?: ReactNode };
   }) => (
     <>
+      {emptyLabel && <p>{emptyLabel}</p>}
       <button disabled={!pagination} onClick={() => pagination?.onChange(2)}>
         Page two
       </button>
@@ -93,6 +112,8 @@ vi.mock("@/components/farm-bulk-supply-form", () => ({
         Send draft
       </button>
       {review}
+      <button onClick={() => filterPopover?.onOpen?.()}>Open filter</button>
+      {filterPopover?.children}
       <output data-testid="draft">{JSON.stringify(draft)}</output>
     </>
   ),
@@ -139,7 +160,7 @@ it("fetches eligible pages only for the opened Farm and keeps return context", a
       </AdminQueryProvider>
     </AdminI18nProvider>,
   );
-  expect(screen.getByRole("heading", { level: 1, name: "Add supply" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "Receive stock" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "Page two" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Page two" }));
   await waitFor(() =>
@@ -158,13 +179,11 @@ it("fetches eligible pages only for the opened Farm and keeps return context", a
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "Cancel route" }));
-  expect(nav.replace).toHaveBeenCalledWith(
-    `/farms/${id}?search=%2B8491&page=4&supply_search=rau&supply_status=all&supply_page=2`,
-  );
+  expect(nav.replace).toHaveBeenCalledWith("/stock");
   expect(getFarm).toHaveBeenCalledTimes(1);
 });
 
-it("validates the Farm UUID and canonicalizes uppercase links", async () => {
+it("validates the Farm UUID and redirects old supply links to stock receipts", async () => {
   await expect(
     FarmBulkSupplyPage({
       params: Promise.resolve({ id: "bad" }),
@@ -174,10 +193,10 @@ it("validates the Farm UUID and canonicalizes uppercase links", async () => {
   await expect(
     FarmBulkSupplyPage({
       params: Promise.resolve({ id: id.toUpperCase() }),
-      searchParams: Promise.resolve({ supply_page: "2" }),
+      searchParams: Promise.resolve({ supply_page: "2", supply_product: otherId }),
     }),
   ).rejects.toThrow("redirect");
-  expect(nav.redirect).toHaveBeenCalledWith(`/farms/${id}/stock-batches/new?supply_page=2`);
+  expect(nav.redirect).toHaveBeenCalledWith(`/stock/receipts/new?farm=${id}&product=${otherId}`);
 });
 
 const otherId = "bbbbbbbb-1234-4567-8934-123456789abc";
@@ -215,7 +234,14 @@ function draftJourney() {
           }}
         >
           <CaptureClient />
-          <ToastProvider>{farmId && <FarmBulkSupply farmId={farmId} />}</ToastProvider>
+          <ToastProvider>
+            {farmId && (
+              <FarmBulkSupply
+                farmId={farmId}
+                productId={nav.search.get("supply_product") ?? undefined}
+              />
+            )}
+          </ToastProvider>
         </AdminQueryProvider>
       </AdminI18nProvider>
     );
@@ -353,7 +379,7 @@ it("keeps pending and unknown submitted data intact when an edit arrives", async
   expect(Object.isFrozen(submitted)).toBe(true);
 });
 
-it("registers the bulk breadcrumb immediately and adds the actual Farm name after loading", async () => {
+it("registers the receipt breadcrumb under Stock without waiting for the Farm", async () => {
   let finish!: (value: Farm) => void;
   vi.mocked(getFarm).mockImplementationOnce(
     () =>
@@ -385,10 +411,7 @@ it("registers the bulk breadcrumb immediately and adds the actual Farm name afte
     <AdminI18nProvider initialLocale="en">
       <AdminQueryProvider>
         <ToastProvider>
-          <AdminBreadcrumbProvider
-            pathname={`/farms/${id}/stock-batches/new`}
-            search={nav.search.toString()}
-          >
+          <AdminBreadcrumbProvider pathname="/stock/receipts/new" search={nav.search.toString()}>
             <HeaderTrail />
             <FarmBulkSupply farmId={id} />
           </AdminBreadcrumbProvider>
@@ -396,14 +419,201 @@ it("registers the bulk breadcrumb immediately and adds the actual Farm name afte
       </AdminQueryProvider>
     </AdminI18nProvider>,
   );
-  const trail = screen.getByRole("navigation");
-  expect(trail).toHaveTextContent("Add supply");
-  expect(trail).not.toHaveTextContent("Farm details");
+  const trail = within(screen.getByRole("navigation"));
+  expect(trail.getByRole("link", { name: "Stock" })).toHaveAttribute("href", "/stock");
+  expect(trail.getByText("Receive stock")).toBeInTheDocument();
   await act(async () => {
     finish(farm);
   });
-  expect(await screen.findByRole("link", { name: farm.name_en })).toHaveAttribute(
-    "href",
-    `/farms/${id}?search=%2B8491&page=4&supply_search=rau&supply_status=all&supply_page=2`,
+  expect(trail.queryByText(farm.name_en)).not.toBeInTheDocument();
+});
+
+it("opens the receipt form at once and keeps one Farm field before and after a Farm is chosen", async () => {
+  vi.mocked(getFarm).mockResolvedValue(farm);
+  vi.mocked(listFarmProducts).mockResolvedValue({
+    data: [],
+    meta: { page: 1, page_size: 20, total: 0 },
+  });
+  const original = nav.search;
+  onTestFinished(() => {
+    nav.search = original;
+  });
+  const screenFor = (farmId?: string) => {
+    nav.search = new URLSearchParams(farmId ? `farm=${farmId}` : "");
+    return (
+      <AdminI18nProvider initialLocale="vi">
+        <AdminQueryProvider>
+          <ToastProvider>
+            <StockReceipt />
+          </ToastProvider>
+        </AdminQueryProvider>
+      </AdminI18nProvider>
+    );
+  };
+  const rendered = render(screenFor());
+  const before = within(screen.getByRole("region", { name: "Trang trại" }));
+  expect(before.getByRole("combobox", { name: "Trang trại" })).toBeVisible();
+  // The supply form is already there, waiting for the Farm.
+  expect(screen.getByText(/Chọn trang trại giao hàng/u)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Apply search" })).toBeVisible();
+  expect(getFarm).not.toHaveBeenCalled();
+
+  rendered.rerender(screenFor(id));
+  const after = within(await screen.findByRole("region", { name: "Trang trại" }));
+  await waitFor(() =>
+    expect(after.getByRole("combobox", { name: "Trang trại" })).toHaveValue(farm.name_vi),
+  );
+  expect(screen.getAllByRole("combobox", { name: "Trang trại" })).toHaveLength(1);
+  expect(screen.queryByText(/Chọn trang trại giao hàng/u)).not.toBeInTheDocument();
+});
+
+it("returns to the product's batches in the period the receipt was opened from", async () => {
+  const productId = "bbbbbbbb-1234-4567-8934-123456789abc";
+  const original = nav.search;
+  nav.search = new URLSearchParams("from=2027-01-01&to=2027-01-31");
+  try {
+    vi.mocked(getFarm).mockResolvedValue(farm);
+    vi.mocked(getFarmProduct).mockResolvedValue({
+      ...product,
+      product_id: productId,
+      capabilities: { can_create_batch: true },
+    } as FarmProductDetail);
+    vi.mocked(listFarmProducts).mockResolvedValue({
+      data: [],
+      meta: { page: 1, page_size: 20, total: 0 },
+    });
+    render(
+      <AdminI18nProvider initialLocale="en">
+        <AdminQueryProvider>
+          <ToastProvider>
+            <FarmBulkSupply farmId={id} productId={productId} />
+          </ToastProvider>
+        </AdminQueryProvider>
+      </AdminI18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel route" }));
+    expect(nav.replace).toHaveBeenCalledWith(
+      `/stock/products/${productId}?tab=batches&from=2027-01-01&to=2027-01-31&farm=${id}`,
+    );
+  } finally {
+    nav.search = original;
+  }
+});
+
+it("offers inactive Farms on the receipt screen, since Core accepts their supply", async () => {
+  // `farm` is inactive; it can be activated again, so receiving stock for it stays allowed.
+  vi.mocked(listFarms).mockResolvedValue({
+    data: [farm],
+    meta: { page: 1, page_size: 20, total: 1 },
+  });
+  const original = nav.search;
+  onTestFinished(() => {
+    nav.search = original;
+  });
+  nav.search = new URLSearchParams("from=2027-01-01&to=2027-01-31");
+  render(
+    <AdminI18nProvider initialLocale="vi">
+      <AdminQueryProvider>
+        <ToastProvider>
+          <StockReceipt />
+        </ToastProvider>
+      </AdminQueryProvider>
+    </AdminI18nProvider>,
+  );
+  fireEvent.click(screen.getByRole("combobox", { name: "Trang trại" }));
+  const option = await screen.findByRole("option", { name: farm.name_vi });
+  expect(listFarms).toHaveBeenCalledWith({ search: "", page: 1 }, expect.any(AbortSignal));
+  fireEvent.click(option);
+  // Choosing the Farm keeps the period the receipt was opened with.
+  expect(nav.replace).toHaveBeenCalledWith(
+    `/stock/receipts/new?farm=${id}&from=2027-01-01&to=2027-01-31`,
+  );
+});
+
+it("refuses a receipt for a product the Farm removed instead of listing its other products", async () => {
+  const productId = "bbbbbbbb-1234-4567-8934-123456789abc";
+  vi.mocked(getFarm).mockResolvedValue(farm);
+  vi.mocked(getFarmProduct).mockResolvedValue({
+    ...product,
+    product_id: productId,
+    name_vi: "Cải ngọt",
+    name_en: "Bok choy",
+    sku: "RAU-01",
+    supply_status: "removed",
+    capabilities: { can_create_batch: false },
+  } as unknown as FarmProductDetail);
+  render(
+    <AdminI18nProvider initialLocale="vi">
+      <AdminQueryProvider>
+        <ToastProvider>
+          <FarmBulkSupply farmId={id} productId={productId} />
+        </ToastProvider>
+      </AdminQueryProvider>
+    </AdminI18nProvider>,
+  );
+  expect(
+    await screen.findByText(
+      "Cải ngọt không còn được Trang trại Xanh cung cấp nên không nhập hàng được.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Send draft" })).toBeNull();
+  expect(listFarmProducts).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Quay lại kho" }));
+  expect(nav.replace).toHaveBeenCalledWith(expect.stringContaining(`/stock/products/${productId}`));
+});
+
+it("narrows the receipt's product list by category", async () => {
+  const greens = "cccccccc-1234-4567-8934-123456789abc";
+  vi.mocked(getFarm).mockResolvedValue(farm);
+  vi.mocked(listFarmProducts).mockResolvedValue({
+    data: [],
+    meta: { page: 1, page_size: 20, total: 0 },
+  });
+  vi.mocked(listStoreCategories).mockResolvedValue([
+    {
+      id: greens,
+      parent_id: null,
+      slug: "greens",
+      sort_order: 0,
+      is_active: true,
+      depth: 1,
+      has_children: false,
+      product_count: 3,
+      translations: [
+        { locale: "vi", name: "Rau lá", description: "" },
+        { locale: "en", name: "Greens", description: "" },
+      ],
+      created_at: "2026-10-26T00:00:00Z",
+      updated_at: "2026-10-26T00:00:00Z",
+    } as StoreCategory,
+  ]);
+  render(
+    <AdminI18nProvider initialLocale="vi">
+      <AdminQueryProvider>
+        <ToastProvider>
+          <FarmBulkSupply farmId={id} />
+        </ToastProvider>
+      </AdminQueryProvider>
+    </AdminI18nProvider>,
+  );
+  await waitFor(() => expect(listFarmProducts).toHaveBeenCalled());
+  // Categories are read only once the filter opens.
+  expect(listStoreCategories).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Open filter" }));
+  const control = screen.getByRole("combobox", { name: "Danh mục" });
+  await waitFor(() => expect(control).toBeEnabled());
+  selectOption(control, greens);
+  await waitFor(() =>
+    expect(listFarmProducts).toHaveBeenLastCalledWith(
+      id,
+      {
+        supplyStatus: "supplying",
+        productStatus: "active",
+        search: "",
+        page: 1,
+        category_id: greens,
+      },
+      expect.any(AbortSignal),
+    ),
   );
 });

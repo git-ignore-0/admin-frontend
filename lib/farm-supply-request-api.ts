@@ -19,6 +19,7 @@ import {
   type SupplyRequestStatus,
 } from "@/lib/farm-supply-request-contract";
 import type { FarmSupplyProduct } from "@/lib/farm-supply-form";
+import type { CategoryLabel } from "@/lib/store-categories";
 import type { PaginationMeta } from "@/lib/types";
 
 export { supplyRequestStatuses, type SupplyRequestStatus };
@@ -75,7 +76,7 @@ export type FarmerLink = { farm_id: string; url: string };
 type Envelope = { data: unknown; meta?: unknown };
 type Predicate<T> = (input: unknown) => input is T;
 type PageQuery = { page?: number };
-type ProductQuery = PageQuery & { search?: string };
+type ProductQuery = PageQuery & { search?: string; category_id?: string };
 type AdminQuery = ProductQuery & { farm_id?: string; status?: SupplyRequestStatus };
 const farmerRequestsPath = "supply-requests";
 const adminRequestsPath = "admin/farm-supply-requests";
@@ -332,6 +333,36 @@ export async function farmerProducts(token: string, query: ProductQuery, signal?
     isFarmerProduct,
     query.page ?? 1,
   );
+}
+
+/**
+ * The public category tree in one language, for the product picker's filter. Core sends
+ * each name already in the requested language (or its fallback).
+ */
+export async function farmerCategories(
+  token: string,
+  locale: "vi" | "en",
+  signal?: AbortSignal,
+): Promise<CategoryLabel[]> {
+  const { data } = await farmerEnvelope(token, `categories?locale=${locale}`, signal);
+  if (
+    !Array.isArray(data) ||
+    !data.every(
+      (row) =>
+        isApiObject(row) &&
+        uuid(row.id) &&
+        (row.parent_id === null || uuid(row.parent_id)) &&
+        typeof row.slug === "string" &&
+        typeof row.name === "string",
+    )
+  )
+    throw invalidApiResponse();
+  return data.map((row) => ({
+    id: row.id,
+    parent_id: row.parent_id,
+    slug: row.slug,
+    translations: [{ locale, name: row.name }],
+  }));
 }
 
 export async function farmerRequests(token: string, query: PageQuery, signal?: AbortSignal) {

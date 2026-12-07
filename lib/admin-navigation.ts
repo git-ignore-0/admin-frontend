@@ -97,6 +97,11 @@ export function adminNavigation(t: AdminDictionary): readonly AdminNavigationSec
           icon: "farms",
         },
         {
+          href: "/stock",
+          label: t.common.stock,
+          icon: "quota",
+        },
+        {
           href: "/farm-supply-requests",
           label: t.common.farmSupplyRequests,
           icon: "purchase",
@@ -265,6 +270,13 @@ export function resolveAdminBreadcrumbs(
       return [root, { label: t.breadcrumb.editCsaRound }];
     }
     return [root];
+  }
+
+  if (activeItem.href === "/stock") {
+    if (/^\/stock\/products\/[^/]+$/.test(pathname))
+      return [root, { label: t.breadcrumb.productStock }];
+    if (pathname === "/stock/receipts/new") return [root, { label: t.breadcrumb.receiveStock }];
+    return [{ label: activeItem.label }];
   }
 
   if (activeItem.href === "/farms") {

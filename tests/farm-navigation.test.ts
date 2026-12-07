@@ -139,15 +139,15 @@ it("keeps supply browsing separate from Farm list browsing", () => {
     page: 2,
   });
   expect(farmHref(context)).toBe("/farms?search=hue&is_active=true&page=4");
-  expect(farmHref(context, { id: "farm-1", tab: "products", productId: "product-1" })).toBe(
-    "/farms/farm-1/products/product-1?search=hue&is_active=true&page=4&supply_search=rau+sach&supply_status=removed&supply_page=2",
+  expect(farmHref(context, { id: "farm-1", tab: "products" })).toBe(
+    "/farms/farm-1?search=hue&is_active=true&page=4&supply_search=rau+sach&supply_status=removed&supply_page=2",
   );
   expect(farmHref(context, { id: "farm-1" })).toBe(
     "/farms/farm-1?search=hue&is_active=true&page=4&supply_search=rau+sach&supply_status=removed&supply_page=2&tab=information",
   );
 });
 
-it("keeps the product category across Farm tabs, source details and the bulk return path", () => {
+it("keeps the product category across Farm tabs and the bulk return path", () => {
   const category = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const params = new URLSearchParams(
     `search=Hue&supply_search=rau&supply_page=2&supply_category=${category.toUpperCase()}`,
@@ -161,9 +161,6 @@ it("keeps the product category across Farm tabs, source details and the bulk ret
   const query = `search=Hue&supply_search=rau&supply_category=${category}&supply_page=2`;
   expect(farmHref(params, { id: "farm-1", tab: "information" })).toBe(
     `/farms/farm-1?${query}&tab=information`,
-  );
-  expect(farmHref(params, { id: "farm-1", productId: "product-1" })).toBe(
-    `/farms/farm-1/products/product-1?${query}`,
   );
   expect(farmHref(params, { id: "farm-1", bulk: true })).toBe(
     `/farms/farm-1/stock-batches/new?${query}`,

@@ -33,6 +33,7 @@ const vi = {
     farms: "Trang trại",
     farmList: "Danh sách trang trại",
     farmSupplyRequests: "Yêu cầu nhập sản phẩm",
+    stock: "Kho",
     website: "Website",
     points: "Điểm",
     rewards: "Quà đổi điểm",
@@ -103,6 +104,8 @@ const vi = {
     categoryDetails: "Chi tiết danh mục",
     membershipDetails: "Chi tiết gói CSA",
     newFarm: "Thêm trang trại",
+    productStock: "Kho của sản phẩm",
+    receiveStock: "Nhập hàng",
   },
   shippingSettings: {
     title: "Cấu hình giao hàng",
@@ -1514,6 +1517,7 @@ const en: AdminDictionary = {
     farms: "Farms",
     farmList: "Farm list",
     farmSupplyRequests: "Supply requests",
+    stock: "Stock",
     website: "Website",
     points: "Points",
     rewards: "Rewards",
@@ -1585,6 +1589,8 @@ const en: AdminDictionary = {
     categoryDetails: "Category details",
     membershipDetails: "CSA membership details",
     newFarm: "Add farm",
+    productStock: "Product stock",
+    receiveStock: "Receive stock",
   },
   shippingSettings: {
     title: "Delivery settings",

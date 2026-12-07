@@ -12,7 +12,8 @@ export function validSupplyQuery(params: URLSearchParams, allowed: readonly stri
     if (name === "page")
       return /^[0-9]+$/u.test(value) && Number(value) >= 1 && Number(value) <= 10_000;
     if (name === "search") return Array.from(value.trim()).length <= 200;
-    if (name === "farm_id") return UUID_PATH_SEGMENT.test(value);
+    if (name === "farm_id" || name === "category_id") return UUID_PATH_SEGMENT.test(value);
+    if (name === "locale") return value === "vi" || value === "en";
     return supplyRequestStatuses.some((status) => status === value);
   });
 }

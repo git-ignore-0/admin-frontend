@@ -29,7 +29,9 @@ function allowedQuery(method: string, path: string[]) {
   if (method !== "GET") return null;
   if (path.length === 1) {
     if (resource === "farm") return [];
-    if (resource === "products") return ["page", "search"];
+    if (resource === "products") return ["page", "search", "category_id"];
+    // The public category tree, for the product picker's category filter.
+    if (resource === "categories") return ["locale"];
     if (resource === "supply-requests") return ["page"];
   }
   if (path.length === 2 && resource === "supply-requests" && UUID_PATH_SEGMENT.test(id)) return [];
@@ -88,7 +90,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   if (request.signal.aborted)
     return new NextResponse(null, { status: 499, headers: privateHeaders });
 
-  const target = buildBackendTarget(authOrigin(), ["farmer", ...path], request.nextUrl.search);
+  const upstream = path[0] === "categories" ? ["public", "store-categories"] : ["farmer", ...path];
+  const target = buildBackendTarget(authOrigin(), upstream, request.nextUrl.search);
   const deadline = AbortSignal.timeout(10_000);
   const signal =
     !isWrite && typeof AbortSignal.any === "function"
@@ -98,7 +101,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     const response = await fetch(target, {
       method: request.method,
       headers: {
-        "X-Farm-Token": token,
+        // The public catalog needs no Farm credential; keep it off that request.
+        ...(path[0] === "categories" ? {} : { "X-Farm-Token": token }),
         ...(commerceContract ? { [COMMERCE_CONTRACT_HEADER]: commerceContract } : {}),
         Accept: "application/json",
         ...(isWrite ? { "Content-Type": "application/json" } : {}),

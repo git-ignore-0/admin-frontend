@@ -35,7 +35,8 @@ type DeleteIssue = {
   | { kind: "rejected"; rejection: DeleteRejection }
 );
 type DeleteAttempt =
-  { kind: "delete"; priorUncertain: boolean } | { kind: "verify"; issue: DeleteIssue };
+  | { kind: "delete"; priorUncertain: boolean; revision?: string }
+  | { kind: "verify"; issue: DeleteIssue };
 type DeleteResult = { issue?: DeleteIssue; rejection?: unknown };
 
 function rejection(cause: unknown): DeleteRejection | undefined {
@@ -117,7 +118,7 @@ export function useFarmDeletion(farmId: string) {
       if (attempt.kind === "verify") check = attempt.issue;
       else {
         try {
-          await deleteFarm(farmId);
+          await deleteFarm(farmId, attempt.revision);
           if (permitted()) confirmFarmGone(client, farmId);
           return {};
         } catch (cause) {
@@ -150,7 +151,8 @@ export function useFarmDeletion(farmId: string) {
     },
   });
 
-  function run(kind: DeleteAttempt["kind"]) {
+  /** ``revision`` is the supply revision the confirmation showed; ``delete`` sends only that. */
+  function run(kind: DeleteAttempt["kind"], revision?: string) {
     const previous = cache.findAll(filters).at(-1);
     if (
       previous?.state.status === "pending" ||
@@ -166,14 +168,21 @@ export function useFarmDeletion(farmId: string) {
       if (!oldIssue) return;
       attempt = { kind, issue: oldIssue };
     } else {
+      // The deletion names the supply the confirmation showed, never a newer read.
+      const shown = farmDeleteCapability(verifiedFarmDetail(client, farmId)?.capabilities);
       if (
-        farmDeleteCapability(verifiedFarmDetail(client, farmId)?.capabilities)?.allowed !== true ||
+        shown?.allowed !== true ||
+        shown.revision !== revision ||
         cache.find(farmDeleteSupplyWriteFilters(farmId)) ||
         farmFarmerLinkBlocksDelete(client, farmId) ||
         (oldIssue && !mayConfirmAgain(oldIssue))
       )
         return;
-      attempt = { kind, priorUncertain: oldIssue?.kind === "uncertain" };
+      attempt = {
+        kind,
+        priorUncertain: oldIssue?.kind === "uncertain",
+        revision: shown.revision,
+      };
     }
     const operation = mutateAsync(attempt).then((result) => {
       if (!result.issue) {

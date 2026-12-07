@@ -1,15 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useEffect, useSyncExternalStore } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { deferred } from "@/tests/deferred";
 import { selectOption } from "@/tests/select-option";
 
 import { FarmList } from "@/components/farm-list";
 import { FarmEditor } from "@/components/farm-editor";
 import { FarmProducts } from "@/components/farm-products";
-import { FarmSourceDetail } from "@/components/farm-source-detail";
+import { StockFarmBatches } from "@/components/stock-farm-batches";
 import { FarmStockBatches } from "@/components/farm-stock-batches";
+import { FarmSourceDeleteDialog } from "@/components/farm-source-delete-dialog";
 import { FarmDetail } from "@/components/farm-detail";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
@@ -19,16 +20,15 @@ import {
 } from "@/components/admin-breadcrumb-context";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { ToastProvider } from "@/components/toast-provider";
-import { invalidateFarmDetail } from "@/lib/farm-detail-snapshot";
 import {
   farmAccess,
-  farmBulkWriteKey,
   farmDetailKey,
   farmListKey,
   farmProductLinkWriteKey,
   farmSupplyKey,
 } from "@/lib/farm-query";
-import { farmBatchQuery } from "@/lib/farm-supply-query";
+import { farmBatchQuery, farmSourceQuery } from "@/lib/farm-supply-query";
+import { stockReportKey } from "@/lib/stock-ledger-api";
 import type {
   AvailableFarmProduct,
   Farm,
@@ -52,14 +52,15 @@ const mocks = vi.hoisted(() => ({
   add: vi.fn(),
   recoverAdd: vi.fn(),
   source: vi.fn(),
-  history: vi.fn(),
-  readd: vi.fn(),
-  removeLink: vi.fn(),
   bulkRemove: vi.fn(),
   recoverBulkRemove: vi.fn(),
   batches: vi.fn(),
   updateBatch: vi.fn(),
   cancelBatch: vi.fn(),
+  deleteBatch: vi.fn(),
+  getBatch: vi.fn(),
+  deleteSource: vi.fn(),
+  writeOff: vi.fn(),
   productDetail: vi.fn(),
   categories: vi.fn(),
   available: vi.fn(),
@@ -99,14 +100,15 @@ vi.mock("@/lib/farms-api", async (importOriginal) => ({
   linkFarmProducts: mocks.add,
   recoverFarmProductLinking: mocks.recoverAdd,
   getFarmProduct: mocks.source,
-  listFarmProductHistory: mocks.history,
-  readdFarmProduct: mocks.readd,
-  removeFarmProduct: mocks.removeLink,
   removeFarmProductsBulk: mocks.bulkRemove,
   recoverFarmProductBulkRemove: mocks.recoverBulkRemove,
   listFarmStockBatches: mocks.batches,
   updateFarmStockBatch: mocks.updateBatch,
   cancelFarmStockBatch: mocks.cancelBatch,
+  deleteFarmStockBatch: mocks.deleteBatch,
+  getFarmStockBatch: mocks.getBatch,
+  deleteFarmProduct: mocks.deleteSource,
+  createFarmStockWriteOff: mocks.writeOff,
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace, push: mocks.push, refresh: mocks.refresh }),
@@ -138,7 +140,7 @@ const farm = {
   is_active: true,
   in_stock_product_count: 8,
   out_of_stock_product_count: 4,
-  capabilities: { delete: { allowed: true, reasons: [] } },
+  capabilities: { delete: { allowed: true, reasons: [], revision: "c".repeat(64) } },
   version: 2,
   created_at: "2026-01-01",
   updated_at: "2026-10-15",
@@ -338,7 +340,6 @@ beforeEach(() => {
   mocks.get.mockResolvedValue(farm);
   mocks.linked.mockResolvedValue(linkedResult([]));
   mocks.source.mockResolvedValue(supplying);
-  mocks.history.mockResolvedValue(linkedResult([]));
   mocks.available.mockResolvedValue({
     data: [unlinkedProduct],
     meta: { page: 1, page_size: 30, total: 1 },
@@ -827,6 +828,27 @@ const liveBatch: FarmStockBatch = {
   created_at: "2026-10-26T00:00:00Z",
   updated_at: "2026-10-26T00:00:00Z",
 };
+// The stock screen always passes its period; this one covers the fixture batches.
+const batchPeriod = { start: "2026-10-01", end: "2026-11-30" };
+const batchMenuName = /^(Thao tác khác cho lô|More actions for batch) /u;
+
+async function openBatchAction(action: string) {
+  fireEvent.click(await screen.findByRole("button", { name: batchMenuName }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
+function expectBatchActionsLocked() {
+  for (const button of screen.queryAllByRole("button", { name: batchMenuName })) {
+    expect(button).toBeDisabled();
+  }
+}
+
+function expectBatchActionsUnlocked() {
+  for (const button of screen.queryAllByRole("button", { name: batchMenuName })) {
+    expect(button).toBeEnabled();
+  }
+}
+
 function prepareInventory() {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));
@@ -841,9 +863,9 @@ it("selects a date from the Foundation calendar and closes an open calendar duri
   mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
   const pending = deferred<FarmStockBatch>();
   mocks.updateBatch.mockReturnValue(pending.promise);
-  view(<FarmSourceDetail farm={farm} productId="product-1" />, "en");
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />, "en");
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit supply batch" }));
+  await openBatchAction("Edit supply batch");
   const dialog = within(screen.getByRole("dialog", { name: "Edit supply batch" }));
   expect(dialog.getByText("Selling unit")).toBeVisible();
   const quantity = dialog.getByRole<HTMLInputElement>("textbox", {
@@ -903,6 +925,28 @@ it("selects a date from the Foundation calendar and closes an open calendar duri
   await act(async () => pending.resolve(liveBatch));
 });
 
+it("keeps the selling start of an upcoming batch that already has a recorded loss", async () => {
+  prepareInventory();
+  mocks.batches.mockResolvedValue({
+    data: [
+      {
+        ...liveBatch,
+        start_date: "2026-11-02",
+        end_date: "2026-11-08",
+        status: "upcoming",
+        written_off_quantity: 2,
+      },
+    ],
+    meta: { page: 1, page_size: 20, total: 1 },
+  });
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />, "en");
+
+  await openBatchAction("Edit supply batch");
+  const dialog = within(screen.getByRole("dialog", { name: "Edit supply batch" }));
+  expect(dialog.getByRole("button", { name: "Open start date picker" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: "Open end date picker" })).toBeEnabled();
+});
+
 it("limits both the calendar and manual dates to the saved window for a stopped product", async () => {
   prepareInventory();
   mocks.source.mockResolvedValue({ ...supplying, product_status: "discontinued" });
@@ -910,9 +954,9 @@ it("limits both the calendar and manual dates to the saved window for a stopped 
     data: [{ ...liveBatch, start_date: "2026-11-02", end_date: "2026-11-08", status: "upcoming" }],
     meta: { page: 1, page_size: 20, total: 1 },
   });
-  view(<FarmSourceDetail farm={farm} productId="product-1" />, "en");
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />, "en");
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit supply batch" }));
+  await openBatchAction("Edit supply batch");
   const dialog = within(screen.getByRole("dialog", { name: "Edit supply batch" }));
   const start = dialog.getByRole("textbox", { name: "Start date" });
   const startPicker = dialog.getByRole("button", { name: "Open start date picker" });
@@ -936,9 +980,9 @@ it("enforces existing batch boundaries for stopped inventory and reports a reser
   mocks.source.mockResolvedValue({ ...supplying, product_status: "discontinued" });
   mocks.updateBatch.mockRejectedValue(Object.assign(new Error("stock_reserved"), { status: 409 }));
   mocks.cancelBatch.mockRejectedValue(Object.assign(new Error("stock_reserved"), { status: 409 }));
-  view(<FarmSourceDetail farm={farm} productId="product-1" />);
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Sửa đợt cung cấp" }));
+  await openBatchAction("Sửa đợt cung cấp");
   const edit = within(screen.getByRole("dialog", { name: "Sửa đợt cung cấp" }));
   const quantity = edit.getByLabelText("Số lượng đơn vị bán");
   const end = edit.getByLabelText("Ngày kết thúc");
@@ -969,11 +1013,41 @@ it("enforces existing batch boundaries for stopped inventory and reports a reser
   expect(quantity).toHaveValue("8");
   fireEvent.click(edit.getByRole("button", { name: "Hủy" }));
 
-  fireEvent.click(screen.getByRole("button", { name: "Hủy đợt cung cấp" }));
+  await openBatchAction("Hủy đợt cung cấp");
   const cancel = within(screen.getByRole("dialog", { name: "Hủy đợt cung cấp" }));
   fireEvent.click(cancel.getByRole("button", { name: "Hủy đợt cung cấp" }));
   expect(await cancel.findByText(/Tồn kho đã được giữ/)).toBeVisible();
   expect(mocks.cancelBatch).toHaveBeenCalledOnce();
+});
+
+it("deletes only an untouched batch and explains why a used one stays", async () => {
+  prepareInventory();
+  mocks.batches.mockResolvedValue({
+    data: [{ ...liveBatch, deletable: true }],
+    meta: { page: 1, page_size: 20, total: 1 },
+  });
+  mocks.deleteBatch
+    .mockRejectedValueOnce(fail("stock_batch_in_use", 409))
+    .mockResolvedValueOnce(undefined);
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+
+  await openBatchAction("Xóa đợt cung cấp");
+  const dialog = within(screen.getByRole("dialog", { name: "Xóa đợt cung cấp" }));
+  expect(dialog.getByText(/26\/10\/2026 đến 01\/11\/2026.*không thể hoàn tác/)).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "Xóa đợt cung cấp" }));
+  expect(await dialog.findByText(/đã được dùng nên không thể xóa/)).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "Xóa đợt cung cấp" }));
+  expect(await screen.findByText("Đã xóa đợt cung cấp.")).toBeVisible();
+  expect(mocks.deleteBatch).toHaveBeenCalledWith("farm-1", "product-1", "batch-1", 1);
+  expect(mocks.deleteBatch).toHaveBeenCalledTimes(2);
+});
+
+it("hides Delete for a batch Core does not report as untouched", async () => {
+  prepareInventory();
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+  fireEvent.click(await screen.findByRole("button", { name: batchMenuName }));
+  expect(await screen.findByRole("menuitem", { name: "Hủy đợt cung cấp" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Xóa đợt cung cấp" })).not.toBeInTheDocument();
 });
 
 it.each([
@@ -986,9 +1060,9 @@ it.each([
     mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
     const pending = deferred<FarmStockBatch>();
     mocks[action].mockReturnValue(pending.promise);
-    view(<FarmSourceDetail farm={farm} productId="product-1" />);
-    await screen.findByText("Đang hiệu lực", { selector: ".mantine-Badge-label" });
-    fireEvent.click(screen.getByRole("button", { name: open }));
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    await screen.findByText("Đang bán", { selector: ".mantine-Badge-label" });
+    await openBatchAction(open);
     const dialog = within(screen.getByRole("dialog", { name: dialogName }));
     const button = dialog.getByRole("button", { name: submit });
     act(() => {
@@ -1007,44 +1081,33 @@ it("aborts stale source reads and does not load batches until the new source is 
     farm_id: "farm-2",
     name_vi: "Rau ở Farm mới",
   });
-  const rendered = view(<FarmSourceDetail farm={farm} productId="product-1" />);
+  const rendered = view(
+    <StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />,
+  );
   await waitFor(() => expect(mocks.source).toHaveBeenCalledOnce());
   expect(mocks.batches).not.toHaveBeenCalled();
   rendered.rerender(
     <AdminI18nProvider initialLocale="vi">
       <ToastProvider>
         <AdminQueryProvider>
-          <FarmSourceDetail farm={{ ...farm, id: "farm-2" }} productId="product-1" />
+          <StockFarmBatches farmId="farm-2" productId="product-1" period={batchPeriod} />
         </AdminQueryProvider>
       </ToastProvider>
     </AdminI18nProvider>,
   );
-  expect(await screen.findByRole("heading", { name: "Rau ở Farm mới" })).toBeVisible();
+  await waitFor(() => expect(mocks.batches).toHaveBeenCalledOnce());
   await act(async () => old.resolve(supplying));
   expect((mocks.source.mock.calls[0][2] as AbortSignal).aborted).toBe(true);
   expect(screen.queryByText("Rau muống")).not.toBeInTheDocument();
   expect(mocks.batches).toHaveBeenCalledExactlyOnceWith(
     "farm-2",
     "product-1",
-    { scope: "current", page: 1 },
+    { scope: "all", period: batchPeriod, page: 1 },
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
 });
 
-it("opens the shared supply flow from an eligible source without opening a separate stock form", async () => {
-  const productId = "11111111-1111-4111-8111-111111111111";
-  setRoute("/farms/farm-1/products/" + productId + "?search=Hue&supply_status=all");
-  mocks.source.mockResolvedValue({ ...supplying, product_id: productId });
-  view(<FarmSourceDetail farm={farm} productId={productId} />);
-  const addSupply = await screen.findByRole("link", { name: "Bổ sung nguồn cung" });
-  expect(addSupply).toHaveAttribute(
-    "href",
-    `/farms/farm-1/stock-batches/new?search=Hue&supply_status=all&supply_product=${productId}`,
-  );
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-});
-
-it("shows the linked-product thumbnail and keeps category filters in source links", async () => {
+it("shows the linked-product thumbnail and links the product to its stock at this Farm", async () => {
   const image: MediaAsset = {
     id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
     url: "http://localhost:3000/media/products/greens.webp",
@@ -1075,7 +1138,7 @@ it("shows the linked-product thumbnail and keeps category filters in source link
   );
   expect(screen.getByRole("link", { name: "Rau muống" })).toHaveAttribute(
     "href",
-    `/farms/farm-1/products/product-1?search=Hue&page=2&supply_search=rau&supply_category=${greensCategoryId}`,
+    "/stock/products/product-1?tab=batches&farm=farm-1",
   );
   expect(screen.getByRole("button", { name: "Xóa tìm kiếm" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
@@ -1283,7 +1346,7 @@ it.each(["directory", "products"] as const)(
     const loadingTable = screen.getByRole("table", { hidden: true });
     const viewport = loadingTable.closest<HTMLElement>("[aria-hidden=true]");
     expect(viewport).not.toHaveAttribute("tabindex");
-    expect(loadingTable.querySelectorAll("thead th")).toHaveLength(products ? 4 : 3);
+    expect(loadingTable.querySelectorAll("thead th")).toHaveLength(products ? 5 : 3);
     expect(loadingTable.querySelectorAll("tbody tr")).toHaveLength(3);
     expect(loadingTable.querySelector("button, a, input, select, [tabindex]")).toBeNull();
     expect(screen.getAllByRole("status")).toHaveLength(1);
@@ -1351,7 +1414,7 @@ it("shows mixed historical batch quantities with their own packaging and no acti
   view(
     <FarmStockBatches
       source={{ ...linkedProduct, supply_generation: 2 }}
-      filter={{ scope: "all", page: 1 }}
+      filter={{ scope: "all", period: batchPeriod, page: 1 }}
       locked={false}
       onEdit={vi.fn()}
       onCancel={vi.fn()}
@@ -1367,7 +1430,7 @@ it("shows mixed historical batch quantities with their own packaging and no acti
   expect(within(second).getByText(/0.3 kg/)).toBeVisible();
   expect(within(second).queryByRole("button")).not.toBeInTheDocument();
   const current = screen.getByText("500 pack").closest("tr")!;
-  expect(within(current).getByRole("button", { name: "Edit supply batch" })).toBeEnabled();
+  expect(within(current).getByRole("button", { name: batchMenuName })).toBeEnabled();
 });
 
 it("keeps stock batches read-only after a transient refresh error until revalidation succeeds", async () => {
@@ -1400,26 +1463,22 @@ it("keeps stock batches read-only after a transient refresh error until revalida
     </>,
     "en",
   );
-  const edit = await screen.findByRole("button", { name: "Edit supply batch" });
-  const cancel = screen.getByRole("button", { name: "Cancel supply batch" });
-  expect(edit).toBeEnabled();
-  expect(cancel).toBeEnabled();
+  const more = await screen.findByRole("button", { name: batchMenuName });
+  expect(more).toBeEnabled();
   await act(async () => client.invalidateQueries({ queryKey: query.queryKey }));
 
   const alert = await screen.findByRole("alert");
-  expect(screen.getByRole("table", { name: "Supply batches" })).toBeVisible();
+  expect(screen.getByRole("table", { name: "Batches" })).toBeVisible();
   expect(screen.getByText("21 results")).toBeVisible();
-  expect(edit).toBeDisabled();
-  expect(cancel).toBeDisabled();
-  fireEvent.click(edit);
-  fireEvent.click(cancel);
+  expect(more).toBeDisabled();
+  fireEvent.click(more);
+  expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
   expect(onEdit).not.toHaveBeenCalled();
   expect(onCancel).not.toHaveBeenCalled();
   fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
-  expect(edit).toBeDisabled();
+  expect(more).toBeDisabled();
   await act(async () => retry.resolve(first));
-  await waitFor(() => expect(edit).toBeEnabled());
-  expect(cancel).toBeEnabled();
+  await waitFor(() => expect(more).toBeEnabled());
 });
 
 it("reviews a newer Farm version after conflict and cleans the photo when the draft is undone", async () => {
@@ -1682,7 +1741,7 @@ it("reads fresh Delete blockers on 409 and confirms deactivation as a separate a
   expect(screen.getByDisplayValue("Bản nháp")).toBeVisible();
 });
 
-it("discloses only representative source, order, and archived supply links and preserves Farm context", async () => {
+it("discloses only representative source, order, and archived supply links, with products opening their stock", async () => {
   const archive = {
     ...supplyingDeleteReason,
     code: "legacy_supply" as const,
@@ -1705,7 +1764,7 @@ it("discloses only representative source, order, and archived supply links and p
   for (const name of ["Rau muống", "Rau archive"]) {
     expect(dialog.getByRole("link", { name })).toHaveAttribute(
       "href",
-      `/farms/${farm.id}/products/${supplyingDeleteReason.id}?search=Hue&page=2&supply_status=all`,
+      `/stock/products/${supplyingDeleteReason.id}?tab=batches&farm=${farm.id}`,
     );
   }
   expect(dialog.getByRole("link", { name: "NFV-000123" })).toBeVisible();
@@ -1718,6 +1777,28 @@ it("discloses only representative source, order, and archived supply links and p
   expect(mocks.get).toHaveBeenCalledTimes(1);
   expect(mocks.removeFarm).not.toHaveBeenCalled();
   expect(mocks.source).not.toHaveBeenCalled();
+});
+
+it("lists stock history and held stock as reasons a Farm cannot be deleted", async () => {
+  const history = { ...supplyingDeleteReason, code: "stock_history" as const };
+  mocks.get.mockResolvedValue({
+    ...farm,
+    capabilities: { delete: { allowed: false, reasons: [history] } },
+  });
+  const first = view(<FarmDetail farmId={farm.id} />);
+  let dialog = within(await openFarmAction());
+  expect(dialog.getByText(/Lịch sử nhập – bán/)).toBeVisible();
+  expect(dialog.getByRole("link", { name: "Rau muống" })).toBeVisible();
+  first.unmount();
+
+  mocks.get.mockResolvedValue({
+    ...farm,
+    capabilities: { delete: { allowed: false, reasons: [{ code: "stock_reserved" }] } },
+  });
+  view(<FarmDetail farmId={farm.id} />);
+  dialog = within(await openFarmAction());
+  expect(dialog.getByText("Hàng đang giữ cho đơn hoặc CSA")).toBeVisible();
+  expect(dialog.queryByRole("link")).not.toBeInTheDocument();
 });
 
 it.each([undefined, { delete: { allowed: true, reasons: [orderDeleteReason] } }])(
@@ -1748,7 +1829,8 @@ it("keeps confirmation unavailable after a protected conflict when an immediate 
   );
   expect(mocks.get).toHaveBeenCalledTimes(3);
   expect(dialog.queryByRole("button", { name: "Xóa" })).not.toBeInTheDocument();
-  expect(mocks.removeFarm).toHaveBeenCalledTimes(1);
+  // The deletion names the supply the confirmation showed.
+  expect(mocks.removeFarm).toHaveBeenCalledExactlyOnceWith(farm.id, "c".repeat(64));
   expect(mocks.replace).not.toHaveBeenCalled();
 });
 
@@ -1868,6 +1950,32 @@ it("shows validated previous rejection reasons when current Farm verification fa
   expect(mocks.removeFarm).toHaveBeenCalledTimes(1);
 });
 
+it("asks again when stock changed after the confirmation opened, though the Farm version did not", async () => {
+  let client!: QueryClient;
+  mocks.removeFarm.mockResolvedValue(undefined);
+  viewFarmInformation(
+    <CaptureQueryClient
+      capture={(value) => {
+        client = value;
+      }}
+    />,
+  );
+  const dialog = within(await openFarmAction());
+  // A batch was received meanwhile: same Farm version, new supply revision.
+  const restocked = "d".repeat(64);
+  act(() => {
+    client.setQueryData(farmDetailKey(farm.id), {
+      ...farm,
+      capabilities: { delete: { allowed: true, reasons: [], revision: restocked } },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Xóa" }));
+  });
+  expect(mocks.removeFarm).not.toHaveBeenCalled();
+  expect(await dialog.findByText(/Hãy xem lại và xác nhận/)).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "Xóa" }));
+  await waitFor(() => expect(mocks.removeFarm).toHaveBeenCalledExactlyOnceWith(farm.id, restocked));
+});
+
 it("uses the same confirmation dialog and requires a second click after the displayed Farm changes", async () => {
   let client!: QueryClient;
   mocks.removeFarm.mockResolvedValue(undefined);
@@ -1972,24 +2080,6 @@ it("retires only the deleted Farm when its 204 arrives after navigating to anoth
   await act(async () => pending.resolve(undefined));
   expect(client.getQueryData(farmDetailKey(farm.id))).toBeNull();
   expect(client.getQueryData(farmDetailKey(other.id))).toEqual(other);
-  expect(mocks.replace).not.toHaveBeenCalled();
-});
-
-it("keeps supply writes locked on a source route through pending and uncertain Delete", async () => {
-  prepareInventory();
-  const pending = deferred<void>();
-  mocks.removeFarm.mockReturnValueOnce(pending.promise);
-  const page = view(<FarmDetail farmId={farm.id} />);
-  fireEvent.click(within(await openFarmAction()).getByRole("button", { name: "Xóa" }));
-  await waitFor(() => expect(mocks.removeFarm).toHaveBeenCalledTimes(1));
-  page.change(<FarmDetail farmId={farm.id} productId="product-1" />);
-  const remove = await screen.findByRole("button", { name: "Gỡ sản phẩm" });
-  expect(remove).toBeDisabled();
-  await act(async () => pending.reject(fail("request_timeout", 408)));
-  expect(await screen.findByText(/lần xóa trước chưa được xác nhận/)).toBeVisible();
-  expect(remove).toBeDisabled();
-  fireEvent.click(remove);
-  expect(mocks.removeLink).not.toHaveBeenCalled();
   expect(mocks.replace).not.toHaveBeenCalled();
 });
 
@@ -2152,7 +2242,7 @@ it("retires the Farm and supply cache after a confirmed Delete and restores list
     confirm.click();
     confirm.click();
   });
-  expect(mocks.removeFarm).toHaveBeenCalledExactlyOnceWith(farm.id);
+  expect(mocks.removeFarm).toHaveBeenCalledExactlyOnceWith(farm.id, "c".repeat(64));
   expect(client!.getQueryData(farmDetailKey(farm.id))).toBeNull();
   expect(client!.getQueryData(sourceKey)).toBeUndefined();
   expect(client!.getQueryState(farmListKey)?.isInvalidated).toBe(true);
@@ -2164,241 +2254,15 @@ it("retires the Farm and supply cache after a confirmed Delete and restores list
   expect(mocks.get).toHaveBeenCalledTimes(1);
 });
 
-it("opens supply through a contextual link without fetching capabilities or batches for rows", async () => {
+it("opens a product's stock at this Farm without fetching capabilities or batches for rows", async () => {
   setRoute("/farms/farm-1?search=Hue&supply_search=rau&supply_status=all");
   mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
   view(<FarmDetail farmId="farm-1" />);
   const link = await screen.findByRole("link", { name: "Rau muống" });
-  expect(link).toHaveAttribute(
-    "href",
-    "/farms/farm-1/products/product-1?search=Hue&supply_search=rau&supply_status=all",
-  );
+  expect(link).toHaveAttribute("href", "/stock/products/product-1?tab=batches&farm=farm-1");
   expect(mocks.linked).toHaveBeenCalledTimes(1);
   expect(mocks.batches).not.toHaveBeenCalled();
   expect(mocks.tracker).not.toHaveBeenCalled();
-});
-
-it.each([false, undefined, "true"])(
-  "disables supply natively for an unverified or ineligible Farm (%s)",
-  async (can_add_supply) => {
-    mocks.get.mockResolvedValue({
-      ...farm,
-      capabilities: { ...farm.capabilities, can_add_supply },
-    });
-    mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
-    view(<FarmDetail farmId={farm.id} />);
-    await screen.findByRole("link", { name: "Rau muống" });
-    const supply = screen.getByRole("button", { name: "Bổ sung nguồn cung" });
-    expect(supply).toBeDisabled();
-    expect(supply).not.toHaveAttribute("href");
-    fireEvent.keyDown(supply, { key: "Enter" });
-    fireEvent.keyDown(supply, { key: " " });
-    fireEvent.click(supply);
-    expect(mocks.push).not.toHaveBeenCalled();
-    expect(mocks.get).toHaveBeenCalledTimes(1);
-  },
-);
-
-it("uses verified Farm capability through search, same-version updates and failed refresh", async () => {
-  setRoute("/farms/farm-1?supply_search=missing&supply_status=removed");
-  const eligible = {
-    ...farm,
-    is_active: false,
-    in_stock_product_count: 0,
-    capabilities: { ...farm.capabilities, can_add_supply: true },
-  };
-  mocks.get.mockResolvedValue(eligible);
-  let client!: QueryClient;
-  view(
-    <>
-      <CaptureQueryClient
-        capture={(current) => {
-          client = current;
-        }}
-      />
-      <FarmDetail farmId={farm.id} />
-    </>,
-  );
-  expect(await screen.findByRole("link", { name: "Bổ sung nguồn cung" })).toBeVisible();
-  const refresh = deferred<Farm>();
-  mocks.get.mockReturnValueOnce(refresh.promise);
-  act(() => void client.invalidateQueries({ queryKey: farmDetailKey(farm.id) }));
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  await act(async () =>
-    refresh.resolve({
-      ...eligible,
-      capabilities: { ...eligible.capabilities, can_add_supply: false },
-    }),
-  );
-  expect(screen.getByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  await act(() => client.invalidateQueries({ queryKey: farmDetailKey(farm.id) }));
-  expect(await screen.findByRole("link", { name: "Bổ sung nguồn cung" })).toBeVisible();
-  mocks.get.mockRejectedValueOnce(new Error("network_error"));
-  await act(() => client.invalidateQueries({ queryKey: farmDetailKey(farm.id) }));
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-});
-
-it("keeps supply disabled when a competing same-version response makes capability ambiguous", async () => {
-  const eligible = { ...farm, capabilities: { ...farm.capabilities, can_add_supply: true } };
-  const unavailable = { ...farm, capabilities: { ...farm.capabilities, can_add_supply: false } };
-  const key = farmDetailKey(farm.id);
-  mocks.get.mockResolvedValue(eligible);
-  let client!: QueryClient;
-  view(
-    <>
-      <CaptureQueryClient
-        capture={(current) => {
-          client = current;
-        }}
-      />
-      <FarmDetail farmId={farm.id} />
-    </>,
-  );
-  await screen.findByRole("link", { name: "Bổ sung nguồn cung" });
-  const late = deferred<Farm>();
-  mocks.get.mockReturnValueOnce(late.promise);
-  act(() => void client.refetchQueries({ queryKey: key }));
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  await act(async () => {
-    client.setQueryData(key, unavailable);
-    late.resolve(eligible);
-  });
-  await waitFor(() => expect(client.getQueryState(key)?.fetchStatus).toBe("idle"));
-  expect(client.getQueryData<Farm>(key)?.capabilities?.can_add_supply).toBeUndefined();
-  expect(screen.getByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-
-  await act(() => client.refetchQueries({ queryKey: key }));
-  expect(await screen.findByRole("link", { name: "Bổ sung nguồn cung" })).toBeVisible();
-});
-
-it("locks supply during a pending or unresolved bulk write despite verified capability", async () => {
-  mocks.get.mockResolvedValue({
-    ...farm,
-    capabilities: { ...farm.capabilities, can_add_supply: true },
-  });
-  let client!: QueryClient;
-  view(
-    <>
-      <CaptureQueryClient
-        capture={(current) => {
-          client = current;
-        }}
-      />
-      <FarmDetail farmId={farm.id} />
-    </>,
-  );
-  await screen.findByRole("link", { name: "Bổ sung nguồn cung" });
-  const pending = deferred<{ failure: { kind: "unknown" } }>();
-  const cache = client.getMutationCache();
-  const write = cache.build(client, {
-    mutationKey: farmBulkWriteKey(farm.id),
-    mutationFn: () => pending.promise,
-  });
-  act(() => void write.execute(undefined));
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  await act(async () => pending.resolve({ failure: { kind: "unknown" } }));
-  expect(screen.getByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  act(() => cache.remove(write));
-  expect(await screen.findByRole("link", { name: "Bổ sung nguồn cung" })).toBeVisible();
-});
-
-it("replaces an initial Farm read invalidated by a later supply change", async () => {
-  const stale = deferred<Farm>();
-  mocks.get.mockReturnValueOnce(stale.promise).mockResolvedValue({
-    ...farm,
-    capabilities: { ...farm.capabilities, can_add_supply: false },
-  });
-  let client!: QueryClient;
-  view(
-    <>
-      <CaptureQueryClient
-        capture={(current) => {
-          client = current;
-        }}
-      />
-      <FarmDetail farmId={farm.id} />
-    </>,
-  );
-  await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
-  await act(async () => {
-    invalidateFarmDetail(client, farm.id);
-    stale.resolve({ ...farm, capabilities: { ...farm.capabilities, can_add_supply: true } });
-  });
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  expect(mocks.get).toHaveBeenCalledTimes(2);
-  expect(mocks.get.mock.calls[0][1].aborted).toBe(true);
-});
-
-it("refreshes authoritative supply capability when the linked-products toolbar is refreshed", async () => {
-  const eligible = { ...farm, capabilities: { ...farm.capabilities, can_add_supply: true } };
-  const refreshed = deferred<Farm>();
-  mocks.get.mockResolvedValueOnce(eligible).mockReturnValueOnce(refreshed.promise);
-  mocks.linked.mockResolvedValue(linkedResult([]));
-  view(<FarmDetail farmId={farm.id} />);
-  await screen.findByRole("link", { name: "Bổ sung nguồn cung" });
-  const refreshButton = screen.getByRole("button", { name: "Làm mới danh sách nguồn cung" });
-  await waitFor(() => expect(refreshButton).toBeEnabled());
-  fireEvent.click(refreshButton);
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  await act(async () => {
-    refreshed.resolve({
-      ...eligible,
-      capabilities: { ...eligible.capabilities, can_add_supply: false },
-    });
-  });
-  expect(screen.getByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  expect(mocks.get).toHaveBeenCalledTimes(2);
-  expect(mocks.linked).toHaveBeenCalledTimes(2);
-});
-
-it("rechecks a cached Farm capability on returning from another route", async () => {
-  const eligible = { ...farm, capabilities: { ...farm.capabilities, can_add_supply: true } };
-  const refreshed = deferred<Farm>();
-  mocks.get.mockResolvedValueOnce(eligible).mockReturnValueOnce(refreshed.promise);
-  const rendered = view(<FarmDetail farmId={farm.id} />);
-  await screen.findByRole("link", { name: "Bổ sung nguồn cung" });
-  rendered.close();
-  rendered.change(<FarmDetail farmId={farm.id} />);
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  await act(async () => {
-    refreshed.resolve({
-      ...eligible,
-      capabilities: { ...eligible.capabilities, can_add_supply: false },
-    });
-  });
-  expect(screen.getByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
-  expect(mocks.get).toHaveBeenCalledTimes(2);
-});
-
-it("refreshes supply eligibility and the picker cache after removing the last eligible source", async () => {
-  const eligible = { ...farm, capabilities: { ...farm.capabilities, can_add_supply: true } };
-  const unavailable = { ...farm, capabilities: { ...farm.capabilities, can_add_supply: false } };
-  mocks.get.mockResolvedValueOnce(eligible).mockResolvedValue(unavailable);
-  mocks.source.mockResolvedValueOnce(supplying).mockResolvedValue(removedSupply);
-  mocks.removeLink.mockResolvedValue(removedSupply);
-  let client!: QueryClient;
-  const rendered = view(
-    <>
-      <CaptureQueryClient
-        capture={(current) => {
-          client = current;
-        }}
-      />
-      <FarmDetail farmId={farm.id} productId="product-1" />
-    </>,
-  );
-  const supplyKey = farmSupplyKey(farm.id);
-  const pickerKey = [...supplyKey, "available", "", "", 1];
-  const eligibleKey = [...supplyKey, "eligible", "supplying", "active", "", 1];
-  client.setQueryData(pickerKey, linkedResult([]));
-  client.setQueryData(eligibleKey, linkedResult([linkedProduct]));
-  fireEvent.click(await screen.findByRole("button", { name: "Gỡ sản phẩm" }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Gỡ sản phẩm" }));
-  await waitFor(() => expect(client.getQueryData(farmDetailKey(farm.id))).toEqual(unavailable));
-  expect(client.getQueryState(pickerKey)?.isInvalidated).toBe(true);
-  expect(client.getQueryState(eligibleKey)?.isInvalidated).toBe(true);
-  rendered.change(<FarmDetail farmId={farm.id} />);
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
 });
 
 function fail(code: string, status: number, context?: unknown) {
@@ -2652,7 +2516,6 @@ it("selects multiple products across search and pagination and submits only one 
   const result = deferred<{ farm_id: string; created_count: number; idempotent_replay: boolean }>();
   mocks.add.mockReturnValue(result.promise);
   view(<FarmDetail farmId={farm.id} />);
-  expect(await screen.findByRole("button", { name: "Bổ sung nguồn cung" })).toBeDisabled();
   expect(mocks.available).not.toHaveBeenCalled();
   const dialog = await openAdd();
   expect(dialog.getAllByText("500 g")).toHaveLength(2);
@@ -2715,7 +2578,6 @@ it("selects multiple products across search and pagination and submits only one 
     result.resolve({ farm_id: farm.id, created_count: 2, idempotent_replay: false }),
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(await screen.findByRole("link", { name: "Bổ sung nguồn cung" })).toBeVisible();
   expect(mocks.push).not.toHaveBeenCalled();
   expect(mocks.replace).not.toHaveBeenCalled();
   await waitFor(() => expect(mocks.linked).toHaveBeenCalledTimes(2));
@@ -2994,272 +2856,6 @@ it("blocks submission after a failed picker refresh and restores trigger focus o
   await waitFor(() => expect(screen.getByRole("button", { name: "Thêm sản phẩm" })).toHaveFocus());
 });
 
-it.each([false, true])(
-  "refreshes Farm capability after removing the last discontinued Product (order history: %s)",
-  async (hasOrder) => {
-    prepareInventory();
-    const prior = { ...supplying, product_status: "discontinued" as const };
-    const after = { ...removedSupply, product_status: "discontinued" as const };
-    mocks.get
-      .mockResolvedValueOnce({
-        ...farm,
-        capabilities: { delete: { allowed: false, reasons: [supplyingDeleteReason] } },
-      })
-      .mockResolvedValueOnce({
-        ...farm,
-        capabilities: {
-          delete: { allowed: !hasOrder, reasons: hasOrder ? [orderDeleteReason] : [] },
-        },
-      });
-    mocks.source.mockResolvedValueOnce(prior).mockResolvedValueOnce(after);
-    mocks.removeLink.mockResolvedValue(after);
-    mocks.batches.mockImplementation((_farm, _product, { scope }) =>
-      Promise.resolve(linkedResult([{ ...liveBatch, is_historical: scope === "history" }])),
-    );
-    const rendered = view(<FarmDetail farmId={farm.id} productId="product-1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Gỡ sản phẩm" }));
-    const dialog = within(screen.getByRole("dialog", { name: /Gỡ Rau muống/ }));
-    fireEvent.click(dialog.getByRole("button", { name: "Gỡ sản phẩm" }));
-    expect(await screen.findByText("Đã gỡ", { exact: true })).toBeVisible();
-    expect(mocks.removeLink).toHaveBeenCalledExactlyOnceWith(farm.id, "product-1", prior);
-    await waitFor(() => expect(mocks.batches).toHaveBeenCalledTimes(2));
-    expect(mocks.batches.mock.calls.map((call) => call[2].scope)).toEqual(["current", "history"]);
-    expect(screen.queryByRole("button", { name: "Sửa đợt cung cấp" })).not.toBeInTheDocument();
-    expect(mocks.get).toHaveBeenCalledTimes(2);
-    expect(mocks.linked).not.toHaveBeenCalled();
-    expect(mocks.history).not.toHaveBeenCalled();
-    rendered.change(<FarmDetail farmId={farm.id} />);
-    const deletion = within(await openFarmAction());
-    if (hasOrder) {
-      expect(deletion.queryByRole("button", { name: "Xóa" })).not.toBeInTheDocument();
-      expect(deletion.getByRole("link", { name: "NFV-000123" })).toBeVisible();
-    } else {
-      expect(deletion.getByRole("button", { name: "Xóa" })).toBeEnabled();
-      expect(deletion.queryByRole("list")).not.toBeInTheDocument();
-    }
-    expect(mocks.get).toHaveBeenCalledTimes(2);
-  },
-);
-
-it("shows open allocation order links and never fetches an order to determine whether Remove is allowed", async () => {
-  prepareInventory();
-  const order = { id: "318f0fda-8297-48da-aa0d-5597a884966b", reference_code: "ORD-24" };
-  mocks.source.mockResolvedValue({
-    ...supplying,
-    capabilities: {
-      ...supplying.capabilities,
-      can_remove: false,
-      blockers: {
-        ...supplying.capabilities.blockers,
-        remove: {
-          code: "farm_product_has_open_allocations",
-          context: { orders: [order], has_more: true },
-        },
-      },
-    },
-  });
-  view(<FarmSourceDetail farm={farm} productId="product-1" />);
-  expect(await screen.findByRole("link", { name: "ORD-24" })).toHaveAttribute(
-    "href",
-    "/store-orders/" + order.id,
-  );
-  expect(screen.getByText("Còn đơn hàng chưa hoàn tất khác.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Gỡ sản phẩm" })).not.toBeInTheDocument();
-  expect(mocks.removeLink).not.toHaveBeenCalled();
-});
-
-it("refreshes a late Remove blocker and never repeats the mutation after capabilities change", async () => {
-  prepareInventory();
-  const blocker = {
-    code: "farm_product_supply_shortfall",
-    context: { required_units: 10, remaining_units: 6, shortfall_units: 4 },
-  };
-  mocks.source.mockResolvedValueOnce(supplying).mockResolvedValueOnce({
-    ...supplying,
-    capabilities: { ...supplying.capabilities, can_remove: false, blockers: { remove: blocker } },
-  });
-  mocks.removeLink.mockRejectedValue(fail(blocker.code, 409, blocker.context));
-  view(<FarmSourceDetail farm={farm} productId="product-1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Gỡ sản phẩm" }));
-  const dialog = within(screen.getByRole("dialog", { name: /Gỡ Rau muống/ }));
-  fireEvent.click(dialog.getByRole("button", { name: "Gỡ sản phẩm" }));
-  expect(await dialog.findByText(/Cần thêm 4 đơn vị/)).toBeVisible();
-  expect(dialog.getByRole("button", { name: "Gỡ sản phẩm" })).toBeDisabled();
-  fireEvent.click(await dialog.findByRole("button", { name: "Đóng và xem lại" }));
-  expect(screen.queryByRole("button", { name: "Gỡ sản phẩm" })).not.toBeInTheDocument();
-  expect(mocks.removeLink).toHaveBeenCalledTimes(1);
-  expect(mocks.source).toHaveBeenCalledTimes(2);
-});
-
-it("keeps Remove locked through failed and old GETs, then reads removed state without a success toast", async () => {
-  prepareInventory();
-  mocks.source
-    .mockResolvedValueOnce(supplying)
-    .mockRejectedValueOnce(fail("network_error", 503))
-    .mockResolvedValueOnce(supplying)
-    .mockResolvedValueOnce(removedSupply);
-  mocks.removeLink.mockRejectedValue(fail("invalid_response", 200));
-  view(<FarmSourceDetail farm={farm} productId="product-1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Gỡ sản phẩm" }));
-  const dialog = within(screen.getByRole("dialog", { name: /Gỡ Rau muống/ }));
-  fireEvent.click(dialog.getByRole("button", { name: "Gỡ sản phẩm" }));
-  const verify = await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" });
-  fireEvent.click(verify);
-  expect(await dialog.findByText(/Chưa đủ dữ liệu/)).toBeVisible();
-  expect(dialog.getByRole("button", { name: "Gỡ sản phẩm" })).toBeDisabled();
-  fireEvent.click(dialog.getByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
-  expect(await dialog.findByText(/Chưa đủ dữ liệu/)).toBeVisible();
-  fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
-  expect(await screen.findByRole("button", { name: "Gỡ sản phẩm" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
-  expect(await screen.findByText(/Dữ liệu hiện tại khớp/)).toBeVisible();
-  expect(mocks.removeLink).toHaveBeenCalledTimes(1);
-  expect(mocks.source).toHaveBeenCalledTimes(4);
-  expect(screen.queryByText("Đã gỡ sản phẩm khỏi trang trại.")).not.toBeInTheDocument();
-});
-
-it("re-links the same source without a batch and keeps the prior batches read-only", async () => {
-  prepareInventory();
-  mocks.get.mockResolvedValueOnce(farm).mockResolvedValueOnce({
-    ...farm,
-    capabilities: { delete: { allowed: false, reasons: [supplyingDeleteReason] } },
-  });
-  const renewed = {
-    ...supplying,
-    version: 4,
-    supply_generation: 2,
-    available_quantity: 0,
-    active_batch_count: 0,
-    batch_count: 0,
-    next_expiry_date: null,
-  };
-  mocks.source.mockResolvedValueOnce(removedSupply).mockResolvedValue(renewed);
-  mocks.readd.mockResolvedValue(renewed);
-  mocks.batches.mockImplementation((_farm, _product, { scope }) =>
-    Promise.resolve(
-      linkedResult(
-        scope === "history"
-          ? [{ ...liveBatch, is_historical: true, remaining_quantity: 7, available_quantity: 0 }]
-          : [],
-      ),
-    ),
-  );
-  const rendered = view(<FarmDetail farmId={farm.id} productId="product-1" />);
-  expect(await screen.findByText("Thuộc lịch sử")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Sửa đợt cung cấp" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Liên kết lại" }));
-  const dialog = within(screen.getByRole("dialog", { name: "Liên kết lại" }));
-  expect(dialog.getByText(/Nguồn cung từ các đợt cũ/)).toBeVisible();
-  expect(dialog.queryByRole("spinbutton")).not.toBeInTheDocument();
-  expect(dialog.queryByRole("textbox")).not.toBeInTheDocument();
-  fireEvent.click(dialog.getByRole("button", { name: "Liên kết lại" }));
-  await waitFor(() =>
-    expect(mocks.readd).toHaveBeenCalledExactlyOnceWith(farm.id, "product-1", {
-      expected_link_id: removedSupply.id,
-      expected_version: removedSupply.version,
-      previous_generation: removedSupply.supply_generation,
-      idempotency_key: expect.any(String),
-    }),
-  );
-  expect(
-    await screen.findByText("Chưa có đợt cung cấp trong lần cung cấp hiện tại."),
-  ).toBeVisible();
-  expect(screen.getByText("0 đơn vị bán")).toBeVisible();
-  expect(await screen.findByRole("link", { name: "Bổ sung nguồn cung" })).toBeVisible();
-  expect(mocks.get).toHaveBeenCalledTimes(2);
-  rendered.change(<FarmDetail farmId={farm.id} />);
-  const deletion = within(await openFarmAction());
-  expect(deletion.queryByRole("button", { name: "Xóa" })).not.toBeInTheDocument();
-  expect(deletion.getByRole("link", { name: "Rau muống" })).toBeVisible();
-});
-
-it("loads lifecycle events by page on intent and distinguishes system classification from removal", async () => {
-  mocks.history.mockImplementation((_farm, _product, { page }) =>
-    Promise.resolve(
-      linkedResult(
-        page === 1
-          ? [
-              {
-                id: "event-1",
-                action: "farm.product.lifecycle_backfill",
-                actor: null,
-                created_at: "2026-10-25T00:00:00Z",
-                context: {
-                  provenance: "legacy_disabled_link",
-                  classified_at: "2026-10-25T03:00:00Z",
-                },
-              },
-            ]
-          : [
-              {
-                id: "event-2",
-                action: "farm.product.update",
-                actor: { name: "Admin Mai" },
-                created_at: "2026-10-25T00:00:00Z",
-                context: {},
-              },
-            ],
-        page,
-        21,
-      ),
-    ),
-  );
-  view(<FarmSourceDetail farm={farm} productId="product-1" />);
-  const open = await screen.findByRole("button", { name: "Lịch sử nguồn cung" });
-  expect(mocks.history).not.toHaveBeenCalled();
-  fireEvent.click(open);
-  expect(await screen.findByText(/khi hệ thống cập nhật dữ liệu/)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Sau" }));
-  expect(await screen.findByText("Admin Mai")).toBeVisible();
-  expect(screen.getByText("Cập nhật liên kết (dữ liệu cũ)")).toBeVisible();
-  expect(mocks.history.mock.calls.map((call) => call[2].page)).toEqual([1, 2]);
-  expect(mocks.batches).toHaveBeenCalledTimes(1);
-});
-
-it("retires the verified source and its actions when a linked read loses access", async () => {
-  mocks.history.mockRejectedValue(fail("forbidden", 403));
-  view(<FarmDetail farmId={farm.id} productId="product-1" />);
-  expect(await screen.findByRole("heading", { name: "Rau muống" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Lịch sử nguồn cung" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "Rau muống" })).not.toBeInTheDocument(),
-  );
-  expect(screen.queryByRole("button", { name: "Gỡ sản phẩm" })).not.toBeInTheDocument();
-});
-
-it("keeps a source write that lost its route locked on return until an explicit GET reviews it", async () => {
-  prepareInventory();
-  const pending = deferred<FarmProduct>();
-  mocks.removeLink.mockReturnValue(pending.promise);
-  mocks.source
-    .mockResolvedValueOnce(supplying)
-    .mockResolvedValueOnce(supplying)
-    .mockResolvedValueOnce(removedSupply);
-  const scope = (id?: string) => (
-    <AdminI18nProvider initialLocale="vi">
-      <ToastProvider>
-        <AdminQueryProvider>
-          {id ? <FarmSourceDetail farm={farm} productId={id} /> : <p>Other route</p>}
-        </AdminQueryProvider>
-      </ToastProvider>
-    </AdminI18nProvider>
-  );
-  const rendered = render(scope("product-1"));
-  fireEvent.click(await screen.findByRole("button", { name: "Gỡ sản phẩm" }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Gỡ sản phẩm" }));
-  await waitFor(() => expect(mocks.removeLink).toHaveBeenCalledTimes(1));
-  rendered.rerender(scope());
-  // The transport rejects after the first source route has unmounted.
-  // Use a controllable rejection without remounting the session provider.
-  await act(async () => pending.reject(fail("request_timeout", 408)));
-  rendered.rerender(scope("product-1"));
-  const remove = await screen.findByRole("button", { name: "Gỡ sản phẩm" });
-  expect(remove).toBeDisabled();
-  fireEvent.click(await screen.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
-  expect(await screen.findByText(/Dữ liệu hiện tại khớp/)).toBeVisible();
-  expect(mocks.removeLink).toHaveBeenCalledTimes(1);
-});
-
 it("keeps unresolved linking across route remount and locks farm deletion until the receipt verifies", async () => {
   prepareInventory();
   const pending = deferred<FarmProduct>();
@@ -3295,27 +2891,8 @@ it("keeps unresolved linking across route remount and locks farm deletion until 
   expect(mocks.add).toHaveBeenCalledTimes(1);
 });
 
-it("locks Delete while the outcome of a re-add from the supply route remains uncertain", async () => {
-  prepareInventory();
-  mocks.source.mockResolvedValue(removedSupply);
-  const pending = deferred<FarmProduct>();
-  mocks.readd.mockReturnValue(pending.promise);
-  const rendered = view(<FarmDetail farmId={farm.id} productId="product-1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Liên kết lại" }));
-  const dialog = within(screen.getByRole("dialog", { name: "Liên kết lại" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Liên kết lại" }));
-  await waitFor(() => expect(mocks.readd).toHaveBeenCalledTimes(1));
-  rendered.change(<FarmDetail farmId={farm.id} />);
-  const deletion = within(await openFarmAction());
-  expect(deletion.queryByRole("button", { name: "Xóa" })).not.toBeInTheDocument();
-  await act(async () => pending.reject(fail("request_timeout", 408)));
-  expect(deletion.queryByRole("button", { name: "Xóa" })).not.toBeInTheDocument();
-  expect(mocks.removeFarm).not.toHaveBeenCalled();
-  expect(mocks.get).toHaveBeenCalledTimes(1);
-});
-
 it.each(["removed", "all"])(
-  "ignores obsolete %s filters in the list and retains source navigation",
+  "ignores obsolete %s filters in the list and links products to their stock",
   async (status) => {
     setRoute(`/farms/farm-1?search=Hue&page=2&supply_status=${status}`);
     mocks.linked.mockImplementation((_farm, { supplyStatus, page }) =>
@@ -3326,7 +2903,7 @@ it.each(["removed", "all"])(
     view(<FarmProducts farm={farm} />);
     expect(await screen.findByRole("link", { name: "Rau muống" })).toHaveAttribute(
       "href",
-      `/farms/farm-1/products/product-1?search=Hue&page=2&supply_status=${status}`,
+      "/stock/products/product-1?tab=batches&farm=farm-1",
     );
     expect(screen.getByRole("button", { name: "Bộ lọc" })).toBeVisible();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
@@ -3340,7 +2917,7 @@ it.each(["removed", "all"])(
   },
 );
 
-it("selects only the current page and preserves product detail links and lifecycle status", async () => {
+it("selects only the current page and shows stock links, sellable stock and lifecycle status", async () => {
   const second = {
     ...linkedProduct,
     id: "link-2",
@@ -3349,6 +2926,7 @@ it("selects only the current page and preserves product detail links and lifecyc
     name_vi: "Cải ngọt",
     product_status: "discontinued" as const,
     available_quantity: 0,
+    sellable_quantity: 0,
   };
   const next = {
     ...linkedProduct,
@@ -3360,13 +2938,14 @@ it("selects only the current page and preserves product detail links and lifecyc
   mocks.linked.mockImplementation(async (_id, { page }) =>
     linkedResult(page === 1 ? [linkedProduct, second] : [next], page, 21),
   );
-  view(<FarmProducts farm={farm} canAddSupply />);
+  view(<FarmProducts farm={farm} />);
   const headers = await screen.findAllByRole("columnheader");
   expect(headers.map((header) => header.textContent)).toEqual([
     "",
     "Sản phẩm",
     "Đơn vị bán",
-    "Tồn kho",
+    "Có thể bán",
+    "Tùy chọn khác",
   ]);
   expect(screen.getByRole("button", { name: "Gỡ sản phẩm" })).toBeDisabled();
   const all = within(headers[0]).getByRole("checkbox", {
@@ -3383,7 +2962,10 @@ it("selects only the current page and preserves product detail links and lifecyc
   const row = within(screen.getByRole("row", { name: /Cải ngọt/ }));
   expect(row.getByRole("cell", { name: "0" })).toBeVisible();
   expect(row.getByText("Ngừng bán")).toBeVisible();
-  expect(row.getByRole("link")).toHaveAttribute("href", "/farms/farm-1/products/product-2");
+  expect(row.getByRole("link")).toHaveAttribute(
+    "href",
+    "/stock/products/product-2?tab=batches&farm=farm-1",
+  );
   expect(screen.queryByText("Đã chọn 2 sản phẩm")).not.toBeInTheDocument();
   fireEvent.click(row.getByRole("checkbox"));
   expect(all).toBePartiallyChecked();
@@ -3405,7 +2987,8 @@ it("invalidates a selected source when its version changes during a refresh", as
     "",
     "Product",
     "Selling unit",
-    "Stock",
+    "For sale",
+    "More actions",
   ]);
   expect(screen.getByRole("button", { name: "Add products" })).toBeEnabled();
   fireEvent.click(row);
@@ -3434,6 +3017,69 @@ it("resets selection on applied search and on a Farm change even if the same pro
   expect(await checkbox()).not.toBeChecked();
   rendered.change(<FarmProducts farm={farm} />);
   expect(await checkbox()).not.toBeChecked();
+});
+
+async function openRowAction(name: string, action: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Thao tác khác cho ${name}` }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
+it("removes one product from its row menu through the removal review", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
+  view(<FarmProducts farm={farm} />);
+  await openRowAction("Rau muống", "Gỡ sản phẩm");
+  const dialog = within(screen.getByRole("dialog", { name: "Gỡ sản phẩm" }));
+  expect(dialog.getByText("RAU-01")).toBeVisible();
+  expect(dialog.getByText("Đã chọn 1 sản phẩm")).toBeVisible();
+  expect(mocks.source).not.toHaveBeenCalled();
+});
+
+it("shows sellable stock and deletes a mistaken product from the row menu, or says why it stays", async () => {
+  mocks.linked.mockResolvedValue(linkedResult([{ ...linkedProduct, sellable_quantity: 6 }]));
+  const history = { ...supplyingDeleteReason, code: "stock_history" as const };
+  mocks.source.mockResolvedValueOnce({
+    ...supplying,
+    capabilities: {
+      ...supplying.capabilities,
+      can_delete: false,
+      blockers: {
+        ...supplying.capabilities.blockers,
+        delete: { code: "farm_product_in_use", context: { reasons: [history] } },
+      },
+    },
+  });
+  view(<FarmProducts farm={farm} />);
+  expect(await screen.findByRole("cell", { name: "6" })).toBeVisible();
+
+  await openRowAction("Rau muống", "Xóa sản phẩm khỏi trang trại");
+  let dialog = within(screen.getByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }));
+  expect(await dialog.findByText(/Hãy gỡ sản phẩm thay vì xóa/)).toBeVisible();
+  expect(dialog.getByRole("link", { name: "Rau muống" })).toHaveAttribute(
+    "href",
+    `/stock/products/${history.id}?tab=batches&farm=farm-1`,
+  );
+  expect(dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" })).toBeDisabled();
+  fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  mocks.source.mockResolvedValue({
+    ...supplying,
+    capabilities: { ...supplying.capabilities, can_delete: true },
+  });
+  mocks.deleteSource.mockResolvedValue(undefined);
+  await openRowAction("Rau muống", "Xóa sản phẩm khỏi trang trại");
+  dialog = within(screen.getByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }));
+  const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(dialog.getByText(/Xóa hẳn Rau muống/)).toBeVisible();
+  fireEvent.click(confirm);
+  expect(await screen.findByText("Đã xóa sản phẩm khỏi trang trại.")).toBeVisible();
+  expect(mocks.deleteSource).toHaveBeenCalledExactlyOnceWith(
+    "farm-1",
+    "product-1",
+    expect.objectContaining({ id: "link-1", version: 2 }),
+  );
+  await waitFor(() => expect(mocks.linked).toHaveBeenCalledTimes(2));
 });
 
 it("cancels bulk removal with the original selection and restores focus", async () => {
@@ -3468,7 +3114,7 @@ it("confirms the selected source versions once and reconciles a now-empty last p
   const pending = deferred<{ removed_count: number }>();
   mocks.bulkRemove.mockReturnValue(pending.promise);
   mocks.linked.mockResolvedValueOnce(linkedResult([first], 2, 21));
-  view(<FarmProducts farm={farm} canAddSupply />);
+  view(<FarmProducts farm={farm} />);
   fireEvent.click(await screen.findByRole("checkbox", { name: "Chọn Cải ngọt (RAU-02)" }));
   fireEvent.click(screen.getByRole("button", { name: "Gỡ sản phẩm (1)" }));
   const dialog = within(screen.getByRole("dialog", { name: "Gỡ sản phẩm" }));
@@ -3487,7 +3133,6 @@ it("confirms the selected source versions once and reconciles a now-empty last p
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(screen.getByRole("button", { name: "Thêm sản phẩm", hidden: true })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Bổ sung nguồn cung", hidden: true })).toBeDisabled();
   mocks.linked
     .mockResolvedValueOnce(linkedResult([], 2, 20))
     .mockResolvedValue(linkedResult([linkedProduct], 1, 20));
@@ -3532,7 +3177,7 @@ it.each(["during", "after"] as const)(
 
     await screen.findByText(success);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    rendered.change(<FarmProducts farm={farm} canAddSupply />);
+    rendered.change(<FarmProducts farm={farm} />);
     expect(screen.getAllByText(success)).toHaveLength(1);
     rendered.close();
     rendered.change(page);
@@ -3709,122 +3354,190 @@ it.each(["post", "receipt"])(
   },
 );
 
-it("keeps date status separate from history and protects old batches in all scopes", async () => {
+it("lists every supply's batches together and protects old ones", async () => {
   prepareInventory();
-  const former = { ...liveBatch, id: "batch-old", is_historical: true, available_quantity: 0 };
+  const former = {
+    ...liveBatch,
+    id: "batch-old",
+    is_historical: true,
+    status: "cancelled",
+    available_quantity: 0,
+  } as const;
   const current = { ...liveBatch, id: "batch-new", supply_generation: 2 };
   mocks.source.mockResolvedValue({ ...supplying, supply_generation: 2, version: 4 });
   mocks.batches.mockImplementation((_farm, _product, { scope }) =>
-    Promise.resolve(
-      linkedResult(
-        scope === "all" ? [former, current] : scope === "history" ? [former] : [current],
-      ),
-    ),
+    Promise.resolve(linkedResult(scope === "all" ? [former, current] : [])),
   );
-  view(<FarmSourceDetail farm={farm} productId="product-1" />);
-  expect(await screen.findByRole("button", { name: "Sửa đợt cung cấp" })).toBeVisible();
-  const filter = screen.getByRole("combobox", { name: "Phạm vi đợt cung cấp" });
-  fireEvent.click(filter);
-  fireEvent.click(await screen.findByRole("option", { name: "Đợt lịch sử" }));
-  expect(await screen.findByText("Thuộc lịch sử")).toBeVisible();
-  expect(screen.getByText("Theo ngày: Đang hiệu lực")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Sửa đợt cung cấp" })).not.toBeInTheDocument();
-  fireEvent.click(filter);
-  fireEvent.click(await screen.findByRole("option", { name: "Tất cả đợt" }));
-  expect(await screen.findByRole("button", { name: "Sửa đợt cung cấp" })).toBeVisible();
-  expect(screen.getAllByRole("button", { name: "Sửa đợt cung cấp" })).toHaveLength(1);
-  expect(mocks.batches.mock.calls.map((call) => call[2].scope)).toEqual([
-    "current",
-    "history",
-    "all",
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+  // Core closes an earlier supply's batches, so they read as cancelled.
+  expect(await screen.findByText("Đã hủy")).toBeVisible();
+  expect(screen.getByText("Đang bán")).toBeVisible();
+  // Only the current supply's batch can be changed; there is no batch filter.
+  expect(screen.getAllByRole("button", { name: batchMenuName })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: /^Bộ lọc/u })).not.toBeInTheDocument();
+  expect(mocks.batches.mock.calls.map((call) => call[2])).toEqual([
+    { scope: "all", period: batchPeriod, page: 1 },
   ]);
 });
 
-it.each(["edit", "cancel"] as const)(
-  "lets an uncertain batch %s be reviewed on another page without replaying the write",
-  async (action) => {
-    prepareInventory();
-    let changed = false;
-    const other = { ...liveBatch, id: "another-batch", version: 2 };
-    const updated: FarmStockBatch =
-      action === "edit"
-        ? { ...liveBatch, quantity_units: 8, remaining_quantity: 8, version: 2 }
-        : { ...liveBatch, status: "cancelled", available_quantity: 0, version: 2 };
-    mocks.batches.mockImplementation((_farm, _product, { page, status }) =>
-      Promise.resolve(
-        linkedResult(
-          !changed
-            ? [liveBatch]
-            : page === 2 && (action === "edit" || status === "cancelled")
-              ? [updated]
-              : [other],
-          page,
-          21,
-        ),
-      ),
-    );
-    const mutation = action === "edit" ? mocks.updateBatch : mocks.cancelBatch;
-    mutation.mockImplementation(async () => {
-      changed = true;
-      throw fail("request_timeout", 408);
-    });
+it("settles an uncertain edit that moved the batch out of the shown period by reading it by id", async () => {
+  prepareInventory();
+  // Core saved the edit: the batch now sells in another month, outside this page.
+  const moved: FarmStockBatch = {
+    ...liveBatch,
+    quantity_units: 8,
+    remaining_quantity: 8,
+    version: 2,
+  };
+  let changed = false;
+  mocks.batches.mockImplementation(() => Promise.resolve(linkedResult(changed ? [] : [liveBatch])));
+  mocks.getBatch.mockImplementation(async () => (changed ? moved : liveBatch));
+  mocks.updateBatch.mockImplementation(async () => {
+    changed = true;
+    throw fail("request_timeout", 408);
+  });
 
-    view(<FarmSourceDetail farm={farm} productId="product-1" />);
-    const trigger = action === "edit" ? "Sửa đợt cung cấp" : "Hủy đợt cung cấp";
-    fireEvent.click(await screen.findByRole("button", { name: trigger }));
-    const dialog = within(screen.getByRole("dialog", { name: trigger }));
-    if (action === "edit") {
-      fireEvent.change(dialog.getByLabelText("Số lượng đơn vị bán"), { target: { value: "8" } });
-    }
-    fireEvent.click(
-      dialog.getByRole("button", { name: action === "edit" ? "Lưu thay đổi" : trigger }),
-    );
-    fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
-    expect(await dialog.findByText(/Trang đợt cung cấp hiện tại/)).toBeVisible();
-    fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+  await openBatchAction("Sửa đợt cung cấp");
+  const dialog = within(screen.getByRole("dialog", { name: "Sửa đợt cung cấp" }));
+  fireEvent.change(dialog.getByLabelText("Số lượng đơn vị bán"), { target: { value: "8" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Lưu thay đổi" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+  expect(await dialog.findByText(/Dữ liệu hiện tại khớp/)).toBeVisible();
+  expect(mocks.getBatch).toHaveBeenLastCalledWith(
+    farm.id,
+    "product-1",
+    liveBatch.id,
+    expect.anything(),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Đóng và xem lại" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expectBatchActionsUnlocked();
+  expect(mocks.updateBatch).toHaveBeenCalledTimes(1);
+});
 
-    expect(screen.getByRole("link", { name: "Bổ sung nguồn cung" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "Gỡ sản phẩm" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Lịch sử nguồn cung" }));
-    await waitFor(() => expect(mocks.history).toHaveBeenCalledOnce());
-    const scope = screen.getByRole("combobox", { name: "Phạm vi đợt cung cấp" });
-    expect(scope).toBeEnabled();
-    if (action === "cancel") {
-      const status = screen.getByRole("combobox", { name: "Trạng thái đợt cung cấp" });
-      expect(status).toBeEnabled();
-      fireEvent.click(status);
-      fireEvent.click(await screen.findByRole("option", { name: "Đã hủy" }));
-    }
-    const next = await screen.findByRole("button", { name: "Sau" });
-    await waitFor(() => expect(next).toBeEnabled());
-    fireEvent.click(next);
-    await waitFor(() =>
-      expect(mocks.batches).toHaveBeenLastCalledWith(
-        farm.id,
-        "product-1",
-        expect.objectContaining({ page: 2 }),
-        expect.anything(),
-      ),
-    );
-    expect(await screen.findByText("Đợt cần đối chiếu")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Bổ sung nguồn cung" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-    const readsBeforeReview = mocks.batches.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
-    expect(await screen.findByText(/Dữ liệu hiện tại khớp/)).toBeVisible();
-    expect(mocks.batches).toHaveBeenCalledTimes(readsBeforeReview);
-    fireEvent.click(screen.getByRole("button", { name: "Đóng và xem lại" }));
-    expect(screen.getByRole("link", { name: "Bổ sung nguồn cung" })).not.toHaveAttribute(
-      "aria-disabled",
-    );
-    expect(mutation).toHaveBeenCalledTimes(1);
-  },
-);
+it("unlocks an uncertain cancel that Core did not apply", async () => {
+  prepareInventory();
+  // The request never ran: Core still has the batch at the version the dialog sent.
+  mocks.getBatch.mockResolvedValue(liveBatch);
+  mocks.cancelBatch.mockRejectedValueOnce(fail("request_timeout", 408));
+
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+  await openBatchAction("Hủy đợt cung cấp");
+  const dialog = within(screen.getByRole("dialog", { name: "Hủy đợt cung cấp" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Hủy đợt cung cấp" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+  expect(await dialog.findByText(/Thao tác chưa được ghi/)).toBeVisible();
+  expect(mocks.cancelBatch).toHaveBeenCalledTimes(1);
+});
+
+it("does not unlock a batch that turned historical when its source was removed mid-check", async () => {
+  prepareInventory();
+  // Read after the source: another Admin removed it in between, so the batch is
+  // historical at the same batch version, and its source is newer than the one read.
+  mocks.getBatch.mockResolvedValue({
+    ...liveBatch,
+    is_historical: true,
+    source_version: supplying.version + 1,
+  });
+  mocks.cancelBatch.mockRejectedValueOnce(fail("request_timeout", 408));
+
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+  await openBatchAction("Hủy đợt cung cấp");
+  const dialog = within(screen.getByRole("dialog", { name: "Hủy đợt cung cấp" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Hủy đợt cung cấp" }));
+  const reads = mocks.batches.mock.calls.length;
+  fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+  expect(await dialog.findByText(/Dữ liệu đã thay đổi/)).toBeVisible();
+  expect(dialog.queryByText(/Thao tác chưa được ghi/)).not.toBeInTheDocument();
+  // The table reloads instead of keeping the batch on sale.
+  await waitFor(() => expect(mocks.batches.mock.calls.length).toBeGreaterThan(reads));
+});
+
+it("rereads the source after a mid-check removal so the batch list is not rejected", async () => {
+  prepareInventory();
+  const historical = { ...liveBatch, is_historical: true, source_version: removedSupply.version };
+  let removed = false;
+  // Like the real parser: a historical batch fails against a source still supplying.
+  mocks.batches.mockImplementation(
+    async (
+      _farm: string,
+      _product: string,
+      _filter: unknown,
+      { source }: { source: FarmProductDetail },
+    ) => {
+      if (!removed) return linkedResult([liveBatch]);
+      if (source.supply_status !== "removed") throw fail("invalid_response", 502);
+      return linkedResult([historical]);
+    },
+  );
+  mocks.cancelBatch.mockImplementationOnce(async () => {
+    removed = true;
+    mocks.source.mockResolvedValue(removedSupply);
+    throw fail("request_timeout", 408);
+  });
+  // The check reads the source just before the removal lands.
+  mocks.source.mockResolvedValueOnce(supplying).mockResolvedValueOnce(supplying);
+  mocks.getBatch.mockResolvedValue(historical);
+
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+  await openBatchAction("Hủy đợt cung cấp");
+  const dialog = within(screen.getByRole("dialog", { name: "Hủy đợt cung cấp" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Hủy đợt cung cấp" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+  expect(await dialog.findByText(/Dữ liệu đã thay đổi/)).toBeVisible();
+  // The table settles on the removed source's batches instead of a load error.
+  await waitFor(() =>
+    expect(mocks.batches).toHaveBeenLastCalledWith(
+      farm.id,
+      "product-1",
+      expect.anything(),
+      expect.objectContaining({ source: expect.objectContaining({ supply_status: "removed" }) }),
+    ),
+  );
+});
+
+it("rereads the source on Retry when the batch list fails against an outdated one", async () => {
+  prepareInventory();
+  let client!: QueryClient;
+  let removed = false;
+  mocks.batches.mockImplementation(
+    async (
+      _farm: string,
+      _product: string,
+      _filter: unknown,
+      { source }: { source: FarmProductDetail },
+    ) => {
+      if (!removed) return linkedResult([liveBatch]);
+      if (source.supply_status !== "removed") throw fail("invalid_response", 502);
+      return linkedResult([{ ...liveBatch, is_historical: true, source_version: 3 }]);
+    },
+  );
+  view(
+    <>
+      <CaptureQueryClient
+        capture={(value) => {
+          client = value;
+        }}
+      />
+      <StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />
+    </>,
+  );
+  await screen.findByRole("button", { name: batchMenuName });
+  // Another Admin removed the source; only the batch list is read again.
+  removed = true;
+  mocks.source.mockResolvedValue(removedSupply);
+  await act(() => client.invalidateQueries({ queryKey: [...farmSupplyKey(farm.id), "batches"] }));
+  fireEvent.click(await screen.findByRole("button", { name: "Thử lại" }));
+  await waitFor(() =>
+    expect(mocks.batches).toHaveBeenLastCalledWith(
+      farm.id,
+      "product-1",
+      expect.anything(),
+      expect.objectContaining({ source: expect.objectContaining({ supply_status: "removed" }) }),
+    ),
+  );
+});
 
 it("retains uncertain batch intent across routes and treats older snapshots as inconclusive until a new generation is verified", async () => {
   prepareInventory();
@@ -3834,13 +3547,17 @@ it("retains uncertain batch intent across routes and treats older snapshots as i
     <AdminI18nProvider initialLocale="vi">
       <ToastProvider>
         <AdminQueryProvider>
-          {opened ? <FarmSourceDetail farm={farm} productId="product-1" /> : <p>Other route</p>}
+          {opened ? (
+            <StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />
+          ) : (
+            <p>Other route</p>
+          )}
         </AdminQueryProvider>
       </ToastProvider>
     </AdminI18nProvider>
   );
   const rendered = render(route(true));
-  fireEvent.click(await screen.findByRole("button", { name: "Hủy đợt cung cấp" }));
+  await openBatchAction("Hủy đợt cung cấp");
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Hủy đợt cung cấp" }),
   );
@@ -3850,33 +3567,24 @@ it("retains uncertain batch intent across routes and treats older snapshots as i
   rendered.rerender(route(true));
 
   await waitFor(() => expect(mocks.batches).toHaveBeenCalledTimes(2));
-  mocks.batches.mockRejectedValueOnce(fail("network_error", 503));
+  mocks.getBatch.mockRejectedValueOnce(fail("network_error", 503));
   fireEvent.click(await screen.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
   expect(await screen.findByText(/Chưa đủ dữ liệu/)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Bổ sung nguồn cung" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expectBatchActionsLocked();
+  // A read older than the version the request sent proves nothing either way.
+  mocks.getBatch.mockResolvedValueOnce({ ...liveBatch, version: 0 });
   fireEvent.click(screen.getByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
-  await waitFor(() => expect(mocks.batches).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(mocks.getBatch).toHaveBeenCalledTimes(2));
   expect(await screen.findByText(/Chưa đủ dữ liệu/)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Bổ sung nguồn cung" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expectBatchActionsLocked();
 
   mocks.source.mockResolvedValueOnce({ ...supplying, version: 4, supply_generation: 2 });
   mocks.batches.mockResolvedValue(linkedResult([]));
   fireEvent.click(screen.getByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
   expect(await screen.findByText(/Dữ liệu đã thay đổi/)).toBeVisible();
-  expect(screen.getByRole("link", { name: "Bổ sung nguồn cung" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expectBatchActionsLocked();
   fireEvent.click(screen.getByRole("button", { name: "Đóng và xem lại" }));
-  expect(screen.getByRole("link", { name: "Bổ sung nguồn cung" })).not.toHaveAttribute(
-    "aria-disabled",
-  );
+  expect(screen.queryByText(/Dữ liệu đã thay đổi/)).not.toBeInTheDocument();
   expect(mocks.cancelBatch).toHaveBeenCalledTimes(1);
 });
 
@@ -3914,4 +3622,449 @@ it("puts link controls first in Information and retains recovery across tabs", a
   expect(await screen.findByRole("button", { name: "Kiểm tra link hiện tại" })).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "URL nhập sản phẩm" })).not.toBeInTheDocument();
   expect(mocks.farmerLink.mock.calls.filter(([, action]) => action === "rotate")).toHaveLength(1);
+});
+
+it("records a batch loss with a reason and shows Core's remaining limit", async () => {
+  prepareInventory();
+  const batch = { ...liveBatch, written_off_quantity: 2, remaining_quantity: 8 };
+  mocks.batches.mockResolvedValue({ data: [batch], meta: { page: 1, page_size: 20, total: 1 } });
+  mocks.source.mockResolvedValue({ ...supplying, written_off_quantity: 2 });
+  mocks.writeOff
+    .mockRejectedValueOnce(
+      Object.assign(new Error("write_off_exceeds_remaining"), {
+        status: 409,
+        payload: {
+          errors: [{ code: "write_off_exceeds_remaining", context: { remaining_quantity: 5 } }],
+        },
+      }),
+    )
+    .mockResolvedValueOnce({ writeOff: {}, batch: { ...batch, version: 2 } });
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: batchMenuName }));
+  const items = await screen.findAllByRole("menuitem");
+  // One menu holds every batch action, the loss first.
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Ghi hao hụt",
+    "Sửa đợt cung cấp",
+    "Hủy đợt cung cấp",
+  ]);
+  fireEvent.click(items[0]);
+  const dialog = within(await screen.findByRole("dialog", { name: /Ghi hao hụt cho lô/ }));
+  const submit = dialog.getByRole("button", { name: "Ghi hao hụt" });
+  fireEvent.click(submit);
+  expect(await dialog.findAllByText("Thông tin này là bắt buộc.")).toHaveLength(2);
+
+  fireEvent.change(dialog.getByLabelText(/Số lượng hao hụt/), { target: { value: "9" } });
+  fireEvent.change(dialog.getByLabelText(/Lý do/), { target: { value: "  Dập  " } });
+  fireEvent.click(submit);
+  expect(await dialog.findByText(/Vượt quá phần còn lại của lô/)).toBeVisible();
+  expect(mocks.writeOff).not.toHaveBeenCalled();
+
+  fireEvent.change(dialog.getByLabelText(/Số lượng hao hụt/), { target: { value: "6" } });
+  fireEvent.click(submit);
+  expect(await dialog.findByText("Vượt quá phần còn lại của lô (5).")).toBeVisible();
+  const first = mocks.writeOff.mock.calls[0];
+  expect(first.slice(0, 2)).toEqual(["farm-1", "product-1"]);
+  expect(first[2]).toMatchObject({ id: "batch-1", version: 1 });
+  expect(first[3]).toEqual({
+    kind: "damaged",
+    quantity: 6,
+    reason: "Dập",
+    idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
+
+  fireEvent.change(dialog.getByLabelText(/Số lượng hao hụt/), { target: { value: "5" } });
+  fireEvent.click(submit);
+  expect(await screen.findByText("Đã ghi hao hụt.")).toBeVisible();
+  // A corrected resubmit from the same dialog keeps its key; Core wrote nothing for the rejection.
+  expect(mocks.writeOff.mock.calls[1][3]).toEqual({
+    ...first[3],
+    quantity: 5,
+  });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("hides the loss action until Core reports write-off totals", async () => {
+  prepareInventory();
+  view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+  fireEvent.click(await screen.findByRole("button", { name: batchMenuName }));
+  expect(await screen.findByRole("menuitem", { name: "Sửa đợt cung cấp" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Ghi hao hụt" })).not.toBeInTheDocument();
+});
+
+describe("recovering stock writes", () => {
+  const deletable = {
+    ...supplying,
+    capabilities: { ...supplying.capabilities, can_delete: true },
+  };
+
+  function SourceDeletion() {
+    const [open, setOpen] = useState(true);
+    return open ? (
+      <FarmSourceDeleteDialog
+        farmId={farm.id}
+        productId="product-1"
+        name="Rau muống"
+        onClose={() => setOpen(false)}
+      />
+    ) : (
+      <button type="button" onClick={() => setOpen(true)}>
+        Mở lại
+      </button>
+    );
+  }
+
+  it("asks again before deleting a source that received a batch after the dialog opened", async () => {
+    let client!: QueryClient;
+    mocks.source.mockResolvedValue(deletable);
+    mocks.deleteSource.mockResolvedValue(undefined);
+    view(
+      <>
+        <CaptureQueryClient
+          capture={(value) => {
+            client = value;
+          }}
+        />
+        <SourceDeletion />
+      </>,
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }),
+    );
+    const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    // A refetch brings a batch received meanwhile: the link version moved on.
+    const restocked = { ...deletable, version: deletable.version + 1 };
+    act(() => client.setQueryData(farmSourceQuery(farm.id, "product-1").queryKey, restocked));
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    expect(await dialog.findByText(/Nguồn cung đã thay đổi từ lúc mở/)).toBeVisible();
+    expect(mocks.deleteSource).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(mocks.deleteSource).toHaveBeenCalledExactlyOnceWith(
+        "farm-1",
+        "product-1",
+        expect.objectContaining({ version: restocked.version }),
+      ),
+    );
+  });
+
+  it("releases a source deletion that timed out when Core still has the source unchanged", async () => {
+    mocks.source.mockResolvedValue(deletable);
+    mocks.deleteSource.mockRejectedValueOnce(fail("request_timeout", 408));
+    view(<SourceDeletion />);
+    let dialog = within(
+      await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }),
+    );
+    const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+    expect(await dialog.findByText(/Thao tác chưa được ghi/)).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Đóng và xem lại" }));
+
+    // Reopened, the deletion is no longer held by the earlier attempt.
+    fireEvent.click(await screen.findByRole("button", { name: "Mở lại" }));
+    dialog = within(await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }));
+    await waitFor(() =>
+      expect(dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" })).toBeEnabled(),
+    );
+    expect(dialog.queryByText(/Chưa thể xác nhận/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["deleted", null, "Dữ liệu hiện tại khớp"],
+    // Another Admin moved it to new days: it was not deleted, whatever page it is on.
+    [
+      "moved",
+      { start_date: "2026-11-05", end_date: "2026-11-10", version: 2 },
+      "Dữ liệu đã thay đổi",
+    ],
+  ] as const)(
+    "settles a timed-out batch deletion by reading the batch itself (%s)",
+    async (_case, moved, message) => {
+      prepareInventory();
+      mocks.batches.mockResolvedValue(linkedResult([{ ...liveBatch, deletable: true }]));
+      mocks.deleteBatch.mockImplementation(async () => {
+        mocks.source.mockResolvedValue({ ...supplying, version: supplying.version + 1 });
+        throw fail("request_timeout", 408);
+      });
+      mocks.getBatch.mockImplementation(async () => {
+        if (!moved) throw fail("not_found", 404);
+        return { ...liveBatch, ...moved };
+      });
+      view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+      await openBatchAction("Xóa đợt cung cấp");
+      const dialog = within(screen.getByRole("dialog", { name: "Xóa đợt cung cấp" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Xóa đợt cung cấp" }));
+      fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+      expect(await dialog.findByText(new RegExp(message))).toBeVisible();
+      expect(mocks.getBatch).toHaveBeenCalledWith(
+        "farm-1",
+        "product-1",
+        "batch-1",
+        expect.objectContaining({ id: supplying.id }),
+      );
+    },
+  );
+
+  it("does not report a timed-out batch deletion as done while the source is unchanged", async () => {
+    prepareInventory();
+    mocks.batches.mockResolvedValue(linkedResult([{ ...liveBatch, deletable: true }]));
+    mocks.deleteBatch.mockRejectedValueOnce(fail("request_timeout", 408));
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    await openBatchAction("Xóa đợt cung cấp");
+    const dialog = within(screen.getByRole("dialog", { name: "Xóa đợt cung cấp" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Xóa đợt cung cấp" }));
+    fireEvent.click(await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+    expect(await dialog.findByText(/Thao tác chưa được ghi/)).toBeVisible();
+    expect(dialog.queryByText(/Dữ liệu hiện tại khớp/)).not.toBeInTheDocument();
+  });
+
+  async function startWriteOff() {
+    const dialog = within(await screen.findByRole("dialog", { name: /Ghi hao hụt cho lô/ }));
+    fireEvent.change(dialog.getByLabelText(/Số lượng hao hụt/), { target: { value: "2" } });
+    fireEvent.change(dialog.getByLabelText(/Lý do/), { target: { value: "Dập" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Ghi hao hụt" }));
+    return dialog;
+  }
+
+  it("confirms a timed-out write-off by resending its own key, not by matching totals", async () => {
+    prepareInventory();
+    const batch = { ...liveBatch, written_off_quantity: 0 };
+    mocks.batches.mockResolvedValue(linkedResult([batch]));
+    mocks.writeOff
+      .mockRejectedValueOnce(fail("request_timeout", 408))
+      .mockResolvedValueOnce({ writeOff: {}, batch: { ...batch, version: 2 } });
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    await openBatchAction("Ghi hao hụt");
+    const dialog = await startWriteOff();
+    // The button says what it does: it resends, which writes it if the first did not.
+    expect(await dialog.findByText(/Gửi lại đúng yêu cầu này/)).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Gửi lại để xác nhận" }));
+    expect(await dialog.findByText(/Dữ liệu hiện tại khớp/)).toBeVisible();
+    const [first, second] = mocks.writeOff.mock.calls;
+    expect(second[3]).toEqual(first[3]);
+    expect(second[3].idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second[5]).toEqual({ replay: true });
+  });
+
+  it("keeps the write-off draft and reloads the batch after a version conflict", async () => {
+    prepareInventory();
+    const batch = { ...liveBatch, written_off_quantity: 0 };
+    let current = batch;
+    mocks.batches.mockImplementation(() => Promise.resolve(linkedResult([current])));
+    mocks.getBatch.mockImplementation(async () => current);
+    mocks.writeOff
+      .mockImplementationOnce(async () => {
+        current = { ...batch, version: 2, remaining_quantity: 7, net_sold_quantity: 3 };
+        throw fail("version_conflict", 409);
+      })
+      .mockResolvedValueOnce({ writeOff: {}, batch: { ...batch, version: 3 } });
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    await openBatchAction("Ghi hao hụt");
+    const dialog = await startWriteOff();
+    expect(await dialog.findByText(/Lô vừa thay đổi và đã được tải lại/)).toBeVisible();
+    expect(dialog.getByLabelText(/Số lượng hao hụt/)).toHaveValue("2");
+    expect(dialog.getByLabelText(/Lý do/)).toHaveValue("Dập");
+    fireEvent.click(dialog.getByRole("button", { name: "Ghi hao hụt" }));
+    expect(await screen.findByText("Đã ghi hao hụt.")).toBeVisible();
+    expect(mocks.writeOff.mock.calls[1][2]).toMatchObject({ id: "batch-1", version: 2 });
+  });
+
+  it("says access was lost instead of loading forever after a write-off is forbidden", async () => {
+    prepareInventory();
+    mocks.batches.mockResolvedValue(linkedResult([{ ...liveBatch, written_off_quantity: 0 }]));
+    mocks.writeOff.mockRejectedValueOnce(fail("forbidden", 403));
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    await openBatchAction("Ghi hao hụt");
+    await startWriteOff();
+    expect(
+      await screen.findByText("Tài khoản không có quyền thực hiện thao tác này."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Đang tải chi tiết nguồn cung/)).not.toBeInTheDocument();
+  });
+
+  it("settles a resent write-off whose batch was deleted meanwhile", async () => {
+    prepareInventory();
+    mocks.batches.mockResolvedValue(linkedResult([{ ...liveBatch, written_off_quantity: 0 }]));
+    mocks.writeOff
+      .mockRejectedValueOnce(fail("request_timeout", 408))
+      .mockRejectedValueOnce(fail("not_found", 404));
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    await openBatchAction("Ghi hao hụt");
+    const dialog = await startWriteOff();
+    fireEvent.click(await dialog.findByRole("button", { name: "Gửi lại để xác nhận" }));
+    expect(await dialog.findByText(/Dữ liệu đã thay đổi/)).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Đóng và xem lại" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: batchMenuName })[0]).toBeEnabled(),
+    );
+    expectBatchActionsUnlocked();
+  });
+
+  it("settles a timed-out source deletion closed before its check", async () => {
+    let client!: QueryClient;
+    mocks.source.mockResolvedValue(deletable);
+    mocks.deleteSource.mockImplementation(async () => {
+      mocks.source.mockRejectedValue(fail("not_found", 404));
+      throw fail("request_timeout", 408);
+    });
+    view(
+      <>
+        <CaptureQueryClient
+          capture={(value) => {
+            client = value;
+          }}
+        />
+        <SourceDeletion />
+      </>,
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }),
+    );
+    const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" });
+    expect(client.getMutationCache().getAll()).toHaveLength(1);
+    // Closed without checking; the row is gone once the list reloads.
+    fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
+  });
+
+  it("settles a closed source deletion from Core, not from a cancelled read's cache", async () => {
+    let client!: QueryClient;
+    mocks.source.mockResolvedValue(deletable);
+    mocks.deleteSource.mockImplementation(async () => {
+      // A read that the closing dialog would cancel; Core no longer has the source.
+      mocks.source.mockImplementation(
+        (_farm: string, _product: string, signal?: AbortSignal) =>
+          new Promise((_resolve, reject) => {
+            void signal?.aborted;
+            setTimeout(() => reject(fail("not_found", 404)), 20);
+          }),
+      );
+      throw fail("request_timeout", 408);
+    });
+    view(
+      <>
+        <CaptureQueryClient
+          capture={(value) => {
+            client = value;
+          }}
+        />
+        <SourceDeletion />
+      </>,
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }),
+    );
+    const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
+    // Settled as deleted: the lists that showed the source reload.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: stockReportKey });
+  });
+
+  it("settles a closed source deletion from the Farm delete check when the first read failed", async () => {
+    let client!: QueryClient;
+    mocks.source.mockResolvedValue(deletable);
+    mocks.deleteSource.mockImplementation(async () => {
+      mocks.source.mockRejectedValue(fail("request_timeout", 408));
+      throw fail("request_timeout", 408);
+    });
+    view(
+      <>
+        <CaptureQueryClient
+          capture={(value) => {
+            client = value;
+          }}
+        />
+        <SourceDeletion />
+        <FarmDetail farmId={farm.id} />
+      </>,
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }),
+    );
+    const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" });
+    const reads = mocks.source.mock.calls.length;
+    fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
+    // The background read timed out too, so the deletion stays unconfirmed.
+    await waitFor(() => expect(mocks.source.mock.calls.length).toBeGreaterThan(reads));
+    await act(async () => {});
+    expect(client.getMutationCache().getAll()).toHaveLength(1);
+
+    // Core deleted it; checking again from the Farm delete dialog settles it.
+    mocks.source.mockRejectedValue(fail("not_found", 404));
+    const farmDeletion = within(await openFarmAction());
+    fireEvent.click(await farmDeletion.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
+  });
+
+  it("settles a closed source deletion when Core still has the link with a newer version", async () => {
+    let client!: QueryClient;
+    mocks.source.mockResolvedValue(deletable);
+    mocks.deleteSource.mockImplementation(async () => {
+      // Another Admin changed the link meanwhile; it still exists, so this delete did not run.
+      mocks.source.mockResolvedValue({ ...deletable, version: deletable.version + 1 });
+      throw fail("request_timeout", 408);
+    });
+    view(
+      <>
+        <CaptureQueryClient
+          capture={(value) => {
+            client = value;
+          }}
+        />
+        <SourceDeletion />
+      </>,
+    );
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Xóa sản phẩm khỏi trang trại" }),
+    );
+    const confirm = dialog.getByRole("button", { name: "Xóa sản phẩm khỏi trang trại" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await dialog.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" });
+    fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
+  });
+
+  it("shows the reloaded batch in the table after a write-off conflict", async () => {
+    prepareInventory();
+    const batch = { ...liveBatch, written_off_quantity: 0 };
+    let current = batch;
+    mocks.batches.mockImplementation(() => Promise.resolve(linkedResult([current])));
+    mocks.getBatch.mockImplementation(async () => current);
+    mocks.writeOff.mockImplementationOnce(async () => {
+      current = { ...batch, version: 2, remaining_quantity: 7, net_sold_quantity: 3 };
+      throw fail("version_conflict", 409);
+    });
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    await openBatchAction("Ghi hao hụt");
+    const dialog = await startWriteOff();
+    expect(await dialog.findByText(/Lô vừa thay đổi và đã được tải lại/)).toBeVisible();
+    await waitFor(() => expect(mocks.batches.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it("says access was lost when the batch list is forbidden", async () => {
+    prepareInventory();
+    mocks.batches.mockRejectedValue(fail("forbidden", 403));
+    view(<StockFarmBatches farmId={farm.id} productId="product-1" period={batchPeriod} />);
+    expect(
+      await screen.findByText("Tài khoản không có quyền thực hiện thao tác này."),
+    ).toBeVisible();
+  });
 });

@@ -33,6 +33,7 @@ import {
   decideSupplyRequest,
   type AdminSupplyRequest,
 } from "@/lib/farm-supply-request-api";
+import { stockReportKey } from "@/lib/stock-ledger-api";
 
 export type SupplyDecisionAction = "approve" | "reject";
 
@@ -243,6 +244,8 @@ function invalidateDecision(client: QueryClient, result: AdminSupplyRequest) {
   const farmId = result.farm.id;
   invalidateFarmDetail(client, farmId);
   if (result.status !== "approved") return;
+  // An approved request receives stock.
+  void client.invalidateQueries({ queryKey: stockReportKey });
   const products = new Set(result.items.map((item) => item.product_id));
   const scope = farmSupplyKey(farmId);
   void client.invalidateQueries({ queryKey: farmListKey });

@@ -5,8 +5,7 @@ import { useMemo } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { listFilterSelectProps } from "@/components/list-toolbar";
-import { buildCategoryOptions } from "@/lib/store-categories";
-import type { StoreCategory } from "@/lib/types";
+import { buildCategoryOptions, type CategoryLabel } from "@/lib/store-categories";
 
 export function FarmProductCategoryFilter({
   categories,
@@ -15,13 +14,16 @@ export function FarmProductCategoryFilter({
   disabled,
   pending,
   fetching,
+  error,
 }: {
-  categories: StoreCategory[];
+  categories: CategoryLabel[];
   value: string;
   onChange: (value: string | null) => void;
   disabled: boolean;
   pending: boolean;
   fetching: boolean;
+  /** Why the categories could not be read; the filter stays disabled. */
+  error?: string;
 }) {
   const { locale, t } = useAdminI18n();
   const options = useMemo(
@@ -39,6 +41,7 @@ export function FarmProductCategoryFilter({
       allowDeselect={false}
       disabled={disabled}
       aria-busy={fetching || undefined}
+      error={error}
       value={value}
       onChange={onChange}
       data={options}

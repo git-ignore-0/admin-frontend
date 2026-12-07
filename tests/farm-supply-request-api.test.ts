@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   adminSupplyRequest,
   decideSupplyRequest,
+  farmerCategories,
   farmerLink,
   farmerProducts,
   submitFarmerRequest,
@@ -81,6 +82,32 @@ describe("Farmer and Admin request contracts", () => {
     ]) {
       nextResponse({ data: [invalid], meta: { page: 1, page_size: 20, total: 1 } });
       await expect(farmerProducts(token, {})).rejects.toThrow("invalid_response");
+    }
+  });
+
+  it("reads the public category tree for the Farmer filter in the requested language", async () => {
+    const child = { id: farmId, parent_id: id, slug: "leaf", name: "Rau lá", sort_order: 0 };
+    nextResponse({
+      data: [{ id, parent_id: null, slug: "veg", name: "Rau", sort_order: 0 }, child],
+    });
+    await expect(farmerCategories(token, "vi")).resolves.toEqual([
+      { id, parent_id: null, slug: "veg", translations: [{ locale: "vi", name: "Rau" }] },
+      { id: farmId, parent_id: id, slug: "leaf", translations: [{ locale: "vi", name: "Rau lá" }] },
+    ]);
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/farmer/categories?locale=vi",
+      expect.objectContaining({
+        credentials: "omit",
+        headers: { "X-Farm-Token": token, "X-NFV-Commerce-Contract": "2" },
+      }),
+    );
+    for (const invalid of [
+      { ...child, id: "x" },
+      { ...child, parent_id: "x" },
+      { ...child, name: 1 },
+    ]) {
+      nextResponse({ data: [invalid] });
+      await expect(farmerCategories(token, "vi")).rejects.toThrow("invalid_response");
     }
   });
 

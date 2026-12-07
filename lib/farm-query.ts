@@ -49,6 +49,9 @@ export function useFarmFarmerLinkBlocksDelete(farmId: string) {
 
 export const farmDecisionIntentKey = ["admin-mutation-intent", "farm-supply-decision"] as const;
 export const farmListKey = [...farmsKey, "list"] as const;
+/** A Farm's name for stock screens; separate from the detail snapshot and its write rules. */
+export const farmLabelKey = (farmId: string) =>
+  [...farmsKey, "label", farmId.toLowerCase()] as const;
 export const farmDetailPrefix = [...farmsKey, "detail"] as const;
 export const farmDetailKey = (farmId: string) =>
   [...farmDetailPrefix, farmId.toLowerCase()] as const;
@@ -167,7 +170,7 @@ export function farmDeleteSupplyWriteFilters(farmId: string): MutationFilters {
         isApiObject(variables) && isApiObject(variables.action) ? variables.action.kind : undefined;
       return (
         status === "pending" ||
-        (action === "remove" &&
+        (action === "delete_source" &&
           status === "error" &&
           !farmAccessDenied(error) &&
           isUncertainFarmSupplyWrite(error))

@@ -23,7 +23,6 @@ import {
   farmBatchScopes,
   farmSupplyFilters,
   membershipStatuses,
-  stockBatchStatuses,
 } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -66,9 +65,7 @@ function invalidFarmQuery(method: string, path: string[], params: URLSearchParam
   } else if (collection === "products" && product === undefined) {
     allowed = ["page", "search", "supply_status", "product_status", "category_id"];
   } else if (sourceAction === "batches" && path.length === 6) {
-    allowed = ["page", "scope", "status"];
-  } else if (sourceAction === "history") {
-    allowed = ["page"];
+    allowed = ["page", "scope", "start", "end"];
   }
 
   const page = params.get("page");
@@ -76,9 +73,14 @@ function invalidFarmQuery(method: string, path: string[], params: URLSearchParam
   const supplyStatus = params.get("supply_status");
   const productStatus = params.get("product_status");
   const scope = params.get("scope");
-  const status = params.get("status");
   const activity = params.get("is_active");
+  const start = params.get("start");
+  const end = params.get("end");
+  const day = /^\d{4}-\d{2}-\d{2}$/u;
   return (
+    // A batch period comes whole: both days, in order.
+    (start === null) !== (end === null) ||
+    (start !== null && end !== null && (!day.test(start) || !day.test(end) || end < start)) ||
     [...params.keys()].some((key) => !allowed.includes(key) || params.getAll(key).length !== 1) ||
     (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) ||
     Array.from(params.get("search") ?? "").length > 200 ||
@@ -86,8 +88,7 @@ function invalidFarmQuery(method: string, path: string[], params: URLSearchParam
     (activity !== null && activity !== "true" && activity !== "false") ||
     (supplyStatus !== null && !farmSupplyFilters.some((value) => value === supplyStatus)) ||
     (productStatus !== null && !["draft", "active", "discontinued"].includes(productStatus)) ||
-    (scope !== null && !farmBatchScopes.some((value) => value === scope)) ||
-    (status !== null && !stockBatchStatuses.some((value) => value === status))
+    (scope !== null && !farmBatchScopes.some((value) => value === scope))
   );
 }
 

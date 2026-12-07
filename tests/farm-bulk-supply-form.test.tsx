@@ -734,3 +734,23 @@ it("renders a Farmer projection without stock at either width and keeps the orig
     sizes.restore();
   }
 });
+
+it("puts a filter beside search and refresh, and says when a filter matches nothing", () => {
+  render(
+    <FarmSupplyForm
+      locale="en"
+      draft={draft}
+      onDraftChange={vi.fn()}
+      onRetry={vi.fn()}
+      onSearch={vi.fn()}
+      onSubmit={vi.fn()}
+      search=""
+      products={[]}
+      filterPopover={{ label: "Filter", activeCount: 1, children: <p>Category</p> }}
+    />,
+  );
+  const toolbar = screen.getByRole("search").closest("[data-grow-search]");
+  expect(toolbar).toContainElement(screen.getByRole("button", { name: /^Filter/u }));
+  expect(toolbar).toContainElement(screen.getByRole("button", { name: "Refresh products" }));
+  expect(screen.getByText("No eligible products match your search.")).toBeVisible();
+});

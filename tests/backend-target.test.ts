@@ -3,6 +3,7 @@ import { URL as NodeURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { buildBackendTarget, isAllowedBackendRequest } from "@/lib/backend-target";
+import { usesCommerceContract } from "@/lib/commerce-contract";
 
 const uuid = "24803641-2dce-4cac-8fc4-91e55f03e95f";
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
@@ -22,10 +23,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 129 canonical route shapes and 183 audited method–route pairs", () => {
+  it("covers the 129 canonical route shapes and 185 audited method–route pairs", () => {
     expect(auditedRoutes).toHaveLength(129);
     expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(129);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(183);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(185);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -192,12 +193,12 @@ describe("backend API target", () => {
     const source = [...base, farm, "products", product];
     expect(isAllowedBackendRequest("GET", source)).toBe(true);
     expect(isAllowedBackendRequest("PATCH", source)).toBe(false);
-    expect(isAllowedBackendRequest("DELETE", source)).toBe(false);
-    expect(isAllowedBackendRequest("GET", [...source, "history"])).toBe(true);
-    expect(isAllowedBackendRequest("POST", [...source, "remove"])).toBe(true);
-    expect(isAllowedBackendRequest("GET", [...source, "remove"])).toBe(false);
+    // Deletes a link created by mistake; Core refuses once it holds stock history.
+    expect(isAllowedBackendRequest("DELETE", source)).toBe(true);
+    expect(isAllowedBackendRequest("GET", [...source, "history"])).toBe(false);
+    expect(isAllowedBackendRequest("POST", [...source, "remove"])).toBe(false);
     for (const method of ["GET", "POST"]) {
-      expect(isAllowedBackendRequest(method, [...source, "re-add"])).toBe(true);
+      expect(isAllowedBackendRequest(method, [...source, "re-add"])).toBe(false);
       expect(isAllowedBackendRequest(method, [...base, farm, "products", "bulk"])).toBe(true);
     }
     const batch = "22222222-2222-4222-8222-222222222222";
@@ -223,13 +224,14 @@ describe("backend API target", () => {
     ).toBe(true);
     expect(
       isAllowedBackendRequest("DELETE", [...base, farm, "products", product, "batches", batch]),
-    ).toBe(false);
+    ).toBe(true);
     expect(isAllowedBackendRequest("GET", [...base, "bad-id"])).toBe(false);
     expect(isAllowedBackendRequest("DELETE", [...base, "media", "bad-id"])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, farm, "products", product])).toBe(false);
+    // One batch is read by id to settle an unconfirmed delete or reload it after a conflict.
     expect(
       isAllowedBackendRequest("GET", [...base, farm, "products", product, "batches", batch]),
-    ).toBe(false);
+    ).toBe(true);
     expect(isAllowedBackendRequest("GET", [...base, farm, "unknown"])).toBe(false);
   });
 
@@ -583,4 +585,23 @@ it("allows only GET and POST on the exact Farm bulk stock path", () => {
     isAllowedBackendRequest("POST", ["admin", "farms", "bad-id", "stock-batches", "bulk"]),
   ).toBe(false);
   expect(isAllowedBackendRequest("GET", [...bulk, "extra"])).toBe(false);
+});
+
+it("allows stock write-offs and the read-only stock ledger routes", () => {
+  const farm = "11111111-1111-4111-8111-111111111111";
+  const product = "22222222-2222-4222-8222-222222222222";
+  const batch = "33333333-3333-4333-8333-333333333333";
+  const writeOffs = ["admin", "farms", farm, "products", product, "batches", batch, "write-offs"];
+  expect(isAllowedBackendRequest("POST", writeOffs)).toBe(true);
+  expect(isAllowedBackendRequest("GET", writeOffs)).toBe(false);
+  expect(isAllowedBackendRequest("POST", [...writeOffs.slice(0, 6), "bad-id", "write-offs"])).toBe(
+    false,
+  );
+  expect(isAllowedBackendRequest("POST", [...writeOffs, batch])).toBe(false);
+  for (const resource of ["stock-history", "stock-ledger"]) {
+    expect(isAllowedBackendRequest("GET", ["admin", resource])).toBe(true);
+    expect(isAllowedBackendRequest("POST", ["admin", resource])).toBe(false);
+    expect(isAllowedBackendRequest("GET", ["admin", resource, batch])).toBe(false);
+    expect(usesCommerceContract(["admin", resource])).toBe(true);
+  }
 });

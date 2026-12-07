@@ -25,13 +25,11 @@ admin/farms/{farm}/stock-batches/bulk	GET,POST	no
 admin/farms/{farm}/products	GET	no
 admin/farms/{farm}/products/bulk	GET,POST	no
 admin/farms/{farm}/products/bulk-remove	GET,POST	no
-admin/farms/{farm}/products/{product}	GET	no
-admin/farms/{farm}/products/{product}/remove	POST	no
-admin/farms/{farm}/products/{product}/re-add	GET,POST	no
-admin/farms/{farm}/products/{product}/history	GET	no
+admin/farms/{farm}/products/{product}	GET,DELETE	no
 admin/farms/{farm}/products/{product}/batches	GET,POST	no
-admin/farms/{farm}/products/{product}/batches/{batch}	PATCH	no
+admin/farms/{farm}/products/{product}/batches/{batch}	GET,PATCH,DELETE	no
 admin/farms/{farm}/products/{product}/batches/{batch}/cancel	POST	no
+admin/farms/{farm}/products/{product}/batches/{batch}/write-offs	POST	no
 admin/store-categories	GET,POST	no
 admin/store-categories/{category}	GET,PATCH,DELETE	no
 admin/store-products	GET,POST	no
@@ -128,3 +126,5 @@ admin/csa-purchase-requests/{request}/mark-refunded	POST	no
 admin/membership-usage	POST	no
 admin/membership-usage/{usage}	GET	no
 admin/membership-usage/{usage}/undo	POST	no
+admin/stock-history	GET	no
+admin/stock-ledger	GET	no

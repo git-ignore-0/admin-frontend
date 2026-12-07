@@ -7,7 +7,7 @@ import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import { MAX_POSITIVE_INTEGER, parsePositiveDecimal } from "@/lib/numeric-input";
 import { api, apiEnvelope, type ApiEnvelope } from "@/lib/client-api";
-import { farmProductHistoryActions, farmSupplyStatuses, stockBatchStatuses } from "@/lib/types";
+import { farmSupplyStatuses, stockBatchStatuses, stockWriteOffKinds } from "@/lib/types";
 import type {
   Farm,
   AvailableFarmProduct,
@@ -16,18 +16,17 @@ import type {
   FarmDeleteReason,
   FarmProduct,
   FarmProductDetail,
-  FarmProductHistoryEntry,
   FarmProductListItem,
   FarmSourceBlocker,
   FarmStockBatch,
   FarmSupplyFilter,
-  FarmSupplyStatus,
   LinkableFarmProduct,
   MediaAsset,
   PaginationMeta,
   ProductStatus,
   StockBatchInput,
-  StockBatchStatus,
+  StockWriteOff,
+  StockWriteOffInput,
   TrackerFarm,
 } from "@/lib/types";
 
@@ -80,8 +79,14 @@ export function saveFarm(id: string | undefined, payload: Partial<FarmInput>) {
   });
 }
 
-export function deleteFarm(id: string) {
-  return api(`admin/farms/${id}`, { method: "DELETE" }, { response: "no-content" });
+/**
+ * Deletes what the confirmation showed: Core refuses once the Farm's supply changed.
+ * An older Core sends no revision and reads no body.
+ */
+export function deleteFarm(id: string, revision: string | undefined) {
+  const body =
+    revision === undefined ? {} : { body: JSON.stringify({ expected_revision: revision }) };
+  return api(`admin/farms/${id}`, { method: "DELETE", ...body }, { response: "no-content" });
 }
 
 export function uploadFarmImage(file: File) {
@@ -115,10 +120,13 @@ function nonempty(value: unknown): value is string {
 }
 
 function isFarmDeleteReason(value: unknown): value is FarmDeleteReason {
+  if (isApiObject(value) && value.code === "stock_reserved") return true;
   if (!isApiObject(value) || !uuid(value.id) || !nonempty(value.label)) return false;
   if (value.code === "store_order" || value.code === "farm_supply_request") return true;
   return (
-    (value.code === "supplying_product" || value.code === "legacy_supply") &&
+    (value.code === "supplying_product" ||
+      value.code === "legacy_supply" ||
+      value.code === "stock_history") &&
     typeof value.name_vi === "string" &&
     typeof value.name_en === "string"
   );
@@ -136,10 +144,12 @@ export function parseFarmDeleteReasons(value: unknown): FarmDeleteReason[] | und
 
 export function farmDeleteCapability(capabilities: unknown): FarmDeleteCapability | undefined {
   if (!isApiObject(capabilities) || !isApiObject(capabilities.delete)) return;
-  const { allowed } = capabilities.delete;
+  const { allowed, revision } = capabilities.delete;
   const reasons = parseFarmDeleteReasons(capabilities.delete.reasons);
   if (typeof allowed !== "boolean" || !reasons || allowed !== (reasons.length === 0)) return;
-  return { allowed, reasons };
+  if (revision === undefined) return { allowed, reasons };
+  if (typeof revision !== "string" || !/^[0-9a-f]{64}$/u.test(revision)) return;
+  return { allowed, reasons, revision };
 }
 
 function isImageSource(value: unknown): boolean {
@@ -261,6 +271,7 @@ function requireFarmProduct<T extends FarmProduct>(data: T, farmId: string, prod
     ![
       data.initial_quantity,
       data.net_sold_quantity,
+      data.written_off_quantity ?? 0,
       data.available_quantity,
       data.batch_count,
       data.active_batch_count,
@@ -314,6 +325,10 @@ export function parseFarmSourceBlocker(value: unknown): FarmSourceBlocker | unde
     };
   }
   if (context === undefined) return { code };
+  if (code === "farm_product_in_use" && isApiObject(context)) {
+    const reasons = parseFarmDeleteReasons(context.reasons);
+    return reasons ? { code, context: { reasons } } : undefined;
+  }
   if (
     (code === "farm_product_removed" || code === "product_already_linked") &&
     isApiObject(context) &&
@@ -335,7 +350,11 @@ function requireSourceCapabilities({ capabilities }: FarmProductDetail) {
   if (!isApiObject(capabilities) || !isApiObject(capabilities.blockers)) {
     throw invalidApiResponse();
   }
-  for (const [capability, action] of capabilityActions) {
+  const actions =
+    capabilities.can_delete === undefined
+      ? capabilityActions
+      : [...capabilityActions, ["can_delete", "delete"] as const];
+  for (const [capability, action] of actions) {
     const allowed = capabilities[capability];
     const blocker = capabilities.blockers[action];
     if (
@@ -344,42 +363,6 @@ function requireSourceCapabilities({ capabilities }: FarmProductDetail) {
     )
       throw invalidApiResponse();
   }
-}
-
-function requireSourceHistory(data: FarmProductHistoryEntry, farmId: string, productId: string) {
-  requireResponseEntity(data);
-  if (
-    !uuid(data.id) ||
-    !farmProductHistoryActions.includes(data.action) ||
-    !isCommerceSaleMode(data.sale_mode) ||
-    !timestamp(data.created_at) ||
-    !(
-      data.actor === null ||
-      (isApiObject(data.actor) && uuid(data.actor.id) && typeof data.actor.name === "string")
-    ) ||
-    !isApiObject(data.context)
-  )
-    throw invalidApiResponse();
-
-  const {
-    farm_id,
-    product_id,
-    stock_batch_id,
-    supply_generation,
-    is_active,
-    provenance,
-    classified_at,
-  } = data.context;
-  if (
-    (farm_id !== undefined && !uuid(farm_id, farmId)) ||
-    (product_id !== undefined && !uuid(product_id, productId)) ||
-    (stock_batch_id !== undefined && !uuid(stock_batch_id)) ||
-    (supply_generation !== undefined && !integer(supply_generation, 1)) ||
-    (is_active !== undefined && typeof is_active !== "boolean") ||
-    (provenance !== undefined && provenance !== "legacy_disabled_link") ||
-    (classified_at !== undefined && !timestamp(classified_at))
-  )
-    throw invalidApiResponse();
 }
 
 function requireStockBatch(data: FarmStockBatch, linkId?: string, batchId?: string) {
@@ -405,9 +388,14 @@ function requireStockBatch(data: FarmStockBatch, linkId?: string, batchId?: stri
     !integer(data.source_version, 1) ||
     !integer(data.supply_generation, 1) ||
     typeof data.is_historical !== "boolean" ||
-    ![data.net_sold_quantity, data.remaining_quantity, data.available_quantity].every((value) =>
-      integer(value),
-    ) ||
+    !(data.deletable === undefined || typeof data.deletable === "boolean") ||
+    (data.deletable && (data.is_historical || !["active", "upcoming"].includes(data.status))) ||
+    ![
+      data.net_sold_quantity,
+      data.written_off_quantity ?? 0,
+      data.remaining_quantity,
+      data.available_quantity,
+    ].every((value) => integer(value)) ||
     !stockBatchStatuses.includes(data.status) ||
     ((data.is_historical || data.status !== "active") && data.available_quantity !== 0) ||
     ![data.created_at, data.updated_at].every(timestamp)
@@ -468,6 +456,11 @@ export function listFarmProducts(
     const result = requireFarmPage(payload, page, 20, (data) => {
       requireFarmProduct(data, farmId);
       requireProductImage(data);
+      if (
+        data.sellable_quantity !== undefined &&
+        (!integer(data.sellable_quantity) || data.sellable_quantity > data.available_quantity)
+      )
+        throw invalidApiResponse();
       if (supplyStatus !== "all" && data.supply_status !== supplyStatus) throw invalidApiResponse();
       if (productStatus && data.product_status !== productStatus) throw invalidApiResponse();
     });
@@ -510,53 +503,19 @@ export function getFarmProduct(farmId: string, productId: string, signal?: Abort
   });
 }
 
-export function listFarmProductHistory(
-  farmId: string,
-  productId: string,
-  { page = 1 }: { page?: number } = {},
-  signal?: AbortSignal,
-) {
-  const params = new URLSearchParams({ page: String(page) });
-  return apiEnvelope<FarmProductHistoryEntry[], PaginationMeta>(
-    `${sourcePath(farmId, productId)}/history?${params}`,
-    { signal },
-  ).then((payload) =>
-    requireFarmPage(payload, page, 20, (data) => {
-      requireSourceHistory(data, farmId, productId);
-    }),
-  );
-}
-
 type SourceRevision = Pick<FarmProduct, "id" | "version" | "supply_generation" | "sale_mode">;
 
 function expectedSource(source: SourceRevision) {
   return { expected_link_id: source.id, expected_version: source.version };
 }
 
-function requireSourceTransition(
-  data: FarmProduct,
-  source: SourceRevision,
-  status: FarmSupplyStatus,
-  supplyGeneration: number,
-) {
-  if (
-    !uuid(data.id, source.id) ||
-    data.version !== source.version + 1 ||
-    data.supply_generation !== supplyGeneration ||
-    data.supply_status !== status
-  )
-    throw invalidApiResponse();
-}
-
-export function removeFarmProduct(farmId: string, productId: string, source: SourceRevision) {
-  return api<FarmProduct>(`${sourcePath(farmId, productId)}/remove`, {
-    method: "POST",
-    body: JSON.stringify(expectedSource(source)),
-  }).then((data) => {
-    requireFarmProduct(data, farmId, productId);
-    requireSourceTransition(data, source, "removed", source.supply_generation);
-    return data;
-  });
+/** Delete a product link created by mistake, with its unused batches. */
+export function deleteFarmProduct(farmId: string, productId: string, source: SourceRevision) {
+  return api(
+    sourcePath(farmId, productId),
+    { method: "DELETE", body: JSON.stringify(expectedSource(source)) },
+    { response: "no-content" },
+  );
 }
 
 type FarmProductLinkItem = Readonly<{
@@ -573,13 +532,6 @@ export type FarmProductLinkIntent = Readonly<{ idempotency_key: string }> &
 export function farmProductLinkIds(intent: FarmProductLinkIntent) {
   return intent.product_ids ?? intent.items.map(({ product_id }) => product_id);
 }
-
-export type FarmProductReaddIntent = Readonly<{
-  idempotency_key: string;
-  expected_link_id: string;
-  expected_version: number;
-  previous_generation: number;
-}>;
 
 export type FarmProductBulkRemoveIntent = Readonly<{
   idempotency_key: string;
@@ -697,60 +649,6 @@ export function recoverFarmProductBulkRemove(farmId: string, intent: FarmProduct
   ).then((payload) => requireBulkRemoveReceipt(payload, farmId, intent, true));
 }
 
-function requireReaddReceipt(
-  { data, meta }: ApiEnvelope<FarmProduct | null | undefined>,
-  farmId: string,
-  productId: string,
-  intent: FarmProductReaddIntent,
-  recovery: boolean,
-) {
-  verifyFarmCreationReceipt(
-    meta,
-    intent.idempotency_key,
-    "readd_farm_product",
-    intent.expected_link_id,
-    recovery,
-  );
-  if (data === null) return null;
-  if (!data) throw invalidApiResponse();
-  const source = requireFarmProduct(data, farmId, productId);
-  if (
-    !uuid(source.id, intent.expected_link_id) ||
-    source.version <= intent.expected_version ||
-    source.supply_generation <= intent.previous_generation
-  )
-    throw invalidApiResponse();
-  return source;
-}
-
-export function readdFarmProduct(
-  farmId: string,
-  productId: string,
-  intent: FarmProductReaddIntent,
-) {
-  const { expected_link_id, expected_version, idempotency_key } = intent;
-  return apiEnvelope<FarmProduct>(
-    `${sourcePath(farmId, productId)}/re-add`,
-    {
-      method: "POST",
-      body: JSON.stringify({ expected_link_id, expected_version, idempotency_key }),
-    },
-    { allowMissingData: true },
-  ).then((payload) => requireReaddReceipt(payload, farmId, productId, intent, false));
-}
-
-export function recoverFarmProductReadd(
-  farmId: string,
-  productId: string,
-  intent: FarmProductReaddIntent,
-) {
-  return apiEnvelope<FarmProduct>(
-    creationReceiptPath(`${sourcePath(farmId, productId)}/re-add`, intent.idempotency_key),
-    undefined,
-    { allowMissingData: true },
-  ).then((payload) => requireReaddReceipt(payload, farmId, productId, intent, true));
-}
-
 type BatchSource = SourceRevision &
   Pick<FarmProduct, "unit_size" | "unit_label_vi" | "unit_label_en">;
 type BatchListSource = BatchSource & Pick<FarmProduct, "supply_status">;
@@ -769,13 +667,21 @@ export function listFarmStockBatches(
   productId: string,
   {
     page = 1,
-    status,
     scope = "all",
-  }: { page?: number; status?: StockBatchStatus; scope?: FarmBatchScope },
+    period,
+  }: {
+    page?: number;
+    scope?: FarmBatchScope;
+    /** Keeps batches whose selling days overlap these ISO dates. */
+    period?: { start: string; end: string };
+  },
   { signal, source }: { signal?: AbortSignal; source: BatchListSource },
 ) {
   const params = new URLSearchParams({ page: String(page), scope });
-  if (status) params.set("status", status);
+  if (period) {
+    params.set("start", period.start);
+    params.set("end", period.end);
+  }
   return apiEnvelope<FarmStockBatch[], PaginationMeta>(
     `${sourcePath(farmId, productId)}/batches?${params}`,
     { signal },
@@ -783,7 +689,7 @@ export function listFarmStockBatches(
     requireFarmPage(payload, page, 20, (data) => {
       requireStockBatch(data, source.id);
       if (
-        (status && data.status !== status) ||
+        (period && (data.start_date > period.end || data.end_date < period.start)) ||
         (scope === "current" && data.is_historical) ||
         (scope === "history" && !data.is_historical)
       )
@@ -853,6 +759,84 @@ export function cancelFarmStockBatch(
     validateBatchMutation(data, source, version + 1);
     if (data.status !== "cancelled") throw invalidApiResponse();
     return data;
+  });
+}
+
+/** Delete a batch entered by mistake; Core refuses once anything happened to it. */
+/** One batch by id, wherever it falls in the list; Core answers 404 once it is deleted. */
+export function getFarmStockBatch(
+  farmId: string,
+  productId: string,
+  batchId: string,
+  source: Pick<FarmProduct, "id">,
+) {
+  return api<FarmStockBatch>(`${sourcePath(farmId, productId)}/batches/${batchId}`).then((data) =>
+    requireStockBatch(data, source.id, batchId),
+  );
+}
+
+export function deleteFarmStockBatch(
+  farmId: string,
+  productId: string,
+  batchId: string,
+  version: number,
+) {
+  return api(
+    `${sourcePath(farmId, productId)}/batches/${batchId}`,
+    { method: "DELETE", body: JSON.stringify({ version }) },
+    { response: "no-content" },
+  );
+}
+
+function requireStockWriteOff(data: StockWriteOff, batchId: string, input: StockWriteOffInput) {
+  requireResponseEntity(data);
+  if (
+    !uuid(data.id) ||
+    !uuid(data.batch_id, batchId) ||
+    !stockWriteOffKinds.includes(data.kind) ||
+    data.kind !== input.kind ||
+    data.quantity !== input.quantity ||
+    data.reason !== input.reason ||
+    !day(data.effective_date) ||
+    !(data.actor_id === null || uuid(data.actor_id)) ||
+    !timestamp(data.created_at)
+  )
+    throw invalidApiResponse();
+  return data;
+}
+
+/**
+ * Record damaged or lost stock for one batch. Core replays the same
+ * `idempotency_key` with the original result, so an unconfirmed attempt can be
+ * resent unchanged even after the batch version moved on.
+ */
+export function createFarmStockWriteOff(
+  farmId: string,
+  productId: string,
+  batch: Pick<FarmStockBatch, "id" | "version" | "sale_mode">,
+  input: StockWriteOffInput,
+  source: BatchSource,
+  /** Resending an unconfirmed attempt: the batch may have closed since it was written. */
+  { replay = false }: { replay?: boolean } = {},
+) {
+  return api<{ write_off: StockWriteOff; batch: FarmStockBatch }>(
+    `${sourcePath(farmId, productId)}/batches/${batch.id}/write-offs`,
+    {
+      method: "POST",
+      body: JSON.stringify({ ...input, version: batch.version, sale_mode: batch.sale_mode }),
+    },
+  ).then((data) => {
+    if (!isApiObject(data)) throw invalidApiResponse();
+    const writeOff = requireStockWriteOff(data.write_off, batch.id, input);
+    const updated = requireStockBatch(data.batch, source.id, batch.id);
+    if (
+      !matchesBatchSource(updated, source) ||
+      updated.version <= batch.version ||
+      (!replay && (updated.is_historical || updated.status === "cancelled")) ||
+      updated.written_off_quantity === undefined
+    )
+      throw invalidApiResponse();
+    return { writeOff, batch: updated };
   });
 }
 

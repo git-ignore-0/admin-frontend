@@ -5,17 +5,15 @@ import { Anchor, List } from "@mantine/core";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { LockReasonList } from "@/components/lock-disclosure";
-import { farmHref } from "@/lib/farm-navigation";
 import { farmsCopy } from "@/lib/farms-copy";
+import { stockProductHref } from "@/lib/stock-ledger-navigation";
 import type { FarmDeleteReason } from "@/lib/types";
 
 export function FarmDeleteReasons({
   farmId,
-  search,
   reasons,
 }: {
   farmId: string;
-  search: Parameters<typeof farmHref>[0];
   reasons: FarmDeleteReason[];
 }) {
   const { locale } = useAdminI18n();
@@ -24,6 +22,8 @@ export function FarmDeleteReasons({
   return (
     <LockReasonList>
       {reasons.map((reason) => {
+        if (reason.code === "stock_reserved")
+          return <List.Item key={reason.code}>{c.deleteReasons.stock_reserved}</List.Item>;
         const label = !("name_vi" in reason)
           ? reason.label
           : (locale === "vi"
@@ -34,7 +34,7 @@ export function FarmDeleteReasons({
             ? `/store-orders/${reason.id}`
             : reason.code === "farm_supply_request"
               ? `/farm-supply-requests/${reason.id}`
-              : farmHref(search, { id: farmId, productId: reason.id });
+              : stockProductHref(reason.id, { tab: "batches", farmId });
         return (
           <List.Item key={reason.code}>
             {c.deleteReasons[reason.code]}

@@ -84,7 +84,7 @@ export function FarmProductPicker({
   const reviewButton = useRef<HTMLButtonElement>(null);
   const currentSession = useIsAdminQueryScopeCurrent();
   const access = useFarmAccess();
-  const submittedRows = write.intent?.kind === "link" ? write.intent.products : [];
+  const submittedRows = write.intent?.products ?? [];
   const [selection, setSelection] = useState(
     () =>
       new Map<string, Selection>(
@@ -204,7 +204,6 @@ export function FarmProductPicker({
   }
 
   function saved(intent: NonNullable<FarmProductLinkWrite["intent"]>) {
-    if (intent.kind !== "link") return;
     const count = intent.products.length;
     toast(count === 1 ? c.addedOneProduct : c.addedProducts.replace("{count}", String(count)));
     onClose();
@@ -358,7 +357,7 @@ export function FarmProductPicker({
           !cached.isInvalidated
         ) {
           void write.submit(
-            { kind: "link", products: [...selection.values()].map(({ row }) => row) },
+            [...selection.values()].map(({ row }) => row),
             saved,
           );
         }

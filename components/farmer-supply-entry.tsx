@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { FarmSupplyForm } from "@/components/farm-bulk-supply-form";
+import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { withCommerceLineModes } from "@/lib/commerce-contract";
 import { useToast } from "@/components/toast-provider";
@@ -19,6 +20,7 @@ import {
   type ClientApiError,
 } from "@/lib/client-error";
 import {
+  farmerCategories,
   farmerProducts,
   submitFarmerRequest,
   type FarmerProduct,
@@ -106,7 +108,9 @@ export function FarmerSupplyEntry({
   const toast = useToast();
   const client = useQueryClient();
   const [draft, setDraft] = useState(() => emptyFarmSupplyDraft<FarmerProduct>());
-  const [query, setQuery] = useState({ search: "", page: 1 });
+  // Search, category and page, as on the Admin receipt screen.
+  const [query, setQuery] = useState({ search: "", category_id: "", page: 1 });
+  const [categoriesRequested, setCategoriesRequested] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [unknown, setUnknown] = useState<SupplySubmitPayload>();
@@ -127,6 +131,16 @@ export function FarmerSupplyEntry({
         throw cause;
       }),
     enabled: activeTab && activeFarm,
+  });
+  // Read once the filter opens; one language, so it is keyed by locale.
+  const categories = useQuery({
+    queryKey: ["categories", locale],
+    queryFn: ({ signal: querySignal }) =>
+      farmerCategories(token, locale, querySignal).catch((cause: unknown) => {
+        onScopeError(cause);
+        throw cause;
+      }),
+    enabled: activeTab && activeFarm && (categoriesRequested || Boolean(query.category_id)),
   });
   const meta = products.data?.meta;
   useEffect(() => {
@@ -361,7 +375,7 @@ export function FarmerSupplyEntry({
                           variant="default"
                           type="button"
                           onClick={() => {
-                            setQuery({ search: "", page: page ?? 1 });
+                            setQuery({ search: "", category_id: "", page: page ?? 1 });
                             void client.invalidateQueries({ queryKey: ["products"] });
                           }}
                         >
@@ -424,7 +438,28 @@ export function FarmerSupplyEntry({
         error={products.error ? requestErrorMessage(products.error, t) : ""}
         onRetry={() => void products.refetch()}
         search={query.search}
-        onSearch={(search) => setQuery({ search, page: 1 })}
+        onSearch={(search) => setQuery((current) => ({ ...current, search, page: 1 }))}
+        filterPopover={{
+          label: t.users.filter,
+          activeCount: query.category_id ? 1 : 0,
+          onOpen: () => setCategoriesRequested(true),
+          clearLabel: t.common.clearFilters,
+          clearDisabled: !query.category_id,
+          onClear: () => setQuery((current) => ({ ...current, category_id: "", page: 1 })),
+          children: (
+            <FarmProductCategoryFilter
+              categories={categories.data ?? []}
+              value={query.category_id}
+              onChange={(value) =>
+                setQuery((current) => ({ ...current, category_id: value ?? "", page: 1 }))
+              }
+              pending={categories.isPending}
+              fetching={categories.isFetching}
+              disabled={!categories.isSuccess || categories.isFetching}
+              error={categories.error ? requestErrorMessage(categories.error, t) : undefined}
+            />
+          ),
+        }}
         pagination={
           meta && {
             page: query.page,

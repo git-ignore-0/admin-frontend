@@ -1,14 +1,14 @@
 import { notFound, redirect } from "next/navigation";
 
-import { FarmBulkSupply } from "@/components/farm-bulk-supply";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import {
-  farmHref,
   readFarmRouteSearch,
   readFarmSupplyProduct,
   type FarmRouteSearch,
 } from "@/lib/farm-navigation";
+import { stockReceiptHref } from "@/lib/stock-ledger-navigation";
 
+/** Supply entry moved to the stock screens; old links keep working. */
 export default async function FarmBulkSupplyPage({
   params,
   searchParams,
@@ -18,15 +18,10 @@ export default async function FarmBulkSupplyPage({
 }) {
   const { id } = await params;
   if (!UUID_PATH_SEGMENT.test(id)) notFound();
-  if (id !== id.toLowerCase()) {
-    const search = readFarmRouteSearch(await searchParams);
-    redirect(
-      farmHref(search, {
-        id: id.toLowerCase(),
-        bulk: true,
-        supplyProductId: readFarmSupplyProduct(search),
-      }),
-    );
-  }
-  return <FarmBulkSupply key={id} farmId={id} />;
+  redirect(
+    stockReceiptHref({
+      farmId: id.toLowerCase(),
+      productId: readFarmSupplyProduct(readFarmRouteSearch(await searchParams)),
+    }),
+  );
 }

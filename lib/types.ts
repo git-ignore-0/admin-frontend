@@ -644,15 +644,22 @@ export type TrackerFarm = {
 
 export type FarmDeleteReason =
   | {
-      code: "supplying_product" | "legacy_supply";
+      code: "supplying_product" | "legacy_supply" | "stock_history";
       id: string;
       label: string;
       name_vi: string;
       name_en: string;
     }
-  | { code: "store_order" | "farm_supply_request"; id: string; label: string };
+  | { code: "store_order" | "farm_supply_request"; id: string; label: string }
+  /** Deleting would take stock that orders or CSA selections still hold. */
+  | { code: "stock_reserved" };
 
-export type FarmDeleteCapability = { allowed: boolean; reasons: FarmDeleteReason[] };
+export type FarmDeleteCapability = {
+  allowed: boolean;
+  reasons: FarmDeleteReason[];
+  /** The Farm's supply as Core read it; the deletion is refused once it changed. */
+  revision?: string;
+};
 
 export type Farm = {
   id: string;
@@ -698,6 +705,8 @@ export type FarmProduct = {
   supply_generation: number;
   initial_quantity: number;
   net_sold_quantity: number;
+  /** Absent until Core ships stock write-offs. */
+  written_off_quantity?: number;
   available_quantity: number;
   batch_count: number;
   active_batch_count: number;
@@ -705,7 +714,11 @@ export type FarmProduct = {
   next_expiry_date: string | null;
 };
 
-export type FarmProductListItem = FarmProduct & { primary_image: MediaAsset | null };
+export type FarmProductListItem = FarmProduct & {
+  primary_image: MediaAsset | null;
+  /** Free stock after order and CSA holds, as the stock ledger shows it; absent from an older Core. */
+  sellable_quantity?: number;
+};
 
 export type AvailableFarmProduct = Pick<
   FarmProduct,
@@ -741,43 +754,20 @@ export type FarmSourceBlocker = {
   context?:
     | { orders: Array<{ id: string; reference_code: string }>; has_more: boolean }
     | FarmSupplyShortfall
-    | { source_id: string; version: number };
+    | { source_id: string; version: number }
+    | { reasons: FarmDeleteReason[] };
 };
 
 export type FarmSourceCapabilities = {
   can_remove: boolean;
   can_readd: boolean;
   can_create_batch: boolean;
-  blockers: Partial<Record<"remove" | "readd" | "create_batch", FarmSourceBlocker>>;
+  /** Absent from an older Core; the delete action stays hidden then. */
+  can_delete?: boolean;
+  blockers: Partial<Record<"remove" | "readd" | "create_batch" | "delete", FarmSourceBlocker>>;
 };
 
 export type FarmProductDetail = FarmProduct & { capabilities: FarmSourceCapabilities };
-export const farmProductHistoryActions = [
-  "farm.product.add",
-  "farm.product.remove",
-  "farm.product.readd",
-  "farm.product.lifecycle_backfill",
-  "farm.product.update",
-  "farm.product.delete",
-] as const;
-
-export type FarmProductHistoryEntry = {
-  sale_mode?: CommerceSaleMode;
-  id: string;
-  action: (typeof farmProductHistoryActions)[number];
-  created_at: string;
-  actor: { id: string; name: string } | null;
-  context: {
-    farm_id?: string;
-    product_id?: string;
-    stock_batch_id?: string;
-    supply_generation?: number;
-    is_active?: boolean;
-    provenance?: "legacy_disabled_link";
-    classified_at?: string;
-  };
-};
-
 export const farmBatchScopes = ["current", "history", "all"] as const;
 export type FarmBatchScope = (typeof farmBatchScopes)[number];
 export const stockBatchStatuses = ["upcoming", "active", "expired", "cancelled"] as const;
@@ -794,6 +784,8 @@ export type FarmStockBatch = {
   end_date: string;
   quantity_units: number;
   net_sold_quantity: number;
+  /** Absent until Core ships stock write-offs; the write-off action stays hidden then. */
+  written_off_quantity?: number;
   remaining_quantity: number;
   available_quantity: number;
   status: StockBatchStatus;
@@ -801,8 +793,33 @@ export type FarmStockBatch = {
   source_version: number;
   supply_generation: number;
   is_historical: boolean;
+  /** True while nothing has happened to the batch, so a mistaken entry can be deleted. */
+  deletable?: boolean;
   created_at: string;
   updated_at: string;
+};
+
+export const manualStockWriteOffKinds = ["damaged", "lost"] as const;
+export type ManualStockWriteOffKind = (typeof manualStockWriteOffKinds)[number];
+export const stockWriteOffKinds = ["expired", "cancelled", ...manualStockWriteOffKinds] as const;
+export type StockWriteOffKind = (typeof stockWriteOffKinds)[number];
+
+export type StockWriteOffInput = {
+  kind: ManualStockWriteOffKind;
+  quantity: number;
+  reason: string;
+  idempotency_key: string;
+};
+
+export type StockWriteOff = {
+  id: string;
+  batch_id: string;
+  kind: StockWriteOffKind;
+  quantity: number;
+  effective_date: string;
+  reason: string;
+  actor_id: string | null;
+  created_at: string;
 };
 
 export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "quantity_units"> & {

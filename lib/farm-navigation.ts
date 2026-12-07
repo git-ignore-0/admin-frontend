@@ -17,7 +17,6 @@ type FarmDestination = {
   id?: string;
   mode?: "new";
   tab?: FarmDetailTab;
-  productId?: string;
   bulk?: boolean;
   supplyProductId?: string;
   supply?: FarmSupplyContext;
@@ -72,12 +71,8 @@ export function readFarmDetailTab(search: SearchReader | null): FarmDetailTab {
 }
 
 export function farmHref(search: SearchReader | null, destination: FarmDestination = {}) {
-  const { id, mode, tab, productId, supply, bulk, supplyProductId } = destination;
-  const suffix = bulk
-    ? "/stock-batches/new"
-    : productId
-      ? `/products/${encodeURIComponent(productId)}`
-      : "";
+  const { id, mode, tab, supply, bulk, supplyProductId } = destination;
+  const suffix = bulk ? "/stock-batches/new" : "";
   const path =
     mode === "new"
       ? `${FARM_LIST_PATH}/new`
@@ -99,7 +94,7 @@ export function farmHref(search: SearchReader | null, destination: FarmDestinati
     if (bulk && supplyProductId && UUID_PATH_SEGMENT.test(supplyProductId))
       query.set("supply_product", supplyProductId.toLowerCase());
     const detailTab = tab ?? readFarmDetailTab(search);
-    if (!bulk && !productId && detailTab !== "products") query.set("tab", detailTab);
+    if (!bulk && detailTab !== "products") query.set("tab", detailTab);
   }
 
   return query.size ? `${path}?${query}` : path;

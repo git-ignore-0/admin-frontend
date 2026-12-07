@@ -70,13 +70,15 @@ export function parseCommerceQuantity(
 }
 
 export function formatWeightKg(grams: number, locale: AdminLocale, grouped = true) {
-  const value = BigInt(grams);
+  // A ledger opening or closing can be below zero; format the size, then the sign.
+  const sign = grams < 0 ? "-" : "";
+  const value = BigInt(Math.abs(grams));
   const kg = value / 1000n;
   const whole = grouped ? new Intl.NumberFormat(locale).format(kg) : String(kg);
   const fraction = String(value % 1000n)
     .padStart(3, "0")
     .replace(/0+$/u, "");
-  return fraction ? whole + (locale === "vi" ? "," : ".") + fraction : whole;
+  return sign + (fraction ? whole + (locale === "vi" ? "," : ".") + fraction : whole);
 }
 
 export function weightDraftText(

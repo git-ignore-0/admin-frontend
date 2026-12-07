@@ -35,6 +35,7 @@ import {
 } from "@/lib/farm-query";
 import { isUncertainFarmSupplyWrite } from "@/lib/farm-stock";
 import { postFarmBulkSupply, recoverFarmBulkSupply, type FarmBulkIntent } from "@/lib/farms-api";
+import { stockReportKey } from "@/lib/stock-ledger-api";
 
 type BulkInput = Omit<FarmBulkIntent, "idempotency_key">;
 type BulkFailure = {
@@ -158,6 +159,8 @@ function invalidateBulkWrite(client: QueryClient, farmId: string, intent: FarmBu
     client.removeQueries({ queryKey: farmBulkDraftKey(farmId), exact: true });
     invalidateFarmDetail(client, farmId);
     void client.invalidateQueries({ queryKey: farmListKey });
+    // Received stock is in the stock ledger and history.
+    void client.invalidateQueries({ queryKey: stockReportKey });
     void client.invalidateQueries({
       queryKey: scope,
       predicate: ({ queryKey }) => {
