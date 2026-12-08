@@ -181,7 +181,6 @@ export type MembershipPackage = {
     description: string;
   }>;
   price_options: MembershipPackagePriceOption[];
-  quota_policy: MembershipQuotaPolicy;
   items: MembershipPackageItem[];
   is_active: boolean;
   created_at: string;

@@ -1022,7 +1022,8 @@ const vi = {
     duration: "Số tháng",
     policy: "Số lượng chưa dùng",
     expire: "Số lượng chưa dùng không cộng sang tháng sau",
-    rollover: "Số lượng chưa dùng được cộng sang tháng sau",
+    rollover:
+      "Điểm dư được chuyển sang kỳ sau nếu gói còn hạn hoặc gói mới bắt đầu liền kỳ và được duyệt trước khi gói cũ hết hạn.",
     packageProducts: "Thành phần / hạn mức gói CSA",
     quotaUnits: "Số đơn vị",
     addProductLine: "+ Thêm nhóm quota",
@@ -2511,7 +2512,8 @@ const en: AdminDictionary = {
     duration: "Months",
     policy: "Unused quantity",
     expire: "Unused quantity does not carry over to the next month",
-    rollover: "Unused quantity carries over to the next month",
+    rollover:
+      "Unused points carry over while the plan continues or when a renewal starts immediately after the current plan and is approved before it ends.",
     packageProducts: "Package components / allowances",
     quotaUnits: "Included units each month",
     addProductLine: "+ Add quota group",

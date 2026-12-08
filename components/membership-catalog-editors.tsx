@@ -305,7 +305,6 @@ type PriceOptionLine = {
 type PackageForm = {
   content: BilingualContentValue;
   priceOptions: PriceOptionLine[];
-  policy: "expire" | "rollover";
   isActive: boolean;
   lines: PackageLine[];
 };
@@ -313,7 +312,6 @@ type PackageForm = {
 const emptyPackage: PackageForm = {
   content: emptyBilingualContent(),
   priceOptions: [{ durationMonths: "6", monthlyPriceVnd: "", isActive: true }],
-  policy: "expire",
   isActive: true,
   lines: [{ quotaGroupId: "", quotaUnits: "1" }],
 };
@@ -334,7 +332,6 @@ function packageForm(item: MembershipPackage): PackageForm {
       monthlyPriceVnd: option.monthly_price_vnd,
       isActive: option.is_active,
     })),
-    policy: item.quota_policy,
     isActive: item.is_active,
     lines: fromLegacyPackageItems(item.items).map((line) => ({
       quotaGroupId: line.quotaGroupId,
@@ -548,7 +545,6 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
               description: form.content[translationLocale].description.trim(),
             })),
             price_options: parsedOptions,
-            quota_policy: form.policy,
             is_active: form.isActive,
             items: toLegacyPackageItems(
               form.lines.map((line, index) => ({
@@ -614,24 +610,6 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
         value={form.content}
       />
       <Section title={t.membershipCatalog.packageInformation}>
-        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-          <Select
-            allowDeselect={false}
-            data={[
-              { value: "expire", label: t.membershipCatalog.expire },
-              { value: "rollover", label: t.membershipCatalog.rollover },
-            ]}
-            disabled={busy}
-            label={t.membershipCatalog.policy}
-            onChange={(policy) => {
-              if (policy === "expire" || policy === "rollover") {
-                setForm((current) => ({ ...current, policy }));
-              }
-            }}
-            required
-            value={form.policy}
-          />
-        </SimpleGrid>
         <Checkbox
           checked={form.isActive}
           disabled={busy}

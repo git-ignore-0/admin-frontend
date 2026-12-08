@@ -785,7 +785,9 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
             <DetailRow
               label={t.memberships.policy}
               value={
-                item.quota_policy === "expire"
+                item.quota_policy === "expire" &&
+                item.status !== "active" &&
+                item.status !== "scheduled"
                   ? t.membershipCatalog.expire
                   : t.membershipCatalog.rollover
               }

@@ -116,7 +116,6 @@ const packageRecord: MembershipPackage = {
   name: "Available package",
   description: "",
   translations: [],
-  quota_policy: "expire",
   items: [],
   is_active: true,
   created_at: "",

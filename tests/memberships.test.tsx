@@ -118,7 +118,6 @@ const packageItem: MembershipPackage = {
     { locale: "en", name: "Six month CSA", description: "Seasonal vegetables" },
   ],
   price_options: [activeOption, historicalOption],
-  quota_policy: "expire",
   items: [
     {
       product_id: product.id,
@@ -450,6 +449,7 @@ describe("CSA package price options", () => {
     const monthly = screen.getByLabelText("Monthly price *");
     expect(monthly).toHaveAttribute("maxLength", "19");
     expect(screen.queryByLabelText("Sort order")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Unused quantity" })).not.toBeInTheDocument();
     fireEvent.focus(monthly);
     fireEvent.change(monthly, { target: { value: "750000" } });
     expect(monthly).toHaveValue("750000");
@@ -465,6 +465,7 @@ describe("CSA package price options", () => {
     await waitFor(() => expect(api).toHaveBeenCalled());
     const call = vi.mocked(api).mock.calls.find(([path]) => path === "admin/membership-packages");
     const body = JSON.parse(String(call?.[1]?.body));
+    expect(body).not.toHaveProperty("quota_policy");
     expect(body.price_options).toEqual([
       {
         duration_months: 6,

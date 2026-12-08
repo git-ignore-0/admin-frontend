@@ -381,9 +381,7 @@ export function MembershipPackageDetail({ packageId }: { packageId: string }) {
         >
           <RecordDetailFields>
             <RecordDetailField label={t.membershipCatalog.policy}>
-              {item.quota_policy === "expire"
-                ? t.membershipCatalog.expire
-                : t.membershipCatalog.rollover}
+              {t.membershipCatalog.rollover}
             </RecordDetailField>
             <RecordDetailField label={t.membershipCatalog.status}>
               <Status active={item.is_active} />
