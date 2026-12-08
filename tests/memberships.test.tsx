@@ -1232,118 +1232,6 @@ describe("Membership detail snapshots and usage regressions", () => {
     ).toEqual(["10", "0.25", "9.75"]);
   });
 
-  it.each(["0.1", "1.25", "2.5", "0", "-0.25", "0.001", "Infinity", "NaN"])(
-    "rejects invalid manual point usage %s",
-    async (units) => {
-      vi.mocked(api).mockResolvedValue(membership);
-      vi.mocked(apiEnvelope).mockResolvedValue({ data: [], meta: { ...meta, total: 0 } });
-      providers(<MembershipDetail membershipId={membership.id} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Record received products" }));
-      const dialog = screen.getByRole("dialog", { name: "Record received products" });
-      fireEvent.change(within(dialog).getByLabelText("Units 1"), { target: { value: units } });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Record received products" }));
-      expect(within(dialog).getByRole("alert")).toBeVisible();
-      if (units === "0.001") {
-        expect(within(dialog).getByRole("alert")).toHaveTextContent("0.25, 0.5, 0.75");
-      }
-      expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
-    },
-  );
-
-  it("keeps usage idempotent and undo retry-safe", async () => {
-    const usage: MembershipUsage = {
-      id: "ac7d02ac-d36c-4558-b839-9124620dde44",
-      membership_id: membership.id,
-      status: "applied",
-      note: "Basket",
-      created_at: "2026-08-04T03:00:00Z",
-      reversed_at: null,
-      lines: [{ product_id: product.id, product_name: product.name, units: 0.25 }],
-    };
-    let usageCreated = false;
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/memberships/${membership.id}?locale=en`) return membership;
-      if (path === "admin/membership-usage?locale=en" && init?.method === "POST") {
-        usageCreated = true;
-        return usage;
-      }
-      if (path.endsWith("/undo?locale=en")) return { ...usage, status: "reversed" };
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    vi.mocked(apiEnvelope).mockImplementation(async () => ({
-      data: usageCreated ? [usage] : [],
-      meta: { ...meta, total: usageCreated ? 1 : 0 },
-    }));
-    providers(<MembershipDetail membershipId={membership.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Record received products" }));
-    const dialog = screen.getByRole("dialog", { name: "Record received products" });
-    fireEvent.change(within(dialog).getByLabelText("Units 1"), { target: { value: ".25" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Record received products" }));
-    await waitFor(() =>
-      expect(
-        vi.mocked(api).mock.calls.filter(([path]) => path === "admin/membership-usage?locale=en"),
-      ).toHaveLength(1),
-    );
-    const usageBody = JSON.parse(
-      String(
-        vi.mocked(api).mock.calls.find(([path]) => path === "admin/membership-usage?locale=en")?.[1]
-          ?.body,
-      ),
-    );
-    expect(usageBody.idempotency_key).toMatch(/[0-9a-f-]{36}/);
-    expect(usageBody.lines).toEqual([{ product_id: product.id, units: 0.25 }]);
-    fireEvent.click(await screen.findByRole("button", { name: "Undo product collection" }));
-    const undoDialog = screen.getByRole("dialog", { name: "Confirm product collection undo" });
-    fireEvent.change(within(undoDialog).getByLabelText("Reason *"), {
-      target: { value: "Entered twice" },
-    });
-    fireEvent.click(within(undoDialog).getByRole("button", { name: "Confirm undo" }));
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith(
-        `admin/membership-usage/${usage.id}/undo?locale=en`,
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({ reason: "Entered twice" }),
-        }),
-        { shouldRedirectToLogin: expect.any(Function) },
-      ),
-    );
-  });
-
-  it("reopens an unresolved quota usage with the exact submitted amount and key", async () => {
-    const sent: string[] = [];
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [], meta: { ...meta, total: 0 } });
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/memberships/${membership.id}?locale=en`) return membership;
-      if (path === "admin/membership-usage?locale=en") {
-        sent.push(String(init?.body));
-        if (sent.length === 1) throw new Error("request_timeout");
-        return {
-          id: "ac7d02ac-d36c-4558-b839-9124620dde44",
-          membership_id: membership.id,
-          status: "applied",
-        };
-      }
-      throw new Error(path);
-    });
-    providers(<MembershipDetail membershipId={membership.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Record received products" }));
-    let dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByLabelText("Units 1"), { target: { value: "2" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Record received products" }));
-    expect(await dialog.findByRole("alert")).toHaveTextContent(/could not be confirmed/i);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Retry saved quota usage" }));
-    dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByLabelText("Units 1")).toHaveValue("2");
-    expect(dialog.getByLabelText("Units 1")).toBeDisabled();
-    fireEvent.click(dialog.getByRole("button", { name: "Record received products" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(sent).toHaveLength(2);
-    expect(sent[0]).toBe(sent[1]);
-  });
-
   it.each([
     {
       locale: "en" as const,
@@ -1439,44 +1327,6 @@ describe("Membership detail snapshots and usage regressions", () => {
     });
     expect(within(audit).getByText("Revoked at —")).toBeVisible();
     expect(within(audit).getByText("by unknown actor")).toBeVisible();
-  });
-
-  it("keeps a stale undo dialog open when the backend rejects it after revoke", async () => {
-    const usage: MembershipUsage = {
-      id: "ac7d02ac-d36c-4558-b839-9124620dde44",
-      membership_id: membership.id,
-      status: "applied",
-      note: "Open delivery",
-      created_at: "2026-08-04T03:00:00Z",
-      reversed_at: null,
-      lines: [{ product_id: product.id, product_name: product.name, units: 1 }],
-    };
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/memberships/${membership.id}?locale=en`) return membership;
-      if (path === `admin/membership-usage/${usage.id}/undo?locale=en` && init?.method === "POST") {
-        throw Object.assign(new Error("usage_undo_conflict"), { status: 409 });
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [usage], meta });
-    providers(<MembershipDetail membershipId={membership.id} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Undo product collection" }));
-    const dialog = screen.getByRole("dialog", { name: "Confirm product collection undo" });
-    fireEvent.change(within(dialog).getByLabelText("Reason *"), {
-      target: { value: "Stale open dialog" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm undo" }));
-
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "The request failed. Please try again.",
-    );
-    expect(api).toHaveBeenCalledWith(
-      `admin/membership-usage/${usage.id}/undo?locale=en`,
-      expect.objectContaining({ method: "POST" }),
-      { shouldRedirectToLogin: expect.any(Function) },
-    );
-    expect(screen.getByRole("dialog", { name: "Confirm product collection undo" })).toBeVisible();
   });
 
   it.each(["active", "scheduled"] as const)("shows revoke for a %s Membership", async (status) => {
@@ -1695,7 +1545,7 @@ describe("Membership detail snapshots and usage regressions", () => {
   });
 });
 
-it("links order-backed usage instead of offering manual undo", async () => {
+it("shows read-only history for both orders and old manual collections", async () => {
   vi.mocked(api).mockResolvedValue(membership);
   vi.mocked(apiEnvelope).mockResolvedValue({
     data: [
@@ -1709,13 +1559,28 @@ it("links order-backed usage instead of offering manual undo", async () => {
         reversed_at: null,
         lines: [],
       },
+      {
+        id: "legacy-usage",
+        membership_id: membership.id,
+        order_id: null,
+        status: "applied",
+        note: "Historical manual collection",
+        created_at: "2026-08-03T03:00:00Z",
+        reversed_at: null,
+        lines: [],
+      },
     ],
-    meta: { ...meta, total: 1 },
+    meta: { ...meta, total: 2 },
   });
   providers(<MembershipDetail membershipId={membership.id} />);
   expect(await screen.findByRole("link", { name: "View order" })).toHaveAttribute(
     "href",
     "/store-orders/csa-order",
   );
+  expect(screen.getByText(/Historical manual collection/)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Record received products" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry saved quota usage" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Undo product collection" })).not.toBeInTheDocument();
 });

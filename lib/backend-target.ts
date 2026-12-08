@@ -312,12 +312,5 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     return ["approve", "reject", "mark-refunded"].includes(action) && normalizedMethod === "POST";
   }
 
-  if (resource === "membership-usage") {
-    if (id === undefined) return normalizedMethod === "POST";
-    if (!UUID_PATH_SEGMENT.test(id)) return false;
-    if (action === undefined) return normalizedMethod === "GET";
-    return action === "undo" && normalizedMethod === "POST";
-  }
-
   return false;
 }

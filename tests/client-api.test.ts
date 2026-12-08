@@ -180,7 +180,7 @@ it("rejects a malformed successful mutation response without retrying or losing 
     new Response("{", { status: 201, headers: { "Content-Type": "application/json" } }),
   );
   await expect(
-    api("admin/membership-usage", {
+    api("admin/store-orders", {
       method: "POST",
       headers: { "Idempotency-Key": "existing-operation-key" },
       body: "{}",

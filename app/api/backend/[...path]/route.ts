@@ -317,7 +317,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       invalidLocale(params)
     );
   }
-  if (resource !== "memberships" && resource !== "membership-usage") return false;
+  if (resource !== "memberships") return false;
   if (action !== "contract") {
     return invalidLocale(params) || (action === "history" && hasDuplicateQuery(params, "page"));
   }

@@ -1395,7 +1395,7 @@ describe("admin backend proxy", () => {
       search: "?page_size=101",
     },
     { path: ["admin", "memberships", membershipId, "history"], search: "?page=1&page=2" },
-    { path: ["admin", "membership-usage", membershipId], search: "?locale=en&locale=vi" },
+    { path: ["admin", "memberships", membershipId], search: "?locale=en&locale=vi" },
     {
       path: ["admin", "store-products"],
       search: `?category_id=${membershipId}&category_id=${versionId}`,

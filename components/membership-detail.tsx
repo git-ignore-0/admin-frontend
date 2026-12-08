@@ -1,14 +1,6 @@
 "use client";
-import { DataState } from "@/components/nfv-controls";
-
 import { Button, Table, Badge, Alert } from "@mantine/core";
-import {
-  FormInput,
-  FormSelect,
-  FormTextarea,
-  Status as UiStatus,
-  FormField,
-} from "@/components/nfv-controls";
+import { DataState, FormTextarea, Status as UiStatus } from "@/components/nfv-controls";
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -30,22 +22,15 @@ import { MembershipStatusBadge } from "@/components/membership-status-badge";
 import { Pagination } from "@/components/pagination";
 import { useToast } from "@/components/toast-provider";
 import { formatAdminDate, formatAdminDateTime, membershipLastReceiptDate } from "@/lib/admin-date";
-import { useAdminMutationIntent } from "@/lib/admin-mutation-intent";
 import { requirePaginatedList } from "@/lib/api-response";
 import { api, apiEnvelope, apiFile } from "@/lib/client-api";
 import {
   invalidApiResponse,
   isProtectedDataError,
-  isUncertainMutationError,
   requestErrorMessage,
   type ClientApiError,
 } from "@/lib/client-error";
 import { formatMembershipMoney } from "@/lib/membership-format";
-import {
-  numericInputErrorMessage,
-  MAX_POSITIVE_INTEGER,
-  parsePositiveQuotaUnits,
-} from "@/lib/numeric-input";
 import type {
   AdminCSAContract,
   AdminMembership,
@@ -55,13 +40,6 @@ import type {
   PaginationMeta,
 } from "@/lib/types";
 
-type UsageLineForm = { productId: string; units: string };
-type UsageIntent = {
-  membership_id: string;
-  idempotency_key: string;
-  lines: Array<{ product_id: string; units: number }>;
-  note: string;
-};
 type CycleQuantities = { granted: number; received: number; remaining: number };
 
 function cycleQuantities(cycle: MembershipCycle): CycleQuantities | null {
@@ -106,11 +84,6 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
   const csaListContext = readCsaCustomerListContext(useSearchParams() ?? new URLSearchParams());
   const toast = useToast();
   const isCurrent = useIsAdminQueryScopeCurrent();
-  const { intent, controls } = useAdminMutationIntent<UsageIntent, true>(
-    "membership-usage",
-    membershipId,
-  );
-  const replayUsage = intent?.phase === "unknown" ? intent.payload : null;
   const savingRef = useRef(false);
   const mounted = useRef(false);
   const accessRevision = useRef(0);
@@ -132,17 +105,10 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
   const [contractError, setContractError] = useState("");
   const [contractPdfError, setContractPdfError] = useState("");
   const [downloadingContracts, setDownloadingContracts] = useState<Set<string>>(new Set());
-  const [createOpen, setCreateOpen] = useState(false);
-  const [usageLines, setUsageLines] = useState<UsageLineForm[]>([]);
-  const [usageUnitErrors, setUsageUnitErrors] = useState<Record<number, string>>({});
-  const [usageNote, setUsageNote] = useState("");
-  const [undoItem, setUndoItem] = useState<MembershipUsage | null>(null);
-  const [undoReason, setUndoReason] = useState("");
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [revokeReason, setRevokeReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
-  const busy = saving || intent?.phase === "pending";
 
   const cleanupReads = useCallback(() => {
     reads.current.forEach((controller) => controller.abort());
@@ -174,24 +140,18 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
       revoked.current = true;
       accessRevision.current += 1;
       cleanupReads();
-      controls.retire();
       setAccessLost(true);
       setItem(null);
       setHistory(null);
       setHistoryMeta(null);
       setContract(null);
-      setCreateOpen(false);
-      setUsageLines([]);
-      setUsageNote("");
-      setUndoItem(null);
-      setUndoReason("");
       setRevokeOpen(false);
       setRevokeReason("");
       setDownloadingContracts(new Set());
       setLoading(false);
       setLoadError(() => cause);
     },
-    [cleanupReads, controls],
+    [cleanupReads],
   );
 
   const startRead = useCallback(
@@ -335,23 +295,6 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
     if (!accessLost) void loadHistory();
   }, [accessLost, loadHistory]);
   useEffect(() => void loadContract(), [loadContract]);
-  useEffect(() => {
-    if (intent?.phase !== "confirmed" || !item || !ownsAccess()) return;
-    const revision = accessRevision.current;
-    controls.clear();
-    void Promise.all([loadMembership(), loadHistory()]).then(() => {
-      if (ownsAccess(revision)) toast(t.memberships.usageCreated);
-    });
-  }, [
-    controls,
-    intent,
-    item,
-    loadHistory,
-    loadMembership,
-    ownsAccess,
-    t.memberships.usageCreated,
-    toast,
-  ]);
 
   async function downloadContract(localeToDownload: "vi" | "en", versionId?: string) {
     const version = versionId ? contract?.versions?.find((entry) => entry.id === versionId) : null;
@@ -405,170 +348,15 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
     }
   }
 
-  function openCreate() {
-    if (!item || busy || !ownsAccess() || intent?.phase === "retired") return;
-    const firstQuota = item.quota?.[0];
-    if (replayUsage)
-      setUsageLines(
-        replayUsage.lines.map((line) => ({
-          productId: line.product_id,
-          units: String(line.units),
-        })),
-      );
-    else if (firstQuota && item.status === "active")
-      setUsageLines([{ productId: firstQuota.product_id, units: "1" }]);
-    else return;
-    setUsageUnitErrors({});
-    setUsageNote(replayUsage?.note ?? "");
-    setActionError(replayUsage ? t.memberships.usageUncertain : "");
-    setCreateOpen(true);
-  }
-
-  function closeDialogs() {
-    if (busy) return;
-    setCreateOpen(false);
-    setUndoItem(null);
+  function closeRevokeDialog() {
+    if (saving) return;
     setRevokeOpen(false);
     setActionError("");
-    setUndoReason("");
     setRevokeReason("");
-    setUsageUnitErrors({});
-  }
-
-  function updateUsageLine(index: number, patch: Partial<UsageLineForm>) {
-    setUsageLines((current) =>
-      current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)),
-    );
-  }
-
-  async function createUsage() {
-    if (!item || savingRef.current || !ownsAccess() || (!replayUsage && item.status !== "active"))
-      return;
-    if (replayUsage) return sendUsage();
-    const productIds = usageLines.map((line) => line.productId);
-    const validatedLines: Array<{ productId: string; units: number }> = [];
-    const nextUnitErrors: Record<number, string> = {};
-    usageLines.forEach((line, index) => {
-      const parsed = parsePositiveQuotaUnits(line.units);
-      if (parsed.error) {
-        nextUnitErrors[index] = numericInputErrorMessage(
-          parsed.error,
-          { ...t.common.numericInput, decimalFormat: t.memberships.quotaUnitsFormat },
-          MAX_POSITIVE_INTEGER,
-        );
-      } else {
-        validatedLines[index] = { productId: line.productId, units: parsed.value };
-      }
-    });
-    setUsageUnitErrors(nextUnitErrors);
-    if (
-      !usageLines.length ||
-      productIds.some((id) => !id) ||
-      new Set(productIds).size !== productIds.length ||
-      Object.keys(nextUnitErrors).length
-    ) {
-      if (!Object.keys(nextUnitErrors).length) setActionError(t.memberships.usageValidation);
-      return;
-    }
-    return sendUsage({
-      membership_id: item.id,
-      idempotency_key: crypto.randomUUID(),
-      lines: validatedLines.map((line) => ({ product_id: line.productId, units: line.units })),
-      note: usageNote.trim(),
-    });
-  }
-
-  async function sendUsage(payload?: UsageIntent) {
-    const attempt = controls.begin(payload);
-    if (!attempt) return;
-    const revision = accessRevision.current;
-    savingRef.current = true;
-    setSaving(true);
-    setActionError("");
-    try {
-      const usage = await api<MembershipUsage>(
-        `admin/membership-usage?locale=${locale}`,
-        {
-          method: "POST",
-          body: JSON.stringify(attempt.payload),
-        },
-        { shouldRedirectToLogin: () => ownsAccess(revision) },
-      );
-      if (
-        !usage?.id ||
-        usage.membership_id !== membershipId ||
-        !["applied", "reversed"].includes(usage.status)
-      )
-        throw invalidApiResponse();
-      if (
-        !isCurrent() ||
-        !controls.settle(
-          attempt,
-          ownsAccess(revision) ? null : { phase: "confirmed", receipt: true },
-        ) ||
-        !ownsAccess(revision)
-      )
-        return;
-      await Promise.all([loadMembership(), loadHistory()]);
-      if (!ownsAccess(revision)) return;
-      setCreateOpen(false);
-      toast(t.memberships.usageCreated);
-    } catch (caught) {
-      if (!isCurrent()) return;
-      const denied = isProtectedDataError(caught);
-      const unknown =
-        isUncertainMutationError(caught) ||
-        (replayUsage && (caught as ClientApiError | null)?.message === "csrf_rejected");
-      if (
-        !controls.settle(
-          attempt,
-          denied ? { phase: "retired" } : unknown ? { ...attempt, phase: "unknown" } : null,
-        ) ||
-        !ownsAccess(revision)
-      )
-        return;
-      if (denied) retire(caught);
-      else setActionError(unknown ? t.memberships.usageUncertain : requestErrorMessage(caught, t));
-    } finally {
-      savingRef.current = false;
-      if (mounted.current && isCurrent()) setSaving(false);
-    }
-  }
-
-  async function undoUsage() {
-    if (!undoItem || busy || savingRef.current || !undoReason.trim() || !ownsAccess()) return;
-    const revision = accessRevision.current;
-    savingRef.current = true;
-    setSaving(true);
-    setActionError("");
-    try {
-      await api<MembershipUsage>(
-        `admin/membership-usage/${undoItem.id}/undo?locale=${locale}`,
-        {
-          method: "POST",
-          body: JSON.stringify({ reason: undoReason.trim() }),
-        },
-        { shouldRedirectToLogin: () => ownsAccess(revision) },
-      );
-      if (!ownsAccess(revision)) return;
-      await Promise.all([loadMembership(), loadHistory()]);
-      if (!ownsAccess(revision)) return;
-      setUndoItem(null);
-      setUndoReason("");
-      toast(t.memberships.usageUndone);
-    } catch (caught) {
-      if (ownsAccess(revision)) {
-        if (isProtectedDataError(caught)) retire(caught);
-        else setActionError(requestErrorMessage(caught, t));
-      }
-    } finally {
-      savingRef.current = false;
-      if (mounted.current && isCurrent()) setSaving(false);
-    }
   }
 
   async function revokeMembership() {
-    if (!item || busy || savingRef.current || !revokeReason.trim() || !ownsAccess()) return;
+    if (!item || saving || savingRef.current || !revokeReason.trim() || !ownsAccess()) return;
     const revision = accessRevision.current;
     savingRef.current = true;
     setSaving(true);
@@ -629,7 +417,6 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
       </div>
     );
   if (!item) return <div className="panel">{t.memberships.loadingDetail}</div>;
-  const selected = new Set(usageLines.map((line) => line.productId).filter(Boolean));
   const revokedActor = item.revoked_by
     ? [item.revoked_by.name, item.revoked_by.email].filter(Boolean).join(" · ")
     : "";
@@ -732,23 +519,11 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
           )}
         </div>
         <div className="membership-hero-actions">
-          {(item.status === "active" || replayUsage) && (
-            <Button
-              type="submit"
-
-              disabled={
-                busy || intent?.phase === "retired" || (!replayUsage && !item.quota?.length)
-              }
-              onClick={openCreate}
-            >
-              {replayUsage ? t.memberships.retryUsage : t.memberships.createUsage}
-            </Button>
-          )}
           {(item.status === "active" || item.status === "scheduled") && (
             <Button
               type="submit"
               color="red"
-              disabled={busy}
+              disabled={saving}
               onClick={() => {
                 setRevokeReason("");
                 setActionError("");
@@ -1030,7 +805,7 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
                     />
                     <time>{formatAdminDateTime(usage.created_at)}</time>
                   </div>
-                  {usage.order_id ? (
+                  {usage.order_id && (
                     <Button
                       component={Link}
                       variant="default"
@@ -1038,22 +813,6 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
                     >
                       {csaRoundsCopy(locale).order}
                     </Button>
-                  ) : (
-                    usage.status === "applied" &&
-                    item.status !== "revoked" && (
-                      <Button
-                        type="submit"
-                        variant="default"
-                        disabled={saving}
-                        onClick={() => {
-                          setUndoItem(usage);
-                          setUndoReason("");
-                          setActionError("");
-                        }}
-                      >
-                        {t.memberships.undoUsage}
-                      </Button>
-                    )
                   )}
                 </div>
                 <ul>
@@ -1106,142 +865,6 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
           />
         )}
       </section>
-      {createOpen && (
-        <ConfirmationDialog
-          busy={busy}
-          busyLabel={t.memberships.creatingUsage}
-          cancelLabel={t.memberships.cancel}
-          confirmLabel={t.memberships.confirmUsage}
-          error={actionError}
-          fallbackFocusRef={headingRef}
-          onCancel={closeDialogs}
-          onConfirm={createUsage}
-          title={t.memberships.createUsageTitle}
-        >
-          <p>{t.memberships.createUsageBody}</p>
-          <div className="usage-lines">
-            {usageLines.map((line, index) => (
-              <div className="usage-line" key={index}>
-                <FormField label={t.memberships.product + " *"} className="field">
-                  <FormSelect
-                    aria-label={`${t.memberships.product} ${index + 1}`}
-                    disabled={busy || Boolean(replayUsage)}
-                    onChange={(selectedValue) =>
-                      updateUsageLine(index, { productId: selectedValue ?? "" })
-                    }
-                    value={line.productId}
-                    data={[
-                      ...(item.quota
-                        ?.filter(
-                          (quota) =>
-                            !selected.has(quota.product_id) || quota.product_id === line.productId,
-                        )
-                        .map((quota) => ({
-                          value: quota.product_id,
-                          label:
-                            quota.product_name +
-                            "(" +
-                            t.memberships.remaining +
-                            ":" +
-                            quota.remaining_units +
-                            ")",
-                        })) ?? []),
-                    ]}
-                  />
-                </FormField>
-                <label className="field">
-                  <span>{t.memberships.units} *</span>
-                  <FormInput
-                    aria-label={`${t.memberships.units} ${index + 1}`}
-                    aria-invalid={Boolean(usageUnitErrors[index])}
-
-                    disabled={busy || Boolean(replayUsage)}
-                    inputMode="decimal"
-                    onChange={(event) => {
-                      updateUsageLine(index, {
-                        units: event.target.value.replace(/,/g, "."),
-                      });
-                      setUsageUnitErrors((current) => ({ ...current, [index]: "" }));
-                    }}
-                    type="text"
-                    value={line.units}
-                  />
-                  {usageUnitErrors[index] ? (
-                    <small className="field-error" role="alert">
-                      {usageUnitErrors[index]}
-                    </small>
-                  ) : null}
-                </label>
-                <Button
-                  variant="default"
-                  disabled={busy || Boolean(replayUsage) || usageLines.length === 1}
-                  onClick={() =>
-                    setUsageLines((current) =>
-                      current.filter((_, lineIndex) => lineIndex !== index),
-                    )
-                  }
-                  type="button"
-                >
-                  {t.memberships.removeLine}
-                </Button>
-              </div>
-            ))}
-          </div>
-          <Button
-            className="add-usage-line"
-            variant="default"
-            disabled={busy || Boolean(replayUsage) || selected.size >= (item.quota?.length ?? 0)}
-            onClick={() => {
-              const next = item.quota?.find((quota) => !selected.has(quota.product_id));
-              if (next)
-                setUsageLines((current) => [
-                  ...current,
-                  { productId: next.product_id, units: "1" },
-                ]);
-            }}
-            type="button"
-          >
-            {t.memberships.addLine}
-          </Button>
-          <label className="field usage-note">
-            <span>{t.memberships.note}</span>
-            <FormTextarea
-              disabled={busy || Boolean(replayUsage)}
-              maxLength={500}
-              onChange={(event) => setUsageNote(event.target.value)}
-              value={usageNote}
-            />
-          </label>
-        </ConfirmationDialog>
-      )}
-      {undoItem && (
-        <ConfirmationDialog
-          busy={saving}
-          busyLabel={t.memberships.undoingUsage}
-          cancelLabel={t.memberships.cancel}
-          confirmDisabled={!undoReason.trim()}
-          confirmLabel={t.memberships.confirmUndo}
-          danger
-          error={actionError}
-          fallbackFocusRef={headingRef}
-          onCancel={closeDialogs}
-          onConfirm={undoUsage}
-          title={t.memberships.undoTitle}
-        >
-          <p>{t.memberships.undoBody}</p>
-          <label className="field">
-            <span>{t.memberships.reason} *</span>
-            <FormTextarea
-              autoFocus
-
-              disabled={saving}
-              maxLength={1000}
-              onChange={(event) => setUndoReason(event.target.value)}
-              value={undoReason}
-            />
-          </label>
-        </ConfirmationDialog>
-      )}
       {revokeOpen && (
         <ConfirmationDialog
           busy={saving}
@@ -1253,7 +876,7 @@ function MembershipDetailContent({ membershipId }: { membershipId: string }) {
           error={actionError}
           fallbackFocusRef={headingRef}
           returnFocusRef={revokeButtonRef}
-          onCancel={closeDialogs}
+          onCancel={closeRevokeDialog}
           onConfirm={revokeMembership}
           title={t.memberships.revokeTitle}
         >

@@ -23,10 +23,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 131 canonical route shapes and 187 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(131);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(131);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(187);
+  it("covers the 128 canonical route shapes and 184 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(128);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(128);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(184);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -355,7 +355,11 @@ describe("backend API target", () => {
     expect(
       isAllowedBackendRequest("POST", ["admin", "membership-requests", "request-id", "approve"]),
     ).toBe(false);
-    expect(isAllowedBackendRequest("POST", ["admin", "membership-usage", uuid, "undo"])).toBe(true);
+    expect(isAllowedBackendRequest("POST", ["admin", "membership-usage"])).toBe(false);
+    expect(isAllowedBackendRequest("GET", ["admin", "membership-usage", uuid])).toBe(false);
+    expect(isAllowedBackendRequest("POST", ["admin", "membership-usage", uuid, "undo"])).toBe(
+      false,
+    );
     expect(isAllowedBackendRequest("POST", ["admin", "memberships"])).toBe(true);
     expect(isAllowedBackendRequest("GET", ["admin", "memberships"])).toBe(true);
     expect(isAllowedBackendRequest("POST", ["admin", "memberships", membershipId, "revoke"])).toBe(
