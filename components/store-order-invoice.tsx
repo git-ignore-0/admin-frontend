@@ -49,8 +49,12 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
             </dd>
           </>
         )}
-        <dt>{c.paymentMethod}</dt>
-        <dd>{c.paymentMethods[order.payment_method]}</dd>
+        {order.payment_method && (
+          <>
+            <dt>{c.paymentMethod}</dt>
+            <dd>{c.paymentMethods[order.payment_method]}</dd>
+          </>
+        )}
         <dt>{c.paymentStatus}</dt>
         <dd>{c.paymentStatuses[order.payment_status]}</dd>
       </dl>

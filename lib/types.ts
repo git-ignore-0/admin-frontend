@@ -822,15 +822,15 @@ export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "
 };
 
 export type StoreOrderStatus =
-  | "payment_pending"
   | "pending_review"
-  | "payment_review"
   | "pending_delivery"
   | "delivered"
+  | "completed"
   | "cancelled";
 
-export type StorePaymentStatus =
-  "not_required" | "unconfirmed" | "received" | "refund_required" | "refunded";
+export type StorePaymentStatus = "not_required" | "unconfirmed" | "received";
+
+export type StorePaymentMethod = "cash" | "bank_transfer";
 
 export type StoreOrderSort = "created_desc" | "created_asc" | "deadline_asc" | "total_desc";
 
@@ -920,10 +920,11 @@ export type StoreOrder = {
   creation?: {
     origin: "admin";
     actor_id: string | null;
-    initial_status?: "payment_pending" | "pending_delivery" | "delivered";
+    initial_status?: "pending_delivery" | "delivered";
   };
   placed_at: string;
-  payment_method: "bank_transfer" | "cash";
+  /** Chosen when the Admin confirms the payment collected on delivery. */
+  payment_method: StorePaymentMethod | null;
   created_by_admin: boolean;
   admin_note?: string;
   csa?: {
@@ -932,10 +933,8 @@ export type StoreOrder = {
   };
   id: string;
   reference_code: string;
-  workflow_version: 1 | 2;
   status: StoreOrderStatus;
   payment_status: StorePaymentStatus;
-  refund_status: "pending" | "refunded" | null;
   locale: "vi" | "en";
   lines: StoreOrderLine[];
   shipping_address: {
@@ -961,40 +960,10 @@ export type StoreOrder = {
   } | null;
   shipping_discount_reason: string | null;
   total_vnd: string;
-  payment: {
-    status: StorePaymentStatus;
-    bank_bin: string;
-    bank_name: string;
-    account_number: string;
-    account_name: string;
-    transfer_content: string;
-    qr_payload: {
-      acqId: string;
-      accountNo: string;
-      accountName: string;
-      amount: number;
-      addInfo: string;
-    };
-    received_at: string | null;
-    refunded_at: string | null;
-    refund_amount_vnd: string | null;
-    refund_note: string;
-  } | null;
   expires_at: string | null;
   server_time: string;
-  transfer_reported_at: string | null;
-  transfer_reported_by: string | null;
   payment_received_at: string | null;
   payment_received_by: string | null;
-  refund_requested_at: string | null;
-  refund_requested_by: string | null;
-  refund_request_closed_at: string | null;
-  refund_request_closed_by: string | null;
-  refund_request_closed_reason: string | null;
-  refunded_at: string | null;
-  refunded_by: string | null;
-  refund_amount_vnd: string | null;
-  refund_note: string;
   approved_at: string | null;
   approved_by: string | null;
   delivered_at: string | null;
@@ -1024,8 +993,6 @@ export type StoreOrderAction =
   | "approve"
   | "cancel"
   | "record-payment"
-  | "close-refund-request"
-  | "refund"
   | "deliver"
   | "restock";
 

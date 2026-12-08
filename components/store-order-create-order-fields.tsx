@@ -19,7 +19,7 @@ import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import styles from "./store-order-create.module.css";
 
 type OrderFieldChange = Partial<
-  Pick<StoreOrderDraft, "placedAt" | "deliveryDate" | "deliveredAt" | "paymentMethod" | "adminNote">
+  Pick<StoreOrderDraft, "placedAt" | "deliveryDate" | "deliveredAt" | "adminNote">
 >;
 
 /** The "Order" block: starting status, dates, payment method for a delivered order, and the note. */
@@ -28,21 +28,19 @@ export function StoreOrderCreateOrderFields({
   disabled,
   today,
   deliveryMinimum,
-  cutoffNote,
   errors,
   onStatusChange,
   onChange,
 }: {
   draft: Pick<
     StoreOrderDraft,
-    "status" | "placedAt" | "deliveryDate" | "deliveredAt" | "paymentMethod" | "adminNote"
+    "status" | "placedAt" | "deliveryDate" | "deliveredAt" | "adminNote"
   >;
   disabled: boolean;
   /** Latest selectable day (`YYYY-MM-DD`) for the order and delivery times. */
   today: string;
   /** Earliest delivery day of a waiting order (`YYYY-MM-DD`). */
   deliveryMinimum: string;
-  cutoffNote: boolean;
   errors: {
     status?: string;
     placedAt?: string;
@@ -85,24 +83,6 @@ export function StoreOrderCreateOrderFields({
               if (status) onStatusChange(status);
             }}
           />
-          {draft.status === "delivered" && (
-            <FormSelect
-              className={styles.selectField}
-              label={copy.paymentMethod}
-              required
-              allowDeselect={false}
-              disabled={disabled}
-              data={[
-                { value: "bank_transfer", label: copy.methodBankTransfer },
-                { value: "cash", label: copy.methodCash },
-              ]}
-              value={draft.paymentMethod}
-              onChange={(value) => {
-                if (value === "bank_transfer" || value === "cash")
-                  onChange({ paymentMethod: value });
-              }}
-            />
-          )}
         </div>
         <div className={styles.orderFields}>
           <Input.Wrapper id={placedId} label={copy.placedAt} required error={errors.placedAt}>
@@ -145,7 +125,6 @@ export function StoreOrderCreateOrderFields({
               label={c.deliveryDate}
               required
               error={errors.deliveryDate}
-              description={cutoffNote ? copy.dateCutoffNote : undefined}
             >
               <AdminDateInput
                 id={dateId}

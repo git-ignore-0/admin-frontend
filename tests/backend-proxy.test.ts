@@ -622,10 +622,9 @@ describe("admin backend proxy", () => {
 
   it.each([
     "pending_review",
-    "payment_pending",
-    "payment_review",
     "pending_delivery",
     "delivered",
+    "completed",
     "cancelled",
   ])("forwards only the Store order list query contract (%s)", async (status) => {
     const path = ["admin", "store-orders"];
@@ -647,7 +646,9 @@ describe("admin backend proxy", () => {
     for (const query of [
       "?unknown=1",
       "?status=other",
+      "?status=payment_pending",
       "?payment_status=other",
+      "?payment_status=refunded",
       "?created_by=other",
       "?created_by=admin&created_by=customer",
       "?refund_status=pending",
@@ -792,64 +793,6 @@ describe("admin backend proxy", () => {
     expect(new TextDecoder().decode(request.body)).toBe("{}");
     expect(new Headers(request.headers).get("authorization")).toBe("Bearer access-token");
     expect(new Headers(request.headers).get("X-NFV-Commerce-Contract")).toBe("2");
-  });
-
-  it("forwards close-refund-request exact body server-side and rejects method/query/segments", async () => {
-    const id = "24803641-2dce-4cac-8fc4-91e55f03e95f";
-    const path = ["admin", "store-orders", id, "close-refund-request"];
-    const url = `https://admin.example.test/api/backend/${path.join("/")}`;
-    const payload = JSON.stringify({
-      idempotency_key: "77777777-7777-4777-8777-777777777777",
-      reason: "Không có tiền",
-    });
-    const upstream = vi.fn().mockResolvedValue(
-      Response.json({
-        data: { status: "cancelled", payment_status: "unconfirmed", refund_status: null },
-      }),
-    );
-    vi.stubGlobal("fetch", upstream);
-    const request = (address: string, method = "POST") =>
-      pageRequest(address, {
-        method,
-        headers: {
-          origin: "https://admin.example.test",
-          "x-nfv-admin-request": "1",
-          "content-type": "application/json",
-        },
-        ...(method === "POST" ? { body: payload } : {}),
-      });
-    const response = await POST(request(url), { params: Promise.resolve({ path }) });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      data: { status: "cancelled", payment_status: "unconfirmed", refund_status: null },
-    });
-    const [target, init] = upstream.mock.calls[0];
-    expect(String(target)).toBe(
-      `https://auth.example.test/api/v1/admin/store-orders/${id}/close-refund-request`,
-    );
-    expect(new TextDecoder().decode(init.body)).toBe(payload);
-    expect(new Headers(init.headers).get("authorization")).toBe("Bearer access-token");
-    expect(response.headers.get("authorization")).toBeNull();
-    upstream.mockClear();
-    for (const method of ["GET", "PATCH", "DELETE"] as const)
-      expect(
-        (
-          await { GET, PATCH, DELETE }[method](request(url, method), {
-            params: Promise.resolve({ path }),
-          })
-        ).status,
-      ).toBe(404);
-    for (const blocked of [
-      [...path, "extra"],
-      ["admin", "store-orders", "bad", path[3]],
-    ])
-      expect(
-        (await POST(request(url), { params: Promise.resolve({ path: blocked }) })).status,
-      ).toBe(404);
-    expect(
-      (await POST(request(`${url}?page=1`), { params: Promise.resolve({ path }) })).status,
-    ).toBe(404);
-    expect(upstream).not.toHaveBeenCalled();
   });
 
   it.each(["sources", "allocations"] as const)(

@@ -352,7 +352,6 @@ export function FormCheckbox({
 // Unknown states remain neutral instead of being presented as successful.
 type StatusDomain =
   | "order"
-  | "refund"
   | "csa-round"
   | "csa-selection"
   | "csa-terms"
@@ -411,13 +410,11 @@ const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
   visibility: { visible: "green", hidden: "gray" },
   order: {
     pending_review: "yellow",
-    payment_pending: "yellow",
-    payment_review: "blue",
     pending_delivery: "blue",
-    delivered: "green",
+    delivered: "yellow",
+    completed: "green",
     cancelled: "gray",
   },
-  refund: { pending: "yellow", refund_required: "orange", refunded: "green" },
   "csa-round": {
     draft: "gray",
     scheduled: "blue",

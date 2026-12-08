@@ -66,7 +66,6 @@ import {
   MAX_ORDER_LINES,
   newStoreOrderProductLine,
   storeOrderDeliveryMinimum,
-  storeOrderSameDayCutoffApplies,
   validateStoreOrderDraft,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
@@ -283,7 +282,6 @@ export function StoreOrderCreate({
   const now = new Date();
   const preview = validateStoreOrderDraft(draft, locale, now);
   const deliveryMinimum = storeOrderDeliveryMinimum(draft, now);
-  const cutoffNote = storeOrderSameDayCutoffApplies(draft.status, now);
   const submitLabel = c.createOrder;
   const activeReview =
     review && matchesReviewRequest(review, preview.input, shippingAreaKey) ? review : null;
@@ -625,7 +623,6 @@ export function StoreOrderCreate({
     store_placed_at_invalid: copy.placedAtInvalid,
     store_delivered_at_invalid: copy.deliveredAtInvalid,
     store_farm_invalid: copy.farmInvalid,
-    store_payment_pending_requires_total: copy.zeroTotalError,
     store_order_amount_out_of_range: copy.totalError,
     store_duplicate_product: copy.productsRequired,
   };
@@ -791,7 +788,6 @@ export function StoreOrderCreate({
                         initial_status: copy.startingStatus,
                         placed_at: copy.placedAt,
                         delivered_at: copy.deliveredAt,
-                        payment_method: copy.paymentMethod,
                         admin_note: copy.adminNote,
                         farm_id: copy.farm,
                         delivery_date: c.deliveryDate,
@@ -852,7 +848,6 @@ export function StoreOrderCreate({
                   disabled={locked}
                   today={today}
                   deliveryMinimum={deliveryMinimum}
-                  cutoffNote={cutoffNote}
                   errors={{
                     status: backendErrors.status ? copy.guestInvalid : undefined,
                     placedAt: placedAtError,
@@ -903,7 +898,6 @@ export function StoreOrderCreate({
               <Stack gap="sm">
                 <StoreOrderCreatePricing
                   status={draft.status}
-                  zeroTotalRejected={backendErrors.zeroTotal}
                   rawShipping={draft.shippingFee}
                   shippingRejected={draft.shippingFeeRejected}
                   shippingError={backendErrors.shipping}

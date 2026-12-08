@@ -131,14 +131,14 @@ it.each([false, true])(
     if (conflict) {
       const reload = await within(dialog).findByRole("button", { name: "Tải trạng thái mới" });
       expect(reload).toBeEnabled();
-      expect(within(dialog).getByRole("button", { name: "Duyệt đơn" })).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
       expect(api).toHaveBeenCalledTimes(2);
       fireEvent.click(reload);
       const selection = await screen.findByRole("combobox", { name: /Trang trại cung cấp/ });
       expect(within(products.getByRole("listitem")).getByRole("combobox")).toBe(selection);
       expect(selection).toBeEnabled();
       expect(selection).toHaveDisplayValue(/Current suggestion/);
-      expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeEnabled();
     } else {
       expect(await screen.findByText("Historic Farm A")).toBeVisible();
       const item = within(products.getByRole("listitem"));

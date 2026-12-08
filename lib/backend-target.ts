@@ -215,8 +215,6 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
         "approve",
         "cancel",
         "record-payment",
-        "close-refund-request",
-        "refund",
         "deliver",
         "restock",
         "delete",

@@ -83,9 +83,4 @@ it("maps a rejected Farm and the new date and money fields to their form fields"
     status: true,
     lines: { basil: { farm: "Farm invalid" } },
   });
-
-  const zero = Object.assign(new Error("store_payment_pending_requires_total"), { status: 409 });
-  expect(storeOrderCreateErrors(zero, [], "Invalid", () => "q", "p", "u", "s", "f").zeroTotal).toBe(
-    true,
-  );
 });

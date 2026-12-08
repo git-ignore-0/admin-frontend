@@ -332,7 +332,6 @@ export function StoreOrderCreatePricing({
   preview,
   quote,
   shippingError,
-  zeroTotalRejected,
   onShippingChange,
 }: {
   status: StoreOrderInitialStatus;
@@ -343,7 +342,6 @@ export function StoreOrderCreatePricing({
   preview: Preview;
   quote?: StoreOrderQuote;
   shippingError?: string;
-  zeroTotalRejected?: boolean;
   onShippingChange: (value: string, rejected?: boolean) => void;
 }) {
   const heading = useId();
@@ -391,11 +389,6 @@ export function StoreOrderCreatePricing({
         {preview.errors.total && (
           <Text size="sm" c="danger" role="alert" tabIndex={-1} data-order-field-error>
             {copy.totalError}
-          </Text>
-        )}
-        {(preview.errors.zeroTotal || zeroTotalRejected) && (
-          <Text size="sm" c="danger" role="alert" tabIndex={-1} data-order-field-error>
-            {copy.zeroTotalError}
           </Text>
         )}
       </Stack>
@@ -451,22 +444,15 @@ export function StoreOrderProspectiveStatus({
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
   const paymentStatus =
-    total === null
-      ? null
-      : BigInt(total) === 0n
-        ? "not_required"
-        : status === "payment_pending"
-          ? "unconfirmed"
-          : "received";
+    total === null ? null : BigInt(total) === 0n ? "not_required" : "unconfirmed";
 
   return (
     <Stack component="dl" m={0} gap="xs">
       <PaymentRow label={copy.expectedStatus}>
         <StoreOrderStatusBadge
           order={{
-            status,
-            workflow_version: 2,
-            refund_status: null,
+            status:
+              status === "delivered" && paymentStatus === "not_required" ? "completed" : status,
             payment_status: paymentStatus ?? "unconfirmed",
           }}
         />

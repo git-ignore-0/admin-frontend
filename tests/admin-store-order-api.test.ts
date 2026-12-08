@@ -23,7 +23,7 @@ const farm = "55555555-5555-4555-8555-555555555555";
 const placedAt = "2026-11-25T09:00:00+07:00";
 const input = {
   kind: "recorded",
-  initial_status: "payment_pending",
+  initial_status: "pending_delivery",
   buyer_user_id: buyer,
   placed_at: placedAt,
   delivery_date: "2026-11-28",
@@ -46,10 +46,9 @@ const line = {
   suggested_farm_id: farm,
 };
 const quote = {
-  initial_status: "payment_pending",
+  initial_status: "pending_delivery",
   placed_at: "2026-11-25T09:00:00+07:00",
   delivered_at: null,
-  payment_method: "bank_transfer",
   delivery_date: "2026-11-28",
   shipping_address: guest,
   shipping_address_version: "b".repeat(64),
@@ -66,7 +65,6 @@ const delivered = {
   initial_status: "delivered",
   delivery_date: undefined,
   delivered_at: "2026-11-27T10:30:00+07:00",
-  payment_method: "cash",
   lines: [{ product_id: product, quantity: 2, unit_price_vnd: "40000" }],
   shipping_fee_vnd: "25000",
 } satisfies StoreOrderQuoteInput;
@@ -74,7 +72,6 @@ const deliveredQuote = {
   ...quote,
   initial_status: "delivered",
   delivered_at: "2026-11-27T10:30:00+07:00",
-  payment_method: "cash",
   delivery_date: "2026-11-27",
   subtotal_vnd: "80000",
   shipping_fee_vnd: "25000",
@@ -253,10 +250,9 @@ describe("Admin Store order quote contract", () => {
 
   it.each([
     { delivery_date: "2026-11-29" },
-    { initial_status: "pending_delivery" },
+    { initial_status: "delivered" },
     { placed_at: "2026-11-25T10:00:00+07:00" },
     { delivered_at: "2026-11-27T10:30:00+07:00" },
-    { payment_method: "cash" },
     { confirmation: "unsigned" },
     { shipping_address_version: null },
     { shipping_address: { ...guest, address: "" } },

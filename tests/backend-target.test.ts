@@ -23,10 +23,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 127 canonical route shapes and 183 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(127);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(127);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(183);
+  it("covers the 125 canonical route shapes and 181 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(125);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(125);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(181);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -160,7 +160,6 @@ describe("backend API target", () => {
       "approve",
       "cancel",
       "record-payment",
-      "refund",
       "deliver",
       "restock",
       "delete",
@@ -168,6 +167,8 @@ describe("backend API target", () => {
       expect(isAllowedBackendRequest("POST", [...base, id, action])).toBe(true);
     expect(isAllowedBackendRequest("GET", [...base, id, "approve"])).toBe(false);
     expect(isAllowedBackendRequest("DELETE", [...base, id, "delete"])).toBe(false);
+    expect(isAllowedBackendRequest("POST", [...base, id, "refund"])).toBe(false);
+    expect(isAllowedBackendRequest("POST", [...base, id, "close-refund-request"])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, id, "unknown"])).toBe(false);
     expect(isAllowedBackendRequest("GET", [...base, "not-a-uuid"])).toBe(false);
   });

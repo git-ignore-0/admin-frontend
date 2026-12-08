@@ -8,6 +8,7 @@ import { ToastProvider } from "@/components/toast-provider";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import type { StoreOrder } from "@/lib/types";
 import { deferred } from "@/tests/deferred";
+import { selectOption } from "@/tests/select-option";
 import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 vi.mock("@/lib/use-administrative-unit-names", () => ({
@@ -134,44 +135,6 @@ it("confirms a valid receipt with a stale snapshot and blocks further writes unt
   expect(write).toHaveBeenCalledTimes(1);
 });
 
-it.each([false, true])(
-  "distinguishes a stale workflow v1 refund request from a later reopening (reopened: %s)",
-  async (reopened) => {
-    const request = { ...cancelled, refund_status: "pending", refund_requested_at: stamp } as const;
-    const closed = {
-      ...request,
-      refund_status: null,
-      refund_request_closed_at: "2026-11-03T13:00:00Z",
-    } as const;
-    const after = reopened ? { ...request, refund_requested_at: "2026-11-03T14:00:00Z" } : request;
-    let reads = 0;
-    const fetch = fetchOrders(
-      () => (++reads === 1 ? request : closed),
-      ({ key }) => wire(after, receipt(initial.id, "close_refund_request", key)),
-    );
-    render(orderTree(request));
-    const label = "Xác nhận chưa nhận tiền";
-    fireEvent.click(await screen.findByRole("button", { name: label }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(dialog.getByLabelText("Lý do xác nhận chưa nhận tiền"), {
-      target: { value: "Không tìm thấy giao dịch" },
-    });
-    fireEvent.click(dialog.getByRole("button", { name: label }));
-    if (reopened) {
-      expect(await screen.findByText("Đã cập nhật đơn hàng.")).toBeVisible();
-      expect(screen.getByRole("button", { name: label })).toBeEnabled();
-      expect(fetch).toHaveBeenCalledTimes(2);
-    } else {
-      const alert = await screen.findByRole("alert");
-      expect(alert).toHaveTextContent(/đã xác nhận/i);
-      expect(screen.getByRole("button", { name: label })).toBeDisabled();
-      fireEvent.click(within(alert).getByRole("button"));
-      await waitFor(() => expect(screen.queryByRole("button", { name: label })).toBeNull());
-      expect(fetch).toHaveBeenCalledTimes(3);
-    }
-  },
-);
-
 it.each([
   ["another order", (key: string) => wire(cancelled, receipt(otherUuid, "cancel", key))],
   ["another action", (key: string) => wire(cancelled, receipt(initial.id, "deliver", key))],
@@ -220,7 +183,7 @@ it.each(["remount-with-new-suggestion", "refresh-with-farm-removed"] as const)(
   async (scenario) => {
     const remount = scenario === "remount-with-new-suggestion";
     const locale = remount ? "vi" : "en";
-    const approve = remount ? "Duyệt đơn" : "Approve order";
+    const approve = remount ? "Xác nhận đủ hàng" : "Confirm all goods";
     const retry = remount ? "Thử lại yêu cầu trước" : "Retry previous request";
     const productPanelName = remount ? "Sản phẩm" : "Products";
     const supplyingFarm = remount ? "Trang trại cung cấp" : "Supplying farm";
@@ -366,15 +329,17 @@ it("keeps a confirmed approval with missing inventory locked until a GET reflect
       wire({ ...approved, source_inventory: undefined }, receipt(initial.id, "approve", key)),
   );
   render(orderTree(initial));
-  fireEvent.click(await screen.findByRole("button", { name: "Duyệt đơn" }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Duyệt đơn" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Xác nhận đủ hàng" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Xác nhận đủ hàng" }),
+  );
   const notice = await screen.findByRole("alert");
   expect(notice).toHaveTextContent(/đã xác nhận/i);
-  expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
   fireEvent.click(within(notice).getByRole("button"));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
   await waitFor(() => expect(screen.getByRole("button", { name: "Làm mới" })).toBeEnabled());
-  expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
   expect(await screen.findByRole("button", { name: "Xác nhận đã giao" })).toBeEnabled();
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
@@ -466,36 +431,36 @@ it("blocks a new restock when its receipt confirms more movement than the respon
   expect(write).toHaveBeenCalledTimes(1);
 });
 
-it.each(["received", "refunded"] as const)(
-  "accepts a record_payment receipt when the durable payment state is %s without a legacy timestamp",
-  async (payment_status) => {
-    const fetch = fetchOrders(
-      () => initial,
-      ({ path, key }) => {
-        expect(path).toContain("/record-payment");
-        return wire(
-          {
-            ...initial,
-            payment_status,
-            payment_received_at: null,
-            ...(payment_status === "refunded"
-              ? {
-                  status: "cancelled",
-                  cancelled_at: stamp,
-                  refunded_at: stamp,
-                  refund_status: "refunded",
-                }
-              : {}),
-          },
-          receipt(initial.id, "record_payment", key),
-        );
-      },
-    );
-    render(orderTree(initial));
-    const label = "Xác nhận đã nhận tiền";
-    fireEvent.click(await screen.findByRole("button", { name: label }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: label }));
-    expect(await screen.findByText("Đã cập nhật đơn hàng.")).toBeVisible();
-    expect(fetch).toHaveBeenCalledTimes(2);
-  },
-);
+it("accepts a record_payment receipt that completes a delivered order", async () => {
+  const delivered = { ...initial, status: "delivered", delivered_at: stamp } as const;
+  const fetch = fetchOrders(
+    () => delivered,
+    ({ path, body, key }) => {
+      expect(path).toContain("/record-payment");
+      expect(JSON.parse(body)).toEqual({ idempotency_key: key, payment_method: "cash", note: "" });
+      return wire(
+        {
+          ...delivered,
+          status: "completed",
+          payment_status: "received",
+          payment_method: "cash",
+          payment_received_at: stamp,
+        },
+        receipt(initial.id, "record_payment", key),
+      );
+    },
+  );
+  render(orderTree(delivered));
+  const label = "Xác nhận thanh toán";
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  const dialog = within(screen.getByRole("dialog"));
+  selectOption(dialog.getByRole("combobox", { name: "Phương thức thanh toán" }), "cash");
+  fireEvent.click(
+    dialog.getByLabelText(
+      "Tôi xác nhận đã nhận đủ tiền. Phương thức thanh toán không sửa được sau khi lưu.",
+    ),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: label }));
+  expect(await screen.findByText("Đã cập nhật đơn hàng.")).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

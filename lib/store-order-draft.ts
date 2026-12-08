@@ -18,10 +18,9 @@ import {
   type StoreOrderFarmOptionsInput,
   type StoreOrderGuest,
   type StoreOrderInitialStatus,
-  type StoreOrderPaymentMethod,
   type StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
-import { formatZonedDateTimeInput, zonedDateTimeInputToIso } from "@/lib/zoned-date-time";
+import { zonedDateTimeInputToIso } from "@/lib/zoned-date-time";
 import { normalizeEditablePhone, type EditablePhone } from "@/lib/phone-number";
 import { parseNonNegativeBigInteger, parsePositiveInteger } from "@/lib/numeric-input";
 import type { StoreProduct } from "@/lib/types";
@@ -37,9 +36,6 @@ type DraftProduct = Pick<
 
 export const MAX_ADMIN_NOTE_LENGTH = 2000;
 const TIME_ZONE = "Asia/Ho_Chi_Minh";
-/** From this local time a payment-pending order can no longer be settled and delivered today. */
-const SAME_DAY_CUTOFF = "23:30";
-
 export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   status: StoreOrderInitialStatus;
   placedAt: AdminDateTimeValue;
@@ -47,7 +43,6 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   deliveryDate: string;
   /** Delivered orders only. */
   deliveredAt: AdminDateTimeValue;
-  paymentMethod: StoreOrderPaymentMethod;
   adminNote: string;
   buyerType: OrderBuyerType;
   userId: string | null;
@@ -82,11 +77,10 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
 ): StoreOrderDraft<P> {
   const placedAt = defaultStoreOrderPlacedAt(now);
   return {
-    status: "payment_pending",
+    status: "pending_delivery",
     placedAt,
     deliveryDate: "",
     deliveredAt: placedAt,
-    paymentMethod: "bank_transfer",
     adminNote: "",
     buyerType: "user",
     userId: null,
@@ -131,20 +125,6 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
   };
 }
 
-function addDays(day: string, days: number) {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-/** True when a payment-pending order created now cannot be delivered today. */
-export function storeOrderSameDayCutoffApplies(status: StoreOrderInitialStatus, now: Date) {
-  return (
-    status === "payment_pending" &&
-    formatZonedDateTimeInput(now.toISOString(), TIME_ZONE).slice(11) >= SAME_DAY_CUTOFF
-  );
-}
-
 /** The earliest delivery day of a waiting order, as `YYYY-MM-DD`. */
 export function storeOrderDeliveryMinimum(
   draft: Pick<StoreOrderDraft, "status" | "placedAt">,
@@ -153,8 +133,7 @@ export function storeOrderDeliveryMinimum(
   const today = adminTodayIso(now);
   const placed = adminDateTimeToIso(draft.placedAt);
   const placedDay = placed ? adminTodayIso(new Date(placed)) : today;
-  const first = placedDay > today ? placedDay : today;
-  return storeOrderSameDayCutoffApplies(draft.status, now) ? addDays(first, 1) : first;
+  return placedDay > today ? placedDay : today;
 }
 
 function validStoreOrderDeliveryDate(
@@ -172,7 +151,6 @@ type DraftIssues = {
   deliveryDate?: boolean;
   deliveredAt?: boolean;
   adminNote?: boolean;
-  zeroTotal?: boolean;
   products?: boolean;
   user?: boolean;
   shippingFee?: boolean;
@@ -327,8 +305,6 @@ export function validateStoreOrderDraft(
     (total !== null && total > MAX_ORDER_AMOUNT)
   )
     errors.total = true;
-  // A payment-pending order with nothing to pay would never be settled.
-  if (draft.status === "payment_pending" && total === 0n) errors.zeroTotal = true;
 
   function build(lines: StoreOrderQuoteInput["lines"], withFee: bigint | null) {
     if (
@@ -347,7 +323,7 @@ export function validateStoreOrderDraft(
       initial_status: draft.status,
       placed_at: placedIso,
       ...(delivered
-        ? { delivered_at: deliveredIso!, payment_method: draft.paymentMethod }
+        ? { delivered_at: deliveredIso! }
         : { delivery_date: deliveryDate! }),
       ...(adminNote && { admin_note: adminNote }),
       ...(withFee !== null && { shipping_fee_vnd: withFee.toString() }),
@@ -361,7 +337,6 @@ export function validateStoreOrderDraft(
   const complete =
     !errors.shippingFee &&
     !errors.total &&
-    !errors.zeroTotal &&
     !errors.adminNote &&
     !errors.placedAt &&
     Object.keys(errors.lines).length === 0 &&

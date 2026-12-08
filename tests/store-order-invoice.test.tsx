@@ -108,7 +108,14 @@ describe("Store order invoice", () => {
   });
 
   it("labels the amount on a paid order as the order total", () => {
-    invoice(adminDeliveredStoreOrderFixture());
+    invoice(
+      adminDeliveredStoreOrderFixture({
+        status: "completed",
+        payment_status: "received",
+        payment_method: "cash",
+        payment_received_at: "2026-10-29T10:00:00Z",
+      }),
+    );
 
     expect(screen.getByText("Đã nhận tiền")).toBeVisible();
     expect(screen.getByText(/Tổng đơn hàng:/)).toBeVisible();

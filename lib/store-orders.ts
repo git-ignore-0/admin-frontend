@@ -39,10 +39,9 @@ export type StoreOrderCreatedBy = (typeof storeOrderCreators)[number];
 
 export const storeOrderDisplayStatuses = [
   "pending_review",
-  "payment_pending",
-  "payment_review",
   "pending_delivery",
   "delivered",
+  "completed",
   "cancelled",
 ] as const;
 
@@ -61,10 +60,7 @@ export function storeOrderStatusQuery(
 }
 
 export function storeOrderHasDeadline(order: Pick<StoreOrder, "status" | "expires_at">) {
-  return (
-    Boolean(order.expires_at) &&
-    ["pending_review", "payment_pending", "payment_review"].includes(order.status)
-  );
+  return Boolean(order.expires_at) && order.status === "pending_review";
 }
 
 export function buildStoreOrderQuery(query: StoreOrderQuery) {
@@ -82,13 +78,8 @@ export function buildStoreOrderQuery(query: StoreOrderQuery) {
   return params.toString();
 }
 
-const paymentStatuses: StorePaymentStatus[] = [
-  "not_required",
-  "unconfirmed",
-  "received",
-  "refund_required",
-  "refunded",
-];
+const paymentStatuses: StorePaymentStatus[] = ["not_required", "unconfirmed", "received"];
+export const storePaymentMethods = ["cash", "bank_transfer"] as const;
 const storeOrderSorts: StoreOrderSort[] = [
   "created_desc",
   "created_asc",
@@ -180,7 +171,7 @@ function hasStoreOrderSummary(order: StoreOrder) {
     typeof order.total_vnd === "string" &&
     typeof order.created_at === "string" &&
     typeof order.placed_at === "string" &&
-    (order.payment_method === "bank_transfer" || order.payment_method === "cash") &&
+    (order.payment_method === null || storePaymentMethods.includes(order.payment_method)) &&
     typeof order.created_by_admin === "boolean" &&
     typeof order.server_time === "string" &&
     (order.expires_at === null || typeof order.expires_at === "string") &&
@@ -351,9 +342,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     !isUuid(order.id) ||
     order.id.toLowerCase() !== orderId ||
     (order.buyer_user_id != null && !isUuid(order.buyer_user_id)) ||
-    (order.workflow_version !== 1 && order.workflow_version !== 2) ||
     (order.locale !== "vi" && order.locale !== "en") ||
-    ![null, "pending", "refunded"].includes(order.refund_status) ||
     !isTimestamp(order.server_time) ||
     (order.expires_at !== null && !isTimestamp(order.expires_at)) ||
     !stringFields(order.shipping_address, ["province_code", "ward_code", "address"]) ||
@@ -362,29 +351,13 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
       "delivery_date",
       "shipping_discount_reason",
       "discount_amount_vnd",
-      "transfer_reported_at",
       "payment_received_at",
-      "refund_requested_at",
-      "refund_request_closed_at",
       "approved_at",
       "delivered_at",
       "cancelled_at",
-      "refunded_at",
       "reconciliation_note",
-      "refund_request_closed_reason",
-      "refund_note",
       "cancellation_reason",
     ].every((field) => optionalText((order as Record<string, unknown>)[field])) ||
-    (order.payment !== null &&
-      (!isApiObject(order.payment) ||
-        !paymentStatuses.includes(order.payment.status) ||
-        !stringFields(order.payment, [
-          "bank_bin",
-          "bank_name",
-          "account_number",
-          "account_name",
-          "transfer_content",
-        ]))) ||
     (order.coupon != null && (!isApiObject(order.coupon) || !optionalText(order.coupon.code))) ||
     (order.shipping_benefit != null &&
       (!isApiObject(order.shipping_benefit) ||
@@ -576,13 +549,12 @@ export async function mutateStoreOrder(
 export type StoreOrderConfirmation = {
   action: StoreOrderAction;
   minimumRestocked?: Record<string, number>;
-  refundRequestedAt?: string | null;
 };
 
 /** An action receipt confirms the write even when this projection needs a fresh read. */
 export function reflectsStoreOrderAction(
   order: StoreOrder,
-  { action, minimumRestocked, refundRequestedAt }: StoreOrderConfirmation,
+  { action, minimumRestocked }: StoreOrderConfirmation,
 ) {
   switch (action) {
     case "approve":
@@ -592,20 +564,7 @@ export function reflectsStoreOrderAction(
     case "deliver":
       return isTimestamp(order.delivered_at);
     case "record-payment":
-      // An already-received legacy payment can have no timestamp, and the
-      // payment may since have progressed to refund reconciliation.
-      return ["received", "refund_required", "refunded"].includes(order.payment_status);
-    case "close-refund-request":
-      // A later buyer request may clear the close timestamp on workflow v1.
-      return (
-        isTimestamp(order.refund_request_closed_at) ||
-        (order.workflow_version === 1 &&
-          isTimestamp(refundRequestedAt) &&
-          isTimestamp(order.refund_requested_at) &&
-          Date.parse(order.refund_requested_at) > Date.parse(refundRequestedAt))
-      );
-    case "refund":
-      return isTimestamp(order.refunded_at);
+      return isTimestamp(order.payment_received_at);
     case "restock":
       return Object.entries(minimumRestocked ?? {}).every(([id, minimum]) =>
         order.allocations?.some((row) => row.id === id && row.restocked_quantity >= minimum),
@@ -630,43 +589,13 @@ export function getStoreOrderActions(
   { expired = false }: { expired?: boolean } = {},
 ): StoreOrderAction[] {
   const actions: StoreOrderAction[] = [];
-  const knownWorkflow = order.workflow_version === 1 || order.workflow_version === 2;
-  const hasMoney = /^\d+$/u.test(order.total_vnd) && BigInt(order.total_vnd) > 0n;
   const csaReady = !order.csa || ["locked", "confirmed"].includes(order.csa.selection.state);
-  if (knownWorkflow && order.status === "pending_review" && csaReady) actions.push("approve");
-  if (
-    knownWorkflow &&
-    ["payment_pending", "pending_review", "payment_review", "pending_delivery"].includes(
-      order.status,
-    )
-  )
-    actions.push("cancel");
-  const v2Store = order.workflow_version === 2 && !order.csa;
-  const reconciliationOpen = order.refund_status === "pending" && !order.refund_request_closed_at;
-  const canReceive = v2Store
-    ? order.status === "cancelled"
-      ? reconciliationOpen
-      : Boolean(order.approved_at) && ["payment_pending", "payment_review"].includes(order.status)
-    : order.workflow_version === 1 &&
-      ["cancelled", "payment_pending", "pending_review"].includes(order.status);
-  if (
-    hasMoney &&
-    !order.csa &&
-    order.payment_status === "unconfirmed" &&
-    order.payment_received_at === null &&
-    canReceive
-  )
+  if (order.status === "pending_review" && csaReady) actions.push("approve");
+  if (["pending_review", "pending_delivery"].includes(order.status)) actions.push("cancel");
+  if (order.status === "pending_delivery") actions.push("deliver");
+  // Payment is collected on delivery and confirmed afterwards; it completes the order.
+  if (order.status === "delivered" && order.payment_status === "unconfirmed")
     actions.push("record-payment");
-  if (hasMoney && order.status === "cancelled" && order.refund_status === "pending") {
-    if (
-      order.payment_status === "unconfirmed" &&
-      order.payment_received_at === null &&
-      (!v2Store || reconciliationOpen)
-    )
-      actions.push("close-refund-request");
-    if (order.payment_status === "refund_required") actions.push("refund");
-  }
-  if (knownWorkflow && order.status === "pending_delivery") actions.push("deliver");
   if (
     order.status === "cancelled" &&
     order.approved_at &&
@@ -684,7 +613,7 @@ export function getStoreOrderActions(
 export function getStoreOrderPrimaryAction(
   actions: readonly StoreOrderAction[],
 ): StoreOrderAction | null {
-  const priority: StoreOrderAction[] = ["record-payment", "approve", "deliver", "refund"];
+  const priority: StoreOrderAction[] = ["record-payment", "approve", "deliver"];
   return priority.find((action) => actions.includes(action)) ?? null;
 }
 

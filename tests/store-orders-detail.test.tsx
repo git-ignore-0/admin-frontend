@@ -113,7 +113,7 @@ it("uses the loaded code and allowlisted list context in the Store detail breadc
 });
 
 function detailOrder() {
-  const item = storeOrderFixture({ payment_status: "received" });
+  const item = storeOrderFixture();
   return {
     ...item,
     allocation_suggestion: [
@@ -205,12 +205,18 @@ describe("Store order detail", () => {
   });
 
   it("shows who created the order, its placement date, payment method and note", async () => {
-    const order = adminDeliveredStoreOrderFixture({ admin_note: "Khách quen" });
+    const order = adminDeliveredStoreOrderFixture({
+      admin_note: "Khách quen",
+      status: "completed",
+      payment_status: "received",
+      payment_method: "bank_transfer",
+      payment_received_at: "2026-10-29T10:00:00Z",
+    });
     vi.mocked(api).mockResolvedValue(order);
     view();
 
     expect(await screen.findByRole("heading", { name: order.reference_code })).toBeVisible();
-    expect(screen.getByText("Đã giao")).toBeVisible();
+    expect(screen.getByText("Hoàn thành", { selector: ".mantine-Badge-label" })).toBeVisible();
     expect(screen.getByText("Admin")).toBeVisible();
     expect(screen.getByText("Ngày giao").nextElementSibling).toHaveTextContent("29/10/2026");
     expect(screen.getByText("Phương thức thanh toán").nextElementSibling).toHaveTextContent(
@@ -226,7 +232,13 @@ describe("Store order detail", () => {
   });
 
   it("labels a customer order and a cash payment", async () => {
-    vi.mocked(api).mockResolvedValue({ ...detailOrder(), payment_method: "cash" as const });
+    vi.mocked(api).mockResolvedValue({
+      ...detailOrder(),
+      status: "completed",
+      payment_status: "received",
+      payment_method: "cash" as const,
+      payment_received_at: "2026-10-31T11:00:00Z",
+    });
     view();
 
     expect(await screen.findByText("User")).toBeVisible();
@@ -239,9 +251,7 @@ describe("Store order detail", () => {
   it("preserves Farm selection and approval for new orders created by Admin", async () => {
     vi.mocked(api).mockResolvedValue({
       ...detailOrder(),
-      workflow_version: 2,
       payment_status: "unconfirmed",
-      payment: null,
       creation: { origin: "admin", actor_id: farmA },
     });
     view();
@@ -261,7 +271,7 @@ describe("Store order detail", () => {
     expect(within(alert).getByRole("button", { name: "Thử lại" })).toBeVisible();
   });
 
-  it("renders recipient, product snapshots, paid totals, transfer data, farm options and timeline", async () => {
+  it("renders recipient, product snapshots, totals, farm options and timeline without bank data", async () => {
     vi.mocked(api).mockResolvedValue(detailOrder());
     view();
 
@@ -275,11 +285,12 @@ describe("Store order detail", () => {
     expect(screen.getAllByText("Rau muống")).toHaveLength(1);
     expect(screen.getByText("Tiền hàng")).toBeVisible();
     expect(screen.getAllByText(/90\.000/).length).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", { name: "Thông tin chuyển khoản" })).toBeVisible();
-    expect(screen.getByText("NFVSTORE001")).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Thông tin chuyển khoản" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/Đơn này giữ/)).not.toBeInTheDocument();
     expect(screen.queryByText("Xem lịch sử")).not.toBeInTheDocument();
-    expect(screen.getByText("Khách báo đã chuyển khoản", { selector: "dt" })).toBeVisible();
+    expect(screen.getByText("Ngày đặt", { selector: "dt" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Làm mới" })).toHaveClass("mantine-ActionIcon-root");
     const editor = screen.getByRole("region", { name: "Sản phẩm" });
     const select = within(editor).getByRole("combobox", { name: /Trang trại cung cấp Rau muống/ });
@@ -296,12 +307,17 @@ describe("Store order detail", () => {
     );
   });
 
-  it("shows transfer details and history for delivered orders without disclosure controls", async () => {
-    vi.mocked(api).mockResolvedValue({ ...detailOrder(), status: "delivered" });
+  it("shows history for delivered orders without disclosure controls", async () => {
+    vi.mocked(api).mockResolvedValue({
+      ...detailOrder(),
+      status: "delivered",
+      approved_at: "2026-10-31T10:01:00Z",
+      delivered_at: "2026-10-31T11:00:00Z",
+      expires_at: null,
+    });
     const { container } = view();
-    expect(await screen.findByRole("heading", { name: "Thông tin chuyển khoản" })).toBeVisible();
-    expect(screen.getByText("NFVSTORE001")).toBeVisible();
-    expect(screen.getByText("Khách báo đã chuyển khoản", { selector: "dt" })).toBeVisible();
+    expect(await screen.findByText("Giao lúc", { selector: "dt" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Xác nhận thanh toán" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Xem chi tiết" })).not.toBeInTheDocument();
     expect(container.querySelector("details")).toBeNull();
   });
@@ -310,7 +326,6 @@ describe("Store order detail", () => {
     vi.mocked(api).mockResolvedValue({
       ...detailOrder(),
       status: "pending_delivery",
-      payment_status: "received",
     });
     view();
     const heading = await screen.findByRole("heading", { name: "NFV-STORE-001", level: 1 });
@@ -331,7 +346,6 @@ describe("Store order detail", () => {
         shipping_fee_vnd: "0",
         total_vnd: "0",
         payment_status: "not_required",
-        payment: null,
         lines: [
           {
             ...detailOrder().lines[0],
@@ -346,7 +360,7 @@ describe("Store order detail", () => {
     view();
 
     expect(
-      await screen.findByText("Chờ duyệt", {
+      await screen.findByText("Chờ xác nhận đơn", {
         selector: ".store-order-status .mantine-Badge-label",
       }),
     ).toBeVisible();
@@ -367,26 +381,10 @@ describe("Store order detail", () => {
     });
     view();
 
-    expect(await screen.findByText("Hạn duyệt đơn")).toBeVisible();
+    expect(await screen.findByText("Hạn xác nhận đơn")).toBeVisible();
     const countdown = screen.getByText("Còn 8 giờ");
     expect(countdown).toBeVisible();
     expect(countdown.closest("[aria-live]")).toBeNull();
-  });
-
-  it("labels the five-minute payment window separately from the eight-hour review window", async () => {
-    vi.mocked(api).mockResolvedValue({
-      ...detailOrder(),
-      status: "payment_pending",
-      transfer_reported_at: null,
-      expires_at: "2026-10-31T10:05:00Z",
-    });
-    view();
-
-    expect(await screen.findByText("Hạn báo chuyển khoản")).toBeVisible();
-    expect(
-      screen.getByText("Chờ thanh toán", { selector: ".store-order-status .mantine-Badge-label" }),
-    ).toBeVisible();
-    expect(screen.getByText("Còn 5 phút")).toBeVisible();
   });
 
   it("keeps allocated Farm batches in Products and restock progress in the action dialog", async () => {
@@ -394,7 +392,6 @@ describe("Store order detail", () => {
     vi.mocked(api).mockResolvedValue({
       ...item,
       status: "cancelled",
-      payment_status: "refunded",
       approved_at: "2026-10-31T10:01:00Z",
       cancelled_at: "2026-10-31T10:02:00Z",
       allocations: [
@@ -502,12 +499,12 @@ describe("Store order detail", () => {
     expect(alert).toHaveTextContent(/chưa được làm mới/i);
     expect(select).toHaveValue("Vườn B · Còn 6");
     expect(select).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
 
     fireEvent.click(within(alert).getByRole("button", { name: "Thử lại" }));
     await waitFor(() => expect(select).toBeEnabled());
     expect(select).toHaveValue("Vườn B · Còn 6");
-    expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeEnabled();
     expect(api).toHaveBeenCalledTimes(3);
   });
 
@@ -549,7 +546,7 @@ describe("Store order detail", () => {
           ? "Trang trại đã chọn không còn khả dụng. Vui lòng chọn lại."
           : "Trang trại đã chọn không còn đáp ứng đủ số lượng. Vui lòng chọn lại.",
       );
-      expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Hủy đơn" })).toBeEnabled();
     },
   );
@@ -574,7 +571,7 @@ describe("Store order detail", () => {
           ? "Chọn trang trại cung cấp."
           : "Không có trang trại nào đáp ứng đủ số lượng sản phẩm này.",
       );
-      expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Hủy đơn" })).toBeEnabled();
     },
   );
@@ -650,7 +647,7 @@ describe("Store order detail", () => {
     expect(previous).toHaveValue("Vườn B · Còn 6");
     fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
     await waitFor(() => expect(previous).not.toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Duyệt đơn" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Xác nhận đủ hàng" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
     expect(
       await screen.findByRole("combobox", { name: /Trang trại cung cấp Cà chua/ }),

@@ -56,7 +56,6 @@ function csaSummaryOrder(revision = 2): StoreOrder {
     subtotal_vnd: "0",
     total_vnd: "0",
     payment_status: "not_required",
-    payment: null,
     expires_at: null,
     server_time: serverTime,
     csa: {
@@ -86,19 +85,12 @@ function csaSummaryOrder(revision = 2): StoreOrder {
 }
 
 describe("Store order localized summaries", () => {
-  it("groups payment, recipient and bank details in one sidebar and preserves identifiers", () => {
+  it("groups payment and recipient details in one sidebar without bank details", () => {
     const base = storeOrderFixture();
     const address = "Đường Vườn ".repeat(20).trim();
-    const transferContent = `000${"ORDER".repeat(20)}`;
     const order = storeOrderFixture({
       shipping_address: { ...base.shipping_address, address },
       delivery_date: "2026-11-20",
-      payment: {
-        ...base.payment!,
-        bank_bin: "000436",
-        account_number: "000123456789",
-        transfer_content: transferContent,
-      },
     });
     render(
       <AdminI18nProvider initialLocale="vi">
@@ -113,31 +105,28 @@ describe("Store order localized summaries", () => {
       within(sidebar)
         .getAllByRole("heading")
         .map((heading) => heading.textContent),
-    ).toEqual(["Thanh toán", "Người nhận và giao nhận", "Thông tin chuyển khoản"]);
+    ).toEqual(["Thanh toán", "Người nhận và giao nhận"]);
     expect(field("Họ tên người nhận").getByText("Nguyễn An")).toBeVisible();
     expect(field("Địa chỉ").getByText(address)).toBeVisible();
     expect(field("Ngày giao").getByText("20/11/2026")).toHaveAttribute("datetime", "2026-11-20");
-    expect(field("Ngân hàng").getByText("Vietcombank")).toBeVisible();
-    expect(screen.queryByText("Mã BIN ngân hàng")).not.toBeInTheDocument();
-    expect(screen.queryByText("000436")).not.toBeInTheDocument();
-    expect(field("Số tài khoản").getByText("000123456789")).toBeVisible();
-    expect(field("Chủ tài khoản").getByText("NFV")).toBeVisible();
-    expect(field("Nội dung chuyển khoản").getByText(transferContent)).toBeVisible();
+    expect(screen.queryByText("Phương thức thanh toán")).not.toBeInTheDocument();
   });
 
-  it("shows the order's payment status when a v2 snapshot has no bank details yet", () => {
+  it("shows the payment status and the recorded payment method", () => {
     render(
       <AdminI18nProvider initialLocale="en">
-        <StoreOrderSummary order={storeOrderFixture({ workflow_version: 2, payment: null })} />
+        <StoreOrderSummary
+          order={storeOrderFixture({
+            status: "completed",
+            payment_status: "received",
+            payment_method: "cash",
+          })}
+        />
       </AdminI18nProvider>,
     );
 
-    expect(field("Payment status").getByText("Payment not confirmed")).toHaveClass(
-      "mantine-Badge-label",
-    );
-    expect(
-      screen.queryByRole("heading", { name: "Bank transfer details" }),
-    ).not.toBeInTheDocument();
+    expect(field("Payment status").getByText("Paid")).toHaveClass("mantine-Badge-label");
+    expect(field("Payment method").getByText("Cash")).toBeVisible();
   });
 
   it("uses localized administrative names and requests them in the active locale", () => {

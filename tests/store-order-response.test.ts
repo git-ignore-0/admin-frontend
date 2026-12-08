@@ -73,10 +73,8 @@ it("normalizes the requested order UUID and verifies the response against it", a
 
 it.each([
   ["order identity", { id: other }],
-  ["workflow", { workflow_version: 5 }],
   ["server clock", { server_time: "invalid" }],
   ["payment state", { payment_status: "invalid" }],
-  ["refund state", { refund_status: "invalid" }],
   ["customer address", { shipping_address: { ...order.shipping_address, address: null } }],
   ["line", { lines: [{ ...order.lines[0], quantity: "3" }] }],
   ["allocation", { allocations: [{ id: "bad" }] }],
@@ -110,13 +108,13 @@ it.each([
   await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
 });
 
-it("accepts an Admin-created delivered order without a payment snapshot", async () => {
+it("accepts an Admin-created delivered order before its payment is recorded", async () => {
   const delivered = adminDeliveredStoreOrderFixture({ id: order.id });
   vi.mocked(api).mockResolvedValueOnce(delivered);
   await expect(getStoreOrder(order.id)).resolves.toMatchObject({
     created_by_admin: true,
-    payment: null,
-    payment_method: "bank_transfer",
+    status: "delivered",
+    payment_method: null,
   });
 });
 
@@ -129,17 +127,14 @@ it("does not recognize a write with the wrong receipt key", async () => {
   );
 });
 
-it.each([1, 2] as const)(
-  "accepts a workflow %i detail and its valid mutation response",
-  async (workflow_version) => {
-    const row = { ...order, workflow_version };
-    const cancelled = { ...row, status: "cancelled", cancelled_at: "2026-10-31T10:01:00Z" };
-    vi.mocked(api).mockResolvedValue(row);
-    vi.mocked(apiEnvelope).mockResolvedValue(cancelResponse(cancelled));
-    expect(await getStoreOrder(row.id)).toBe(row);
-    expect(await mutateStoreOrder(row.id, "cancel", cancelPayload)).toBe(cancelled);
-  },
-);
+it.each([1] as const)("accepts a detail and its valid mutation response", async () => {
+  const row = { ...order };
+  const cancelled = { ...row, status: "cancelled", cancelled_at: "2026-10-31T10:01:00Z" };
+  vi.mocked(api).mockResolvedValue(row);
+  vi.mocked(apiEnvelope).mockResolvedValue(cancelResponse(cancelled));
+  expect(await getStoreOrder(row.id)).toBe(row);
+  expect(await mutateStoreOrder(row.id, "cancel", cancelPayload)).toBe(cancelled);
+});
 
 const farmId = "00000000-0000-4000-8000-000000000037";
 const farm = { farm_id: farmId, farm_name: "Farm A", available_quantity: 3, eligible: true };

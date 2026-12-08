@@ -5,7 +5,6 @@ import {
   changeStoreOrderStatus,
   defaultStoreOrderPlacedAt,
   storeOrderDeliveryMinimum,
-  storeOrderSameDayCutoffApplies,
   validateStoreOrderDraft,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
@@ -58,12 +57,11 @@ describe("default order date", () => {
     expect(defaultStoreOrderPlacedAt(now)).toEqual({ date: "01/01/2027", time: "00:00" });
   });
 
-  it("starts as an awaiting-payment order with the default date for both order and delivery", () => {
+  it("starts as an awaiting-delivery order with the default date for both order and delivery", () => {
     expect(blankStoreOrderDraft(now)).toMatchObject({
-      status: "payment_pending",
+      status: "pending_delivery",
       placedAt: { date: "01/01/2027", time: "00:00" },
       deliveredAt: { date: "01/01/2027", time: "00:00" },
-      paymentMethod: "bank_transfer",
       adminNote: "",
     });
   });
@@ -93,27 +91,14 @@ describe("delivery date of a waiting order", () => {
     }
   });
 
-  it("moves to the next day for awaiting payment from 23:30 Vietnam time", () => {
-    const late = new Date("2027-01-01T16:30:00Z");
-    const early = new Date("2027-01-01T16:29:00Z");
-    expect(storeOrderSameDayCutoffApplies("payment_pending", late)).toBe(true);
-    expect(storeOrderSameDayCutoffApplies("payment_pending", early)).toBe(false);
-    expect(storeOrderSameDayCutoffApplies("pending_delivery", late)).toBe(false);
-    const order = draft({ placedAt: { date: "01/01/2027", time: "09:00" } });
-    expect(storeOrderDeliveryMinimum(order, late)).toBe("2027-01-02");
-    expect(storeOrderDeliveryMinimum(order, early)).toBe("2027-01-01");
-    expect(storeOrderDeliveryMinimum({ ...order, status: "pending_delivery" }, late)).toBe(
-      "2027-01-01",
-    );
-  });
 });
 
 describe("recorded order input", () => {
-  it("sends one buyer, the Farm and the typed prices of an awaiting-payment order", () => {
+  it("sends one buyer, the Farm and the typed prices of an awaiting-delivery order", () => {
     const result = validateStoreOrderDraft(draft({ adminNote: " Khách quen " }), "vi", now);
     expect(result.input).toEqual({
       kind: "recorded",
-      initial_status: "payment_pending",
+      initial_status: "pending_delivery",
       placed_at: "2026-12-31T17:00:00.000Z",
       delivery_date: "2027-01-01",
       admin_note: "Khách quen",
@@ -131,7 +116,7 @@ describe("recorded order input", () => {
     expect(result.total).toBe(75000n);
   });
 
-  it("sends the delivered time and payment method, but no Farm or delivery date, when delivered", () => {
+  it("sends the delivered time, but no Farm or delivery date, when delivered", () => {
     const delivered = validateStoreOrderDraft(
       draft({
         status: "delivered",
@@ -139,7 +124,6 @@ describe("recorded order input", () => {
         userId,
         placedAt: { date: "30/12/2026", time: "09:00" },
         deliveredAt: { date: "31/12/2026", time: "10:30" },
-        paymentMethod: "cash",
       }),
       "en",
       now,
@@ -149,7 +133,6 @@ describe("recorded order input", () => {
       initial_status: "delivered",
       placed_at: "2026-12-30T02:00:00.000Z",
       delivered_at: "2026-12-31T03:30:00.000Z",
-      payment_method: "cash",
       shipping_fee_vnd: "7000",
       locale: "en",
       include_line_snapshot: true,
@@ -220,7 +203,7 @@ describe("recorded order input", () => {
       lines: [{ quantity: "2", unitPrice: "34000", farmId: "" }],
     });
     expect(changeStoreOrderStatus(delivered, "pending_delivery").lines[0].unitPrice).toBe("34000");
-    expect(changeStoreOrderStatus(typed, "payment_pending")).toBe(typed);
+    expect(changeStoreOrderStatus(typed, "pending_delivery")).toBe(typed);
   });
 });
 
@@ -315,14 +298,9 @@ describe("buyer, prices and totals", () => {
     ).toBe(true);
   });
 
-  it("refuses an awaiting-payment order with nothing to pay, but not a free delivered one", () => {
+  it("accepts an order with nothing to pay", () => {
     const free = { lines: [{ ...line, unitPrice: "0" }], shippingFee: "0" };
-    const waiting = validateStoreOrderDraft(draft(free), "vi", now);
-    expect(waiting.errors.zeroTotal).toBe(true);
-    expect(waiting.input).toBeNull();
-    expect(
-      validateStoreOrderDraft(draft({ ...free, status: "pending_delivery" }), "vi", now).input,
-    ).not.toBeNull();
+    expect(validateStoreOrderDraft(draft(free), "vi", now).input).not.toBeNull();
   });
 
   it("rejects duplicate product IDs without rewriting a selected line", () => {

@@ -795,13 +795,6 @@
 .store-orders-page .table-secondary {
   font-size: var(--store-order-secondary-size);
 }
-.store-order-status-group {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: 100%;
-}
 .admin-list-clickable-row {
   cursor: pointer;
 }

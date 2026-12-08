@@ -24,11 +24,7 @@ export function storeOrderStatusLabel(
   status: StoreOrderInitialStatus,
   copy: ReturnType<typeof storeOrderCreateCopy>,
 ) {
-  return status === "payment_pending"
-    ? copy.statusPaymentPending
-    : status === "pending_delivery"
-      ? copy.statusPendingDelivery
-      : copy.statusDelivered;
+  return status === "pending_delivery" ? copy.statusPendingDelivery : copy.statusDelivered;
 }
 
 export function OrderReviewFields({
@@ -61,11 +57,6 @@ export function OrderReviewFields({
       <Text size="sm">
         {copy.reviewIntro.replace("{status}", storeOrderStatusLabel(status, copy))}
       </Text>
-      {status === "pending_delivery" && (
-        <Alert color="info" role="status">
-          {copy.paidNotice}
-        </Alert>
-      )}
       {addressChanged && (
         <Alert color="warning" role="alert">
           {copy.addressChanged}
@@ -79,14 +70,9 @@ export function OrderReviewFields({
           {formatAdminDateTime(quote.placed_at)}
         </RecordDetailField>
         {delivered ? (
-          <>
-            <RecordDetailField label={copy.deliveredAt}>
-              {formatAdminDateTime(quote.delivered_at)}
-            </RecordDetailField>
-            <RecordDetailField label={copy.paymentMethod}>
-              {quote.payment_method === "cash" ? copy.methodCash : copy.methodBankTransfer}
-            </RecordDetailField>
-          </>
+          <RecordDetailField label={copy.deliveredAt}>
+            {formatAdminDateTime(quote.delivered_at)}
+          </RecordDetailField>
         ) : (
           <RecordDetailField label={c.deliveryDate}>
             {formatAdminDate(quote.delivery_date)}

@@ -219,7 +219,6 @@ function makeQuote(
       initial_status: input.initial_status,
       placed_at: input.placed_at,
       delivered_at: input.delivered_at ?? null,
-      payment_method: input.payment_method ?? "bank_transfer",
       delivery_date: input.delivery_date ?? adminTodayIso(new Date(input.delivered_at!)),
       shipping_address: recipient,
       shipping_address_version: input.buyer_user_id ? "a".repeat(64) : null,
@@ -395,7 +394,7 @@ it.each([null, userId])(
     expect(screen.queryByRole("textbox", { name: /Quantity · (Basil|Carrot)/ })).toBeNull();
     expect(screen.getByRole("note")).toHaveTextContent("Basil");
     expect(screen.getByRole("note")).toHaveTextContent("Carrot");
-    expect(statusSelect()).toHaveValue("Awaiting payment");
+    expect(statusSelect()).toHaveValue("Awaiting delivery");
     expect(screen.getByRole("textbox", { name: "Delivery date" })).toHaveValue("");
     if (buyer === null)
       expect(screen.getByRole("textbox", { name: /recipient name/i })).toHaveValue(
@@ -418,7 +417,7 @@ it.each([null, userId])(
 const statusSelect = () => screen.getByRole("combobox", { name: /Starting status/ });
 
 function selectOrder(status: StoreOrderInitialStatus, buyer: "user" | "guest") {
-  if (status !== "payment_pending") selectOption(statusSelect(), status);
+  if (status !== "pending_delivery") selectOption(statusSelect(), status);
   if (status !== "delivered") {
     fireEvent.change(screen.getByRole("textbox", { name: "Delivery date" }), {
       target: { value: isoDateToAdminInput(adminTodayIso()) },
@@ -435,7 +434,7 @@ function addProduct(name = "Tomato") {
 }
 
 async function setupDraft(
-  status: StoreOrderInitialStatus = "payment_pending",
+  status: StoreOrderInitialStatus = "pending_delivery",
   buyer: "user" | "guest" = "user",
 ) {
   selectOrder(status, buyer);
@@ -506,7 +505,7 @@ async function approveQuote() {
   fireEvent.click(confirm);
 }
 
-it.each(["payment_pending", "delivered"] as const)(
+it.each(["pending_delivery", "delivered"] as const)(
   "blocks quote and creation for an unsupported %s guest address",
   async (kind) => {
     const orderFetch = vi.fn(async (path: string, init: RequestInit) => {
@@ -680,7 +679,7 @@ it("shares an in-flight area read and retires the quote when the draft changes",
   expect(readBody(orderFetch.mock.calls[0][1])).toMatchObject({ lines: [{ quantity: 3 }] });
 });
 
-it.each(["payment_pending", "delivered"] as const)(
+it.each(["pending_delivery", "delivered"] as const)(
   "blocks direct submission for a %s guest whose phone is outside the mobile format",
   async (kind) => {
     const getAreas = vi.fn(async () => Response.json({ data: supportedShippingAreas }));
@@ -785,7 +784,7 @@ it("focuses the required phone on submit and preserves a Backend guest phone err
   );
   stubOrderFetch(orderFetch);
   render(tree());
-  await setupDraft("payment_pending", "guest");
+  await setupDraft("pending_delivery", "guest");
   const input = guestPhone();
   fireEvent.change(input, { target: { value: "" } });
   fireEvent.submit(input.form!);
@@ -1114,7 +1113,7 @@ it("keeps the key when the current Admin session changes during recovery", async
 });
 
 it.each([
-  ["payment_pending", "user"],
+  ["pending_delivery", "user"],
   ["pending_delivery", "guest"],
   ["delivered", "user"],
   ["delivered", "guest"],
@@ -1132,7 +1131,7 @@ it.each([
     );
     render(tree());
     expect(screen.getByRole("heading", { name: "Create order" })).toBeInTheDocument();
-    expect(statusSelect()).toHaveValue("Awaiting payment");
+    expect(statusSelect()).toHaveValue("Awaiting delivery");
     submitDraft();
     expect(requests).toEqual([]);
     await setupDraft(status, buyer);
@@ -1157,7 +1156,7 @@ it.each([
       include_line_snapshot: true,
       placed_at: expect.stringMatching(/^2026-12-05T/),
       ...(delivered
-        ? { delivered_at: expect.stringMatching(/^2026-12-05T/), payment_method: "bank_transfer" }
+        ? { delivered_at: expect.stringMatching(/^2026-12-05T/) }
         : { delivery_date: adminTodayIso() }),
       ...(buyer === "user" ? { buyer_user_id: userId } : { guest: address }),
       shipping_fee_vnd: "7000",
@@ -1268,7 +1267,7 @@ it.each([
     ),
   );
   fireEvent.click(newOrder);
-  await waitFor(() => expect(statusSelect()).toHaveValue("Awaiting payment"));
+  await waitFor(() => expect(statusSelect()).toHaveValue("Awaiting delivery"));
   expect(feeInput()).toHaveValue("");
 });
 
@@ -1674,7 +1673,7 @@ it("drops the suggested delivery fee of the previous buyer instead of sending it
   const fetcher = vi.fn();
   stubOrderFetch(fetcher);
   render(tree());
-  selectOrder("payment_pending", "user");
+  selectOrder("pending_delivery", "user");
   addProduct();
   await waitFor(() =>
     expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("30.000"),
@@ -1803,39 +1802,19 @@ it.each(["address before review", "address", "fee", "guest fee", "manual fee"])(
   },
 );
 
-it("sends the internal note and blocks an awaiting-payment order with nothing to pay", async () => {
+it("sends the internal note", async () => {
   const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
     makeQuote(readBody(init) as StoreOrderQuoteInput),
   );
   stubOrderFetch(fetcher);
   render(tree());
   await setupDraft();
-  fireEvent.change(screen.getByRole("textbox", { name: /Unit price/ }), { target: { value: "0" } });
-  fireEvent.change(screen.getByRole("textbox", { name: /Delivery fee/i }), {
-    target: { value: "0" },
-  });
-  submitDraft();
-  expect(await screen.findByText(/needs a total above 0/)).toBeVisible();
-  expect(fetcher).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByRole("textbox", { name: /Unit price/ }), {
-    target: { value: "34000" },
-  });
   fireEvent.change(screen.getByRole("textbox", { name: "Internal note" }), {
     target: { value: "Phone order" },
   });
   submitDraft();
   await screen.findByRole("dialog", { name: "Review order details" });
   expect(readBody(fetcher.mock.calls[0][1])).toMatchObject({ admin_note: "Phone order" });
-});
-
-it("explains the 23:30 cutoff only for an awaiting-payment order", async () => {
-  vi.setSystemTime(new Date("2026-12-05T16:40:00Z"));
-  stubOrderFetch(vi.fn(async () => Response.json({}, { status: 500 })));
-  render(tree());
-  const note = /From 23:30 Vietnam time/;
-  expect(screen.getByText(note)).toBeVisible();
-  selectOption(statusSelect(), "pending_delivery");
-  expect(screen.queryByText(note)).not.toBeInTheDocument();
 });
 
 it("restores the draft only when Backend confirms that an unknown request was closed", async () => {
@@ -1966,7 +1945,7 @@ it.each([5, 11])("checks the selected Farm when the quantity changes to %s", asy
   });
   vi.stubGlobal("fetch", fetcher);
   render(tree());
-  selectOrder("payment_pending", "user");
+  selectOrder("pending_delivery", "user");
   addProduct();
   const farm = screen.getByRole("combobox", { name: /Farm · / });
   await waitFor(() => expect(farm).toHaveValue("Farm A · 10 left"));
@@ -2170,7 +2149,7 @@ it.each([403, 503])("keeps a rejected Farm out of review after a %i lookup", asy
     return Response.json({ data: [] });
   });
   render(tree());
-  await setupDraft("payment_pending", "guest");
+  await setupDraft("pending_delivery", "guest");
   const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Create order" });
   fireEvent.click(submit);
   if (status === 403) {

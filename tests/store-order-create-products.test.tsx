@@ -360,26 +360,22 @@ it("marks rejected replacements and clears the error when the same value is ente
 });
 
 it("shows the typed amounts and the expected payment of each starting status", () => {
-  const view = render(<EditableOrder key="waiting" status="payment_pending" />);
+  const view = render(<EditableOrder key="waiting" status="pending_delivery" />);
   const row = screen.getByRole("listitem", { name: "Tomato" });
   expect(within(row).getByText("TOMATO · 1.5 kg")).toBeVisible();
   expect(within(row).queryByText("Line total")).not.toBeInTheDocument();
   const payment = screen.getByRole("region", { name: "Payment" });
   expect(within(payment).getByText("Amount due")).toBeVisible();
-  expect(within(payment).getByText("Payment not confirmed")).toBeVisible();
+  expect(within(payment).getByText("Pending delivery")).toBeVisible();
+  expect(within(payment).getByText("Not yet paid")).toBeVisible();
   expect(within(payment).getByText(formatStoreMoney("610", "en"))).toBeVisible();
-
-  view.rerender(<EditableOrder key="paid" status="pending_delivery" />);
-  const paid = screen.getByRole("region", { name: "Payment" });
-  expect(within(paid).getByText("Amount due")).toBeVisible();
-  expect(within(paid).getByText("Payment received")).toBeVisible();
 
   view.rerender(<EditableOrder key="delivered" status="delivered" />);
   const delivered = screen.getByRole("region", { name: "Payment" });
   expect(within(delivered).getByText("Total to record")).toBeVisible();
   expect(within(delivered).queryByText("Amount due")).not.toBeInTheDocument();
   expect(within(delivered).getByText("Delivered")).toBeVisible();
-  expect(within(delivered).getByText("Payment received")).toBeVisible();
+  expect(within(delivered).getByText("Not yet paid")).toBeVisible();
   expect(within(delivered).getByText(formatStoreMoney("610", "en"))).toBeVisible();
   fireEvent.change(screen.getByRole("textbox", { name: "Unit price (VND) · Tomato" }), {
     target: { value: "0" },
@@ -387,14 +383,15 @@ it("shows the typed amounts and the expected payment of each starting status", (
   fireEvent.change(within(delivered).getByRole("textbox", { name: "Delivery fee (VND)" }), {
     target: { value: "0" },
   });
-  expect(within(delivered).getByText("No bank transfer required")).toBeVisible();
+  expect(within(delivered).getByText("Completed")).toBeVisible();
+  expect(within(delivered).getByText("Nothing to collect")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Remove Tomato" }));
   expect(screen.queryByRole("listitem", { name: "Tomato" })).not.toBeInTheDocument();
 });
 
 it("lets a waiting order choose a Farm from the Backend's proposal and never asks a delivered order", () => {
   const view = render(
-    <EditableOrder status="payment_pending" suggestionQuote={suggestion} farmId={farmA} />,
+    <EditableOrder status="pending_delivery" suggestionQuote={suggestion} farmId={farmA} />,
   );
   const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
   expect(farm).toHaveValue("Farm A · 20 left");
@@ -428,7 +425,7 @@ it("waits for the Backend's Farms and says when no Farm has stock", () => {
 
 it("blocks a discontinued product on a waiting order immediately", () => {
   render(
-    <EditableOrder status="payment_pending" lineProduct={{ ...product, status: "discontinued" }} />,
+    <EditableOrder status="pending_delivery" lineProduct={{ ...product, status: "discontinued" }} />,
   );
   expect(
     within(screen.getByRole("listitem", { name: "Tomato" })).getByRole("alert"),
@@ -436,9 +433,9 @@ it("blocks a discontinued product on a waiting order immediately", () => {
 });
 
 it("shows the suggested delivery fee in Vietnamese", () => {
-  render(<EditableOrder status="payment_pending" locale="vi" />);
+  render(<EditableOrder status="pending_delivery" locale="vi" />);
   const payment = within(screen.getByRole("region", { name: "Thanh toán" }));
-  expect(payment.getByText("Chờ thanh toán")).toBeVisible();
+  expect(payment.getByText("Chưa thu tiền")).toBeVisible();
   expect(payment.getByText("610 ₫")).toBeVisible();
 });
 
@@ -486,14 +483,14 @@ it("associates backend errors with the affected controls and product row", () =>
   }
 });
 
-it("shows a free order as needing no bank transfer", () => {
+it("shows a free order as needing no payment", () => {
   render(
     <AdminI18nProvider initialLocale="en">
-      <StoreOrderAmounts status="payment_pending" subtotal="0" shipping="0" total="0" />
+      <StoreOrderAmounts status="pending_delivery" subtotal="0" shipping="0" total="0" />
       <StoreOrderProspectiveStatus status="pending_delivery" total="0" />
     </AdminI18nProvider>,
   );
   expect(screen.getByText("Listed product value")).toBeVisible();
-  expect(screen.getByText("No bank transfer required")).toBeVisible();
+  expect(screen.getByText("Nothing to collect")).toBeVisible();
   expect(screen.queryByText("Calculated at confirmation")).not.toBeInTheDocument();
 });

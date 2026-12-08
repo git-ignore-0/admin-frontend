@@ -11,7 +11,11 @@ import {
   formatStoreMoney,
   formatStoreShippingBenefitDate,
 } from "@/lib/store-orders";
-import { storeOrdersCopy, storeShippingDiscountReason } from "@/lib/store-orders-copy";
+import {
+  storeOrdersCopy,
+  storePaymentMethodLabel,
+  storeShippingDiscountReason,
+} from "@/lib/store-orders-copy";
 import type { StoreOrder, StorePaymentStatus } from "@/lib/types";
 import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 
@@ -19,8 +23,6 @@ const paymentStatusColors = {
   not_required: "neutral",
   unconfirmed: "pending",
   received: "success",
-  refund_required: "warning",
-  refunded: "success",
 } satisfies Record<StorePaymentStatus, string>;
 
 function listedSubtotal(order: StoreOrder) {
@@ -186,9 +188,11 @@ function StoreRecipientSummary({ order }: { order: StoreOrder }) {
           )}
         </RecordDetailField>
       )}
-      <RecordDetailField label={c.paymentMethod}>
-        {order.payment_method === "cash" ? c.paymentMethodCash : c.paymentMethodBankTransfer}
-      </RecordDetailField>
+      {order.payment_method && (
+        <RecordDetailField label={c.paymentMethod}>
+          {storePaymentMethodLabel(order.payment_method, locale)}
+        </RecordDetailField>
+      )}
       {order.admin_note && (
         <RecordDetailField label={c.adminNote}>{order.admin_note}</RecordDetailField>
       )}
@@ -200,7 +204,6 @@ export function StoreOrderSummary({ order }: { order: StoreOrder }) {
   const { locale } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const headingId = useId();
-  const { payment } = order;
 
   return (
     <Paper component="aside" aria-labelledby={headingId} p="md" miw={0}>
@@ -218,24 +221,6 @@ export function StoreOrderSummary({ order }: { order: StoreOrder }) {
           </Title>
           <StoreRecipientSummary order={order} />
         </Stack>
-        {payment && (
-          <>
-            <Divider />
-            <Stack gap="sm">
-              <Title order={2} size="md" fw={600}>
-                {c.transferTitle}
-              </Title>
-              <RecordDetailFields>
-                <RecordDetailField label={c.bank}>{payment.bank_name}</RecordDetailField>
-                <RecordDetailField label={c.account}>{payment.account_number}</RecordDetailField>
-                <RecordDetailField label={c.accountName}>{payment.account_name}</RecordDetailField>
-                <RecordDetailField label={c.transferContent}>
-                  {payment.transfer_content}
-                </RecordDetailField>
-              </RecordDetailFields>
-            </Stack>
-          </>
-        )}
       </Stack>
     </Paper>
   );

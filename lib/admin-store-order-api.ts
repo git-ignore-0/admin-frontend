@@ -18,13 +18,8 @@ export { MAX_ORDER_QUANTITY } from "@/lib/commerce-quantity";
 export const MAX_ORDER_AMOUNT = BigInt(Number.MAX_SAFE_INTEGER);
 
 /** The state an Admin-created order starts in; it then follows the normal lifecycle. */
-export const storeOrderInitialStatuses = [
-  "payment_pending",
-  "pending_delivery",
-  "delivered",
-] as const;
+export const storeOrderInitialStatuses = ["pending_delivery", "delivered"] as const;
 export type StoreOrderInitialStatus = (typeof storeOrderInitialStatuses)[number];
-export type StoreOrderPaymentMethod = "bank_transfer" | "cash";
 /** Which Products the catalog lists: orderable now (`new`) or also discontinued (`historical`). */
 export type StoreOrderProductKind = "new" | "historical";
 
@@ -61,8 +56,6 @@ export type StoreOrderQuoteInput = {
   delivered_at?: string;
   /** Waiting orders only; a delivered order uses the day of `delivered_at`. */
   delivery_date?: string;
-  /** Delivered orders only; waiting orders are recorded as bank transfers. */
-  payment_method?: StoreOrderPaymentMethod;
   admin_note?: string;
   shipping_fee_vnd?: StoreOrderMoneyInput;
   locale?: AdminLocale;
@@ -103,7 +96,6 @@ export type StoreOrderQuote = {
   initial_status: StoreOrderInitialStatus;
   placed_at: string;
   delivered_at: string | null;
-  payment_method: StoreOrderPaymentMethod;
   delivery_date: string;
   shipping_address: StoreOrderGuest;
   shipping_address_version: string | null;
@@ -286,7 +278,7 @@ function requireQuoteLine(
 }
 
 function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrderQuote {
-  if (!isApiObject(value) || Object.keys(value).length !== 14) throw invalidApiResponse();
+  if (!isApiObject(value) || Object.keys(value).length !== 13) throw invalidApiResponse();
   const {
     delivery_date,
     shipping_address,
@@ -297,16 +289,12 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
   } = value;
   const delivered = requested.initial_status === "delivered";
   const hasBuyerAccount = requested.buyer_user_id !== undefined;
-  const expectedMethod = delivered
-    ? (requested.payment_method ?? "bank_transfer")
-    : ("bank_transfer" as const);
   if (
     value.initial_status !== requested.initial_status ||
     !sameInstant(value.placed_at, requested.placed_at) ||
     (delivered
       ? requested.delivered_at === undefined || !sameInstant(delivered_at, requested.delivered_at)
       : delivered_at !== null) ||
-    value.payment_method !== expectedMethod ||
     typeof delivery_date !== "string" ||
     !/^\d{4}-\d{2}-\d{2}$/u.test(delivery_date) ||
     (requested.delivery_date !== undefined && delivery_date !== requested.delivery_date) ||
@@ -356,7 +344,6 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
     initial_status: requested.initial_status,
     placed_at: value.placed_at as string,
     delivered_at: (delivered_at as string | null) ?? null,
-    payment_method: expectedMethod,
     delivery_date,
     shipping_address,
     shipping_address_version,

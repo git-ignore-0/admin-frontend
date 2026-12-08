@@ -3,6 +3,7 @@ import type { StoreOrderDisplayStatus } from "@/lib/store-orders";
 import type {
   StoreOrder,
   StoreOrderAction,
+  StorePaymentMethod,
   StoreOrderSort,
   StoreOrderStatus,
   StorePaymentStatus,
@@ -54,22 +55,7 @@ const copy = {
     shareOriginUnavailable: "Origin của trang bán hàng chưa được cấu hình đúng.",
     shareClipboardError: "Không thể sao chép liên kết đơn hàng. Hãy thử lại.",
     refreshList: "Làm mới",
-    refundPending: "Chờ hoàn",
-    reconcile: "Xử lý đối soát",
-    processRefund: "Xử lý hoàn tiền",
-    reconciliationDecision: "Kết quả đối soát",
-    reconciliationOpenedAt: "Mở đối soát lúc",
-    reconciliationUnknown: "Chưa xác minh",
-    paymentReceived: "Đã nhận tiền",
-    paymentNotReceived: "Không nhận tiền",
-    confirmReconciliation: "Xác nhận đối soát",
-    refundRequestedAt: "Khách yêu cầu hoàn lúc",
-    refundRequestClosedAt: "Kết thúc yêu cầu hoàn lúc",
-    refundRequestClosedReason: "Lý do kết thúc yêu cầu hoàn",
-    closeRefundReason: "Lý do xác nhận chưa nhận tiền",
-    closeRefundReasonRequired: "Nhập lý do xác nhận chưa nhận tiền.",
     restockPending: "Còn hàng có thể hoàn tồn kho",
-    refundHint: "Hoàn tiền thủ công cho khách trước khi xác nhận tại đây.",
     staleSnapshot:
       "Dữ liệu đang hiển thị chưa được làm mới. Các thao tác tạm khóa đến khi tải lại thành công.",
     conflictReloadRequired:
@@ -93,11 +79,9 @@ const copy = {
     approveSourcesInvalid: "Kiểm tra trang trại cung cấp của từng sản phẩm.",
     detailPaymentStatus: "Trạng thái thanh toán",
     detailPaymentStatuses: {
-      not_required: "Không cần chuyển khoản",
-      unconfirmed: "Chưa xác nhận thanh toán",
-      received: "Đã nhận tiền",
-      refund_required: "Đã nhận tiền, cần hoàn tiền",
-      refunded: "Đã hoàn tiền",
+      not_required: "Không cần thu tiền",
+      unconfirmed: "Chưa thu tiền",
+      received: "Đã thu tiền",
     } satisfies Record<StorePaymentStatus, string>,
     restockableQuantity: "Có thể hoàn thêm {count}",
     fullyRestocked: "Đã hoàn tồn kho đầy đủ",
@@ -118,41 +102,32 @@ const copy = {
     sourceOrder: "Đơn CSA",
     shippingFee: "Phí giao hàng",
     shippingDiscount: "Lý do miễn phí giao hàng",
-    transferTitle: "Thông tin chuyển khoản",
-    bank: "Ngân hàng",
-    account: "Số tài khoản",
-    accountName: "Chủ tài khoản",
-    transferContent: "Nội dung chuyển khoản",
     timelineTitle: "Lịch sử xử lý",
-    transferReportedAt: "Khách báo đã chuyển khoản",
-    paymentReceivedAt: "Đã xác nhận nhận tiền",
+    paymentReceivedAt: "Đã xác nhận thanh toán",
+    reconciliationNote: "Ghi chú thanh toán",
+    note: "Ghi chú thanh toán",
+    paymentMethodRequired: "Hãy chọn phương thức thanh toán.",
+    paymentConfirm:
+      "Tôi xác nhận đã nhận đủ tiền. Phương thức thanh toán không sửa được sau khi lưu.",
+    reviewDeadline: "Hạn xác nhận đơn",
     approvedAt: "Duyệt lúc",
     deliveredAt: "Giao lúc",
     cancelledAt: "Hủy lúc",
-    refundedAt: "Hoàn tiền lúc",
     cancellationReason: "Lý do hủy",
-    reconciliationNote: "Ghi chú đối soát",
-    refundNote: "Ghi chú hoàn tiền",
-    paymentDeadline: "Hạn báo chuyển khoản",
-    reviewDeadline: "Hạn duyệt đơn",
     expired: "Đã hết thời hạn xử lý",
     batchQuantity: "SL: {count}",
     actions: "Thao tác đơn hàng",
     actionLabels: {
       approve: "Duyệt đơn",
       cancel: "Hủy đơn",
-      "record-payment": "Xác nhận đã nhận tiền",
-      "close-refund-request": "Xác nhận chưa nhận tiền",
-      refund: "Xác nhận hoàn tiền",
+      "record-payment": "Xác nhận thanh toán",
       deliver: "Xác nhận đã giao",
       restock: "Hoàn tồn kho",
     },
     actionTitles: {
       approve: "Duyệt toàn bộ đơn hàng",
       cancel: "Hủy đơn hàng",
-      "record-payment": "Xác nhận đã nhận tiền",
-      "close-refund-request": "Xác nhận chưa nhận tiền",
-      refund: "Xác nhận đã hoàn tiền ngoài hệ thống",
+      "record-payment": "Xác nhận đã nhận đủ tiền",
       deliver: "Xác nhận khách đã nhận hàng",
       restock: "Hoàn tồn kho",
     },
@@ -178,13 +153,9 @@ const copy = {
     deleteRewarded: "Đơn đã được cộng điểm giới thiệu nên không xóa được.",
     deleted: "Đã xóa đơn {code}",
     cancelReasonRequired: "Hãy nhập lý do hủy.",
-    note: "Ghi chú đối soát",
-    refundAmount: "Số tiền phải hoàn",
-    refundNoteRequired: "Hãy nhập ghi chú hoàn tiền.",
     actionTextTooLong: "Nội dung tối đa {max} ký tự.",
     actionTextInvalid: "Nội dung chứa ký tự không hợp lệ.",
     restockQuantityRange: "Nhập số nguyên từ 0 đến {max}.",
-    refundOutside: "Tôi xác nhận đã chuyển trả tiền ngoài hệ thống.",
     deliveredConfirm: "Tôi xác nhận khách đã nhận hàng.",
     restockQuantity: "Số lượng hoàn · {product} ({sku}) · {farm} · đợt {batch}",
     restockBatch: "Đợt cung cấp {batch}",
@@ -217,23 +188,18 @@ const copy = {
       expired: "Đơn hết hạn trước khi được duyệt",
       buyer_cancelled: "Khách đã hủy đơn",
       delivery_date_expired: "Quá ngày giao hàng",
-      payment_expired: "Quá hạn thanh toán",
-      payment_review_expired: "Quá hạn xác nhận thanh toán",
     },
     statuses: {
-      payment_pending: "Chờ thanh toán",
       pending_review: "Chờ xác nhận đơn",
-      payment_review: "Chờ xác nhận thanh toán",
       pending_delivery: "Chờ giao",
       delivered: "Đã giao",
+      completed: "Hoàn thành",
       cancelled: "Đã hủy",
     } satisfies Record<StoreOrderStatus, string>,
     paymentStatuses: {
-      not_required: "Không cần chuyển khoản",
-      unconfirmed: "Chưa xác nhận tiền",
-      received: "Đã nhận tiền",
-      refund_required: "Đã nhận tiền, cần hoàn",
-      refunded: "Đã hoàn tiền",
+      not_required: "Không cần thu tiền",
+      unconfirmed: "Chưa thu tiền",
+      received: "Đã thu tiền",
     } satisfies Record<StorePaymentStatus, string>,
     sorts: {
       created_desc: "Mới nhất",
@@ -287,22 +253,7 @@ const copy = {
     shareOriginUnavailable: "The public storefront origin is not configured correctly.",
     shareClipboardError: "Couldn't copy the order link. Try again.",
     refreshList: "Refresh",
-    refundPending: "Awaiting refund",
-    reconcile: "Reconcile payment",
-    processRefund: "Process refund",
-    reconciliationDecision: "Reconciliation result",
-    reconciliationOpenedAt: "Reconciliation opened",
-    reconciliationUnknown: "Not yet verified",
-    paymentReceived: "Payment received",
-    paymentNotReceived: "No payment received",
-    confirmReconciliation: "Confirm reconciliation",
-    refundRequestedAt: "Refund requested",
-    refundRequestClosedAt: "Refund request closed",
-    refundRequestClosedReason: "Refund request closure reason",
-    closeRefundReason: "Reason for no received payment",
-    closeRefundReasonRequired: "Enter the reason for confirming no payment was received.",
     restockPending: "Stock still needs to be returned",
-    refundHint: "Refund the customer manually before confirming here.",
     staleSnapshot:
       "The displayed data has not been refreshed. Actions are locked until reloading succeeds.",
     conflictReloadRequired:
@@ -326,11 +277,9 @@ const copy = {
     approveSourcesInvalid: "Check the supplying farm for each product.",
     detailPaymentStatus: "Payment status",
     detailPaymentStatuses: {
-      not_required: "No bank transfer required",
-      unconfirmed: "Payment not confirmed",
-      received: "Payment received",
-      refund_required: "Payment received, refund required",
-      refunded: "Refunded",
+      not_required: "Nothing to collect",
+      unconfirmed: "Not yet paid",
+      received: "Paid",
     } satisfies Record<StorePaymentStatus, string>,
     restockableQuantity: "{count} can still be restocked",
     fullyRestocked: "Fully restocked",
@@ -351,41 +300,32 @@ const copy = {
     sourceOrder: "CSA order",
     shippingFee: "Delivery fee",
     shippingDiscount: "Free-delivery reason",
-    transferTitle: "Bank transfer details",
-    bank: "Bank",
-    account: "Account number",
-    accountName: "Account holder",
-    transferContent: "Transfer content",
     timelineTitle: "Order history",
-    transferReportedAt: "Customer reported transfer",
-    paymentReceivedAt: "Payment recorded",
+    paymentReceivedAt: "Payment confirmed",
+    reconciliationNote: "Payment note",
+    note: "Payment note",
+    paymentMethodRequired: "Select the payment method.",
+    paymentConfirm:
+      "I confirm the full amount was received. The payment method cannot be changed after saving.",
+    reviewDeadline: "Order confirmation deadline",
     approvedAt: "Approved",
     deliveredAt: "Delivered",
     cancelledAt: "Cancelled",
-    refundedAt: "Refunded",
     cancellationReason: "Cancellation reason",
-    reconciliationNote: "Reconciliation note",
-    refundNote: "Refund note",
-    paymentDeadline: "Transfer-report deadline",
-    reviewDeadline: "Review deadline",
     expired: "Processing deadline passed",
     batchQuantity: "Qty: {count}",
     actions: "Order actions",
     actionLabels: {
       approve: "Approve order",
       cancel: "Cancel order",
-      "record-payment": "Record payment",
-      "close-refund-request": "Confirm no payment received",
-      refund: "Record refund",
+      "record-payment": "Confirm payment",
       deliver: "Mark delivered",
       restock: "Restock",
     },
     actionTitles: {
       approve: "Approve the full order",
       cancel: "Cancel order",
-      "record-payment": "Record received payment",
-      "close-refund-request": "Close refund request: no payment received",
-      refund: "Confirm the external refund",
+      "record-payment": "Confirm the full payment was received",
       deliver: "Confirm customer receipt",
       restock: "Restock batches",
     },
@@ -412,13 +352,9 @@ const copy = {
     deleteRewarded: "Referral points were credited for this order, so it cannot be deleted.",
     deleted: "Deleted order {code}",
     cancelReasonRequired: "Enter a cancellation reason.",
-    note: "Reconciliation note",
-    refundAmount: "Amount to refund",
-    refundNoteRequired: "Enter a refund note.",
     actionTextTooLong: "Enter at most {max} characters.",
     actionTextInvalid: "The text contains an unsupported character.",
     restockQuantityRange: "Enter a whole number from 0 to {max}.",
-    refundOutside: "I confirm the refund was transferred outside this system.",
     deliveredConfirm: "I confirm the customer received the order.",
     restockQuantity: "Restock quantity · {product} ({sku}) · batch {batch}",
     restockBatch: "Supply batch {batch}",
@@ -449,23 +385,18 @@ const copy = {
       expired: "Order expired before approval",
       buyer_cancelled: "Cancelled by the customer",
       delivery_date_expired: "Delivery date expired",
-      payment_expired: "Payment deadline expired",
-      payment_review_expired: "Payment confirmation deadline expired",
     },
     statuses: {
-      payment_pending: "Awaiting payment",
       pending_review: "Awaiting order confirmation",
-      payment_review: "Awaiting payment confirmation",
       pending_delivery: "Pending delivery",
       delivered: "Delivered",
+      completed: "Completed",
       cancelled: "Cancelled",
     } satisfies Record<StoreOrderStatus, string>,
     paymentStatuses: {
-      not_required: "No bank payment required",
-      unconfirmed: "Payment unconfirmed",
-      received: "Payment received",
-      refund_required: "Received, refund required",
-      refunded: "Refunded",
+      not_required: "Nothing to collect",
+      unconfirmed: "Not yet paid",
+      received: "Paid",
     } satisfies Record<StorePaymentStatus, string>,
     sorts: {
       created_desc: "Newest first",
@@ -487,32 +418,8 @@ export function storeOrderConflictMessage(code: string | undefined, locale: Admi
   return labels.conflict;
 }
 
-export function storeOrderStatusLabel(
-  status: StoreOrderDisplayStatus,
-  locale: AdminLocale,
-  order?: Pick<StoreOrder, "workflow_version" | "csa">,
-) {
-  if (status === "pending_review" && order?.workflow_version === 1) {
-    return locale === "vi" ? "Chờ duyệt" : "Pending review";
-  }
+export function storeOrderStatusLabel(status: StoreOrderDisplayStatus, locale: AdminLocale) {
   return storeOrdersCopy(locale).statuses[status];
-}
-
-export function storeRefundStatusLabel(
-  status: StoreOrder["refund_status"],
-  locale: AdminLocale,
-  order?: Pick<StoreOrder, "workflow_version" | "csa" | "payment_status">,
-) {
-  if (
-    status === "pending" &&
-    order?.workflow_version === 2 &&
-    !order.csa &&
-    order.payment_status === "unconfirmed"
-  )
-    return locale === "vi" ? "Chờ đối soát" : "Awaiting reconciliation";
-  if (status === "pending") return locale === "vi" ? "Chờ hoàn" : "Awaiting refund";
-  if (status === "refunded") return locale === "vi" ? "Đã hoàn" : "Refunded";
-  return "";
 }
 
 export function storeOrderActionLabel(
@@ -520,16 +427,7 @@ export function storeOrderActionLabel(
   action: StoreOrderAction,
   locale: AdminLocale,
 ) {
-  if (
-    order.workflow_version === 2 &&
-    !order.csa &&
-    order.status === "cancelled" &&
-    order.refund_status === "pending"
-  ) {
-    if (action === "record-payment") return storeOrdersCopy(locale).reconcile;
-    if (action === "refund") return storeOrdersCopy(locale).processRefund;
-  }
-  if (action === "approve" && order.workflow_version === 2 && !order.csa) {
+  if (action === "approve" && !order.csa) {
     return locale === "vi" ? "Xác nhận đủ hàng" : "Confirm all goods";
   }
   return storeOrdersCopy(locale).actionLabels[action];
@@ -540,26 +438,15 @@ export function storeOrderActionTitle(
   action: StoreOrderAction,
   locale: AdminLocale,
 ) {
-  if (action === "approve" && order.workflow_version === 2 && !order.csa) {
+  if (action === "approve" && !order.csa) {
     return locale === "vi" ? "Xác nhận đủ toàn bộ hàng" : "Confirm all goods are available";
   }
   return storeOrdersCopy(locale).actionTitles[action];
 }
 
-export function storeOrderDeadlineLabel(
-  order: Pick<StoreOrder, "workflow_version" | "status" | "csa">,
-  locale: AdminLocale,
-) {
-  if (order.workflow_version === 2 && !order.csa) {
-    if (order.status === "pending_review")
-      return locale === "vi" ? "Hạn xác nhận đơn" : "Order confirmation deadline";
-    if (order.status === "payment_review")
-      return locale === "vi" ? "Hạn xác nhận thanh toán" : "Payment confirmation deadline";
-    return locale === "vi" ? "Hạn thanh toán" : "Payment deadline";
-  }
-  return order.status === "payment_pending"
-    ? storeOrdersCopy(locale).paymentDeadline
-    : storeOrdersCopy(locale).reviewDeadline;
+export function storePaymentMethodLabel(method: StorePaymentMethod, locale: AdminLocale) {
+  const c = copy[locale];
+  return method === "cash" ? c.paymentMethodCash : c.paymentMethodBankTransfer;
 }
 
 export function storeOrderCountdown(remaining: number | null, locale: AdminLocale) {

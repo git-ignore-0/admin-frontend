@@ -247,10 +247,9 @@ describe("Store order products and sources", () => {
 
   it.each([
     "pending_review",
-    "payment_pending",
-    "payment_review",
     "pending_delivery",
     "delivered",
+    "completed",
     "cancelled",
   ] as const)(
     "groups historical batches by Farm ID and omits restock presentation for %s",

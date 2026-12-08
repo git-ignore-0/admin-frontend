@@ -7,7 +7,6 @@ import {
   Checkbox,
   Grid,
   Group,
-  List,
   Paper,
   Skeleton,
   Stack,
@@ -78,6 +77,7 @@ import {
   storeDeadlineRemainingMs,
   storeOrderHasDeadline,
   storeOrderListHref,
+  storePaymentMethods,
   type StoreFarmDraft,
   type StoreOrderConfirmation,
 } from "@/lib/store-orders";
@@ -86,10 +86,9 @@ import {
   storeOrderActionLabel,
   storeOrderActionTitle,
   storeOrderConflictMessage,
-  storeOrderDeadlineLabel,
   storeOrderCountdown,
   storeOrdersCopy,
-  storeRefundStatusLabel,
+  storePaymentMethodLabel,
   storeRestockUnavailableReason,
 } from "@/lib/store-orders-copy";
 import type {
@@ -97,6 +96,7 @@ import type {
   StoreOrder,
   StoreOrderAction,
   StoreOrderAllocationDraft,
+  StorePaymentMethod,
 } from "@/lib/types";
 import styles from "./store-order-detail.module.css";
 
@@ -105,8 +105,7 @@ type StoreRestockAllocation = { allocation_id: string; quantity: number };
 type StoreOrderActionPayload = {
   reason?: string;
   note?: string;
-  reconciliation_note?: string;
-  amount_vnd?: string;
+  payment_method?: StorePaymentMethod;
   sources?: StoreApprovalSource[];
   // Previously submitted approvals may still contain the ordered legacy allocations.
   allocations?: StoreOrderAllocationDraft[] | StoreRestockAllocation[];
@@ -253,10 +252,7 @@ function StoreOrderDetailContent({
   const submitting = useRef(false);
   const idempotencyKeys = useRef(new IdempotencyKeyStore());
   const [action, setAction] = useState<StoreOrderAction | null>(null);
-  const [reconciliationDialog, setReconciliationDialog] = useState(false);
-  const [reconciliationChoice, setReconciliationChoice] = useState<
-    "record-payment" | "close-refund-request" | null
-  >(null);
+  const [paymentMethod, setPaymentMethod] = useState<StorePaymentMethod | null>(null);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -299,8 +295,7 @@ function StoreOrderDetailContent({
       setAction(null);
       setActionError("");
       setActionConflict(false);
-      setReconciliationDialog(false);
-      setReconciliationChoice(null);
+      setPaymentMethod(null);
       setConfirmed(false);
       setReason("");
       setNote("");
@@ -495,17 +490,8 @@ function StoreOrderDetailContent({
   }
 
   const currentOrder = order;
-  const deadlineLabel = storeOrderDeadlineLabel(currentOrder, locale);
   const actions = getStoreOrderActions(currentOrder, { expired: remaining === 0 });
-  const groupedReconciliation =
-    currentOrder.workflow_version === 2 &&
-    !currentOrder.csa &&
-    currentOrder.status === "cancelled" &&
-    actions.includes("record-payment") &&
-    actions.includes("close-refund-request");
-  const visibleActions = groupedReconciliation
-    ? actions.filter((item) => item !== "close-refund-request")
-    : actions;
+  const visibleActions = [...actions];
   // An unresolved request may be replayed, but is not a new permission on this snapshot.
   const recoveryAction =
     pendingIntent && !visibleActions.includes(pendingIntent.action) ? pendingIntent.action : null;
@@ -521,26 +507,12 @@ function StoreOrderDetailContent({
   const actionLocked =
     loading || Boolean(error) || reloadRequired || actionBusy || Boolean(deleteReread);
   const fieldsLocked = actionLocked || unresolved;
-  const showCancelNote =
-    action === "cancel" && (currentOrder.workflow_version !== 2 || Boolean(currentOrder.csa));
-  const reasonRequired =
-    action === "cancel"
-      ? c.cancelReasonRequired
-      : action === "close-refund-request"
-        ? c.closeRefundReasonRequired
-        : undefined;
+  const reasonRequired = action === "cancel" ? c.cancelReasonRequired : undefined;
   const reasonError = reasonRequired
     ? actionTextError(reason, STORE_REASON_MAX_LENGTH, c, reasonRequired)
     : undefined;
   const noteError =
-    action === "refund" || action === "record-payment" || showCancelNote
-      ? actionTextError(
-          note,
-          STORE_NOTE_MAX_LENGTH,
-          c,
-          action === "refund" ? c.refundNoteRequired : undefined,
-        )
-      : undefined;
+    action === "record-payment" ? actionTextError(note, STORE_NOTE_MAX_LENGTH, c) : undefined;
   const orderAllocations = action === "restock" ? (currentOrder.allocations ?? []) : [];
   const allocationsById = new Map(orderAllocations.map((row) => [row.id, row]));
   const restockLines = new Map(order.lines.map((line) => [line.id, line]));
@@ -567,24 +539,12 @@ function StoreOrderDetailContent({
   for (const row of restockRows) {
     if (!restockProductHeaders.has(row.line_id)) restockProductHeaders.set(row.line_id, row.id);
   }
-  const showNote =
-    showCancelNote ||
-    action === "refund" ||
-    (action === "record-payment" && (!reconciliationDialog || reconciliationChoice !== null));
   const timeline = [
     { label: c.placedAt, value: order.placed_at },
-    { label: c.transferReportedAt, value: order.transfer_reported_at },
-    { label: c.paymentReceivedAt, value: order.payment_received_at },
-    {
-      label:
-        order.workflow_version === 2 && !order.csa ? c.reconciliationOpenedAt : c.refundRequestedAt,
-      value: order.refund_requested_at,
-    },
-    { label: c.refundRequestClosedAt, value: order.refund_request_closed_at },
     { label: c.approvedAt, value: order.approved_at },
     { label: c.deliveredAt, value: order.delivered_at },
+    { label: c.paymentReceivedAt, value: order.payment_received_at },
     { label: c.cancelledAt, value: order.cancelled_at },
-    { label: c.refundedAt, value: order.refunded_at },
   ]
     .filter((event) => event.value)
     .sort((a, b) => Date.parse(a.value!) - Date.parse(b.value!));
@@ -603,17 +563,17 @@ function StoreOrderDetailContent({
       return;
     if (pendingIntent) {
       if (pendingIntent.orderId !== orderId || pendingIntent.action !== next) return;
-      const { reason: sentReason, note: sentNote, reconciliation_note } = pendingIntent.payload;
+      const { reason: sentReason, note: sentNote, payment_method } = pendingIntent.payload;
       setReason(sentReason ?? "");
-      setNote(sentNote ?? reconciliation_note ?? "");
+      setNote(sentNote ?? "");
+      setPaymentMethod(payment_method ?? null);
       setAction(next);
       setActionError(next === "approve" ? c.approvalUncertain : c.mutationUncertain);
       return;
     }
     if (!actions.includes(next) || (next === "approve" && !farmDraft?.sources)) return;
     setAction(next);
-    setReconciliationDialog(groupedReconciliation && next === "record-payment");
-    setReconciliationChoice(null);
+    setPaymentMethod(null);
     setReason("");
     setNote("");
     setConfirmed(false);
@@ -634,14 +594,9 @@ function StoreOrderDetailContent({
   function actionPayload(): StoreOrderActionPayload | null {
     if (!action) return null;
     if (action === "approve") return farmDraft?.sources ? { sources: farmDraft.sources } : null;
-    if (action === "cancel")
-      return currentOrder.workflow_version === 2 && !currentOrder.csa
-        ? { reason: trimActionText(reason) }
-        : { reason: trimActionText(reason), reconciliation_note: trimActionText(note) };
-    if (action === "close-refund-request") return { reason: trimActionText(reason) };
-    if (action === "record-payment") return { note: trimActionText(note) };
-    if (action === "refund")
-      return { amount_vnd: currentOrder.total_vnd, note: trimActionText(note) };
+    if (action === "cancel") return { reason: trimActionText(reason) };
+    if (action === "record-payment")
+      return paymentMethod ? { payment_method: paymentMethod, note: trimActionText(note) } : null;
     if (action === "restock")
       return restockAllocationPayload ? { allocations: restockAllocationPayload } : null;
     return {};
@@ -661,6 +616,7 @@ function StoreOrderDetailContent({
     if (reasonError || noteError) return reasonError ?? noteError;
     if (action === "approve" && !farmDraft?.sources) return c.approveSourcesInvalid;
     if (action === "restock" && !restockAllocationPayload) return c.restockInvalid;
+    if (action === "record-payment" && !paymentMethod) return c.paymentMethodRequired;
   }
 
   function actionDisabled() {
@@ -668,8 +624,7 @@ function StoreOrderDetailContent({
       return true;
     if (replaying) return false;
     return Boolean(
-      (reconciliationDialog && !reconciliationChoice) ||
-      ((action === "refund" || action === "deliver") && !confirmed) ||
+      ((action === "record-payment" || action === "deliver") && !confirmed) ||
       validateActionInput(),
     );
   }
@@ -727,10 +682,6 @@ function StoreOrderDetailContent({
       },
       confirmation: {
         action,
-        refundRequestedAt:
-          action === "close-refund-request" && currentOrder.workflow_version === 1
-            ? currentOrder.refund_requested_at
-            : undefined,
         minimumRestocked: newRestockAllocations
           ? Object.fromEntries(
               newRestockAllocations.map(({ allocation_id, quantity }) => [
@@ -830,9 +781,7 @@ function StoreOrderDetailContent({
       : error
         ? `${error} ${c.staleSnapshot}`
         : c.conflictReloadRequired;
-  const hasPendingWork =
-    order.status === "cancelled" &&
-    (order.refund_status === "pending" || actions.includes("restock"));
+  const hasPendingWork = order.status === "cancelled" && actions.includes("restock");
 
   return (
     <Stack gap="md" miw={0} ref={layoutRef}>
@@ -858,7 +807,7 @@ function StoreOrderDetailContent({
           {order.expires_at && storeOrderHasDeadline(order) && (
             <Group gap="sm">
               <Text size="sm" c="dimmed">
-                {deadlineLabel}{" "}
+                {c.reviewDeadline}{" "}
                 <time dateTime={order.expires_at}>{formatAdminDateTime(order.expires_at)}</time>
               </Text>
               <Text size="sm" fw={600}>
@@ -923,7 +872,7 @@ function StoreOrderDetailContent({
                   variant={
                     item === primaryAction ? "filled" : item === "cancel" ? "outline" : "default"
                   }
-                  color={item === "cancel" || item === "refund" ? "danger" : undefined}
+                  color={item === "cancel" ? "danger" : undefined}
                   disabled={
                     actionLocked ||
                     deleteLocked ||
@@ -966,12 +915,7 @@ function StoreOrderDetailContent({
       )}
       {hasPendingWork && (
         <Alert color="warning" role="note">
-          <List size="sm">
-            {order.refund_status === "pending" && (
-              <List.Item>{storeRefundStatusLabel(order.refund_status, locale, order)}</List.Item>
-            )}
-            {actions.includes("restock") && <List.Item>{c.restockPending}</List.Item>}
-          </List>
+          <Text size="sm">{c.restockPending}</Text>
         </Alert>
       )}
       {unresolved && !action && (
@@ -1032,18 +976,12 @@ function StoreOrderDetailContent({
                     <time dateTime={event.value!}>{formatAdminDateTime(event.value!)}</time>
                   </RecordDetailField>
                 ))}
-                {[
-                  [c.reconciliationNote, order.reconciliation_note],
-                  [c.refundRequestClosedReason, order.refund_request_closed_reason],
-                  [c.refundNote, order.refund_note],
-                ].map(([label, value]) =>
-                  value ? (
-                    <RecordDetailField key={label} label={label!}>
-                      <Text component="span" style={{ whiteSpace: "pre-wrap" }}>
-                        {value}
-                      </Text>
-                    </RecordDetailField>
-                  ) : null,
+                {order.reconciliation_note && (
+                  <RecordDetailField label={c.reconciliationNote}>
+                    <Text component="span" style={{ whiteSpace: "pre-wrap" }}>
+                      {order.reconciliation_note}
+                    </Text>
+                  </RecordDetailField>
                 )}
               </RecordDetailFields>
             </Stack>
@@ -1058,13 +996,9 @@ function StoreOrderDetailContent({
           cancelLabel={c.cancelButton}
           confirmDisabled={actionDisabled()}
           confirmLabel={
-            recoveryDialog
-              ? c.retryRequest
-              : reconciliationDialog
-                ? c.confirmReconciliation
-                : storeOrderActionLabel(order, action, locale)
+            recoveryDialog ? c.retryRequest : storeOrderActionLabel(order, action, locale)
           }
-          danger={action === "cancel" || action === "refund"}
+          danger={action === "cancel"}
           error={actionError}
           fallbackFocusRef={refreshControl}
           alternateLabel={actionConflict ? c.reloadAfterConflict : undefined}
@@ -1076,9 +1010,7 @@ function StoreOrderDetailContent({
               ? c.approvalSubmitting
               : recoveryDialog
                 ? c.retryRequest
-                : reconciliationDialog
-                  ? c.reconcile
-                  : storeOrderActionTitle(order, action, locale)
+                : storeOrderActionTitle(order, action, locale)
           }
         >
           {loading ? (
@@ -1121,32 +1053,29 @@ function StoreOrderDetailContent({
                     )}
               </RecordDetailField>
             ) : (
-              <RecordDetailField label={action === "refund" ? c.refundAmount : c.total}>
+              <RecordDetailField label={c.total}>
                 {formatStoreMoney(order.total_vnd, locale)}
               </RecordDetailField>
             )}
           </RecordDetailFields>
-          {reconciliationDialog && (
+          {action === "record-payment" && (
             <FormSelect
-              label={c.reconciliationDecision}
+              label={c.paymentMethod}
+              required
+              withAsterisk={false}
               disabled={fieldsLocked}
-              value={reconciliationChoice ?? ""}
-              onChange={(choice) => {
+              value={paymentMethod}
+              onChange={(value) => {
                 if (fieldsLocked) return;
-                if (choice === "record-payment" || choice === "close-refund-request") {
-                  setReconciliationChoice(choice);
-                  setAction(choice);
-                } else {
-                  setReconciliationChoice(null);
-                  setAction("record-payment");
-                }
+                setPaymentMethod(
+                  storePaymentMethods.find((method) => method === value) ?? null,
+                );
                 setActionError("");
               }}
-              data={[
-                { value: "", label: c.reconciliationUnknown },
-                { value: "record-payment", label: c.paymentReceived },
-                { value: "close-refund-request", label: c.paymentNotReceived },
-              ]}
+              data={storePaymentMethods.map((method) => ({
+                value: method,
+                label: storePaymentMethodLabel(method, locale),
+              }))}
             />
           )}
           {action === "approve" && !approvalInFlight && !farmDraft?.sources && (
@@ -1154,7 +1083,7 @@ function StoreOrderDetailContent({
           )}
           {reasonRequired && (
             <Textarea
-              label={action === "cancel" ? c.cancelReason : c.closeRefundReason}
+              label={c.cancelReason}
               required
               withAsterisk={false}
               disabled={fieldsLocked}
@@ -1166,12 +1095,9 @@ function StoreOrderDetailContent({
               }}
             />
           )}
-          {action === "refund" && <Text size="sm">{c.refundHint}</Text>}
-          {showNote && (
+          {action === "record-payment" && (
             <Textarea
-              label={action === "refund" ? c.refundNote : c.note}
-              required={action === "refund"}
-              withAsterisk={false}
+              label={c.note}
               disabled={fieldsLocked}
               error={replaying ? undefined : noteError}
               value={note}
@@ -1181,9 +1107,9 @@ function StoreOrderDetailContent({
               }}
             />
           )}
-          {(action === "refund" || action === "deliver") && (
+          {(action === "record-payment" || action === "deliver") && (
             <Checkbox
-              label={action === "refund" ? c.refundOutside : c.deliveredConfirm}
+              label={action === "record-payment" ? c.paymentConfirm : c.deliveredConfirm}
               checked={confirmed}
               disabled={fieldsLocked}
               onChange={(event) => setConfirmed(event.currentTarget.checked)}

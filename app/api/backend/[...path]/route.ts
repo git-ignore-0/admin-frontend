@@ -195,20 +195,13 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       "user_id",
     ]);
     const statuses = new Set([
-      "payment_pending",
       "pending_review",
-      "payment_review",
       "pending_delivery",
       "delivered",
+      "completed",
       "cancelled",
     ]);
-    const paymentStatuses = new Set([
-      "not_required",
-      "unconfirmed",
-      "received",
-      "refund_required",
-      "refunded",
-    ]);
+    const paymentStatuses = new Set(["not_required", "unconfirmed", "received"]);
     const sorts = new Set(["created_desc", "created_asc", "deadline_asc", "total_desc"]);
     const positiveIntegerWithin = (key: string, maximum: bigint) => {
       const value = params.get(key) ?? "";

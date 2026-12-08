@@ -26,7 +26,7 @@ import type { StoreOrder } from "@/lib/types";
 import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 function order(overrides: Partial<StoreOrder> = {}) {
-  return storeOrderFixture({ payment: null, ...overrides });
+  return storeOrderFixture(overrides);
 }
 
 describe("Store order admin domain", () => {
@@ -65,34 +65,29 @@ describe("Store order admin domain", () => {
   });
 
   it("exposes only actions valid for the order and payment state", () => {
-    expect(getStoreOrderActions(order())).toEqual(["approve", "cancel", "record-payment"]);
-    expect(getStoreOrderActions(order({ payment_status: "received" }))).toEqual([
-      "approve",
-      "cancel",
-    ]);
+    expect(getStoreOrderActions(order())).toEqual(["approve", "cancel"]);
     expect(getStoreOrderActions(order({ total_vnd: "0", payment_status: "not_required" }))).toEqual(
       ["approve", "cancel"],
     );
     expect(
       getStoreOrderActions(
-        order({
-          status: "pending_delivery",
-          payment_status: "received",
-          approved_at: "2026-10-31T10:01:00Z",
-        }),
+        order({ status: "pending_delivery", approved_at: "2026-10-31T10:01:00Z" }),
       ),
     ).toEqual(["cancel", "deliver"]);
     expect(
-      getStoreOrderActions(
-        order({ status: "cancelled", payment_status: "unconfirmed", cancelled_at: "x" }),
-      ),
+      getStoreOrderActions(order({ status: "delivered", delivered_at: "2026-11-01T10:00:00Z" })),
     ).toEqual(["record-payment"]);
+    expect(
+      getStoreOrderActions(order({ status: "completed", payment_status: "received" })),
+    ).toEqual([]);
+    expect(
+      getStoreOrderActions(order({ status: "completed", payment_status: "not_required" })),
+    ).toEqual([]);
     expect(
       getStoreOrderActions(
         order({
           status: "cancelled",
-          payment_status: "refund_required",
-          refund_status: "pending",
+          cancelled_at: "x",
           approved_at: "x",
           allocations: [
             {
@@ -113,24 +108,13 @@ describe("Store order admin domain", () => {
           ],
         }),
       ),
-    ).toEqual(["refund", "restock"]);
-    expect(
-      getStoreOrderActions(order({ status: "delivered", payment_status: "received" })),
-    ).toEqual([]);
+    ).toEqual(["restock"]);
   });
 
   it("chooses the primary action only from available actions", () => {
-    expect(getStoreOrderPrimaryAction(getStoreOrderActions(order()))).toBe("record-payment");
-    expect(
-      getStoreOrderPrimaryAction(getStoreOrderActions(order({ payment_status: "received" }))),
-    ).toBe("approve");
-    expect(
-      getStoreOrderPrimaryAction(
-        getStoreOrderActions(order({ total_vnd: "0", payment_status: "not_required" })),
-      ),
-    ).toBe("approve");
+    expect(getStoreOrderPrimaryAction(getStoreOrderActions(order()))).toBe("approve");
     expect(getStoreOrderPrimaryAction(["cancel", "deliver"])).toBe("deliver");
-    expect(getStoreOrderPrimaryAction(["refund", "restock"])).toBe("refund");
+    expect(getStoreOrderPrimaryAction(["record-payment"])).toBe("record-payment");
     expect(getStoreOrderPrimaryAction(["cancel"])).toBeNull();
     expect(getStoreOrderPrimaryAction(["restock"])).toBeNull();
     expect(getStoreOrderPrimaryAction([])).toBeNull();
@@ -285,20 +269,17 @@ describe("Store order unified status", () => {
   it.each([
     ["pending_review", "not_required", "pending_review"],
     ["pending_review", "received", "pending_review"],
-    ["pending_delivery", "received", "pending_delivery"],
+    ["pending_delivery", "unconfirmed", "pending_delivery"],
+    ["delivered", "unconfirmed", "delivered"],
+    ["completed", "received", "completed"],
     ["cancelled", "unconfirmed", "cancelled"],
-    ["cancelled", "refund_required", "cancelled"],
-    ["cancelled", "refunded", "cancelled"],
   ] as const)("shows %s / %s as one status: %s", (status, payment_status, expected) => {
     expect(getStoreOrderDisplayStatus(order({ status, payment_status }))).toBe(expected);
   });
 
-  it("keeps verified-money filters separate from the six order states", () => {
-    expect(buildStoreOrderQuery({ status: "cancelled", paymentStatus: "refund_required" })).toBe(
-      "page=1&page_size=20&status=cancelled&payment_status=refund_required",
-    );
-    expect(buildStoreOrderQuery({ status: "cancelled", paymentStatus: "refunded" })).toBe(
-      "page=1&page_size=20&status=cancelled&payment_status=refunded",
+  it("keeps payment filters separate from the order states", () => {
+    expect(buildStoreOrderQuery({ status: "delivered", paymentStatus: "unconfirmed" })).toBe(
+      "page=1&page_size=20&status=delivered&payment_status=unconfirmed",
     );
     expect(buildStoreOrderQuery(storeOrderStatusQuery("pending_review"))).toBe(
       "page=1&page_size=20&status=pending_review",
@@ -321,145 +302,23 @@ it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
   },
 );
 
-describe("review-before-payment workflow contract", () => {
-  it.each(["105000", "0"])("approves v2 goods without receipt for total %s", (total) => {
-    expect(
-      getStoreOrderActions(order({ workflow_version: 2, total_vnd: total, payment: null })),
-    ).toEqual(["approve", "cancel"]);
+describe("payment after delivery", () => {
+  it.each(["105000", "0"])("approves goods without receipt for total %s", (total) => {
+    expect(getStoreOrderActions(order({ total_vnd: total }))).toEqual(["approve", "cancel"]);
   });
-  it.each(["payment_pending", "payment_review"] as const)(
-    "accepts receipt after goods in %s without requiring report",
-    (status) => {
-      expect(
-        getStoreOrderActions(
-          order({
-            workflow_version: 2,
-            status,
-            approved_at: "2026-10-31T10:00:00Z",
-            transfer_reported_at: null,
-          }),
-        ),
-      ).toEqual(["cancel", "record-payment"]);
-    },
-  );
-  it("keeps legacy combined approval without forcing a separate receipt first", () => {
-    expect(getStoreOrderActions(order({ workflow_version: 1 }))).toEqual([
-      "approve",
-      "cancel",
+  it("records payment only on a delivered order that is not paid yet", () => {
+    expect(
+      getStoreOrderActions(order({ status: "pending_delivery", approved_at: "x" })),
+    ).not.toContain("record-payment");
+    expect(getStoreOrderActions(order({ status: "delivered" }))).toEqual(["record-payment"]);
+    expect(
+      getStoreOrderActions(order({ status: "delivered", payment_status: "received" })),
+    ).toEqual([]);
+  });
+  it("blocks deadline-sensitive order actions but not payment after delivery", () => {
+    expect(getStoreOrderActions(order(), { expired: true })).toEqual([]);
+    expect(getStoreOrderActions(order({ status: "delivered" }), { expired: true })).toEqual([
       "record-payment",
     ]);
   });
-  it("offers receipt and closing a claim, but no refund before money has been received", () => {
-    expect(
-      getStoreOrderActions(
-        order({
-          workflow_version: 2,
-          status: "cancelled",
-          approved_at: "2026-10-31T10:00:00Z",
-          refund_status: "pending",
-          payment_received_at: null,
-        }),
-      ),
-    ).toEqual(["record-payment", "close-refund-request"]);
-  });
-  it.each([1, 2] as const)(
-    "allows legacy late receipt but requires a pending reconciliation on v2 workflow %s",
-    (workflow_version) => {
-      const cancelled = order({ workflow_version, status: "cancelled", approved_at: null });
-      expect(getStoreOrderActions(cancelled)).toEqual(
-        workflow_version === 1 ? ["record-payment"] : [],
-      );
-      expect(getStoreOrderActions({ ...cancelled, approved_at: "2026-10-31T10:00:00Z" })).toEqual(
-        workflow_version === 1 ? ["record-payment"] : [],
-      );
-    },
-  );
-  it("does not close a claim with recorded receipt and never refunds twice", () => {
-    expect(
-      getStoreOrderActions(
-        order({
-          workflow_version: 2,
-          status: "cancelled",
-          payment_status: "refund_required",
-          refund_status: "pending",
-          payment_received_at: "2026-10-31T10:01:00Z",
-        }),
-      ),
-    ).toEqual(["refund"]);
-    expect(
-      getStoreOrderActions(
-        order({
-          workflow_version: 2,
-          status: "cancelled",
-          payment_status: "refunded",
-          refund_status: "refunded",
-        }),
-      ),
-    ).toEqual([]);
-  });
-  it("has no money actions for zero total or repeated payment on pending delivery", () => {
-    expect(
-      getStoreOrderActions(
-        order({
-          workflow_version: 2,
-          status: "cancelled",
-          total_vnd: "0",
-          refund_status: "pending",
-        }),
-      ),
-    ).toEqual([]);
-    expect(
-      getStoreOrderActions(
-        order({ workflow_version: 2, status: "pending_delivery", payment_status: "unconfirmed" }),
-      ),
-    ).toEqual(["cancel", "deliver"]);
-  });
-  it("blocks deadline-sensitive order actions but preserves late receipt", () => {
-    expect(getStoreOrderActions(order({ workflow_version: 2 }), { expired: true })).toEqual([]);
-    expect(
-      getStoreOrderActions(
-        order({
-          workflow_version: 2,
-          status: "payment_pending",
-          approved_at: "2026-10-31T10:00:00Z",
-        }),
-        { expired: true },
-      ),
-    ).toEqual(["record-payment"]);
-  });
-});
-
-describe("v2 cancelled reconciliation is final", () => {
-  it.each([null, "2026-10-31T09:59:00Z"])(
-    "permits pending reconciliation regardless of buyer report %s",
-    (transfer_reported_at) => {
-      expect(
-        getStoreOrderActions(
-          order({
-            workflow_version: 2,
-            status: "cancelled",
-            approved_at: "2026-10-31T10:00:00Z",
-            refund_status: "pending",
-            transfer_reported_at,
-          }),
-        ),
-      ).toEqual(["record-payment", "close-refund-request"]);
-    },
-  );
-  it.each([null, "pending"] as const)(
-    "never opens money actions after no-money closure, including stale refund %s",
-    (refund_status) => {
-      expect(
-        getStoreOrderActions(
-          order({
-            workflow_version: 2,
-            status: "cancelled",
-            approved_at: "2026-10-31T10:00:00Z",
-            refund_status,
-            refund_request_closed_at: "2026-10-31T10:02:00Z",
-          }),
-        ),
-      ).toEqual([]);
-    },
-  );
 });

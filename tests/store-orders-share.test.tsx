@@ -132,10 +132,15 @@ afterEach(() => {
 });
 
 it.each([
-  storeOrderFixture({ status: "payment_pending", expires_at: null }),
-  storeOrderFixture({ status: "payment_review", expires_at: null }),
   storeOrderFixture({ status: "pending_delivery", expires_at: null }),
   storeOrderFixture({ status: "delivered", expires_at: null }),
+  storeOrderFixture({
+    status: "completed",
+    payment_status: "received",
+    payment_method: "cash",
+    payment_received_at: "2026-10-31T10:00:00Z",
+    expires_at: null,
+  }),
   storeOrderFixture({ status: "cancelled", expires_at: null }),
   adminDeliveredStoreOrderFixture(),
   csa,

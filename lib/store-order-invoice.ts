@@ -1,5 +1,5 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
-import type { StoreOrder, StorePaymentStatus } from "@/lib/types";
+import type { StorePaymentMethod, StorePaymentStatus } from "@/lib/types";
 
 // Single place to edit the seller block. Optional fields print only when set.
 export const storeOrderInvoiceSeller: {
@@ -37,8 +37,6 @@ const copy = {
       not_required: "Không cần thanh toán",
       unconfirmed: "Chưa xác nhận",
       received: "Đã nhận tiền",
-      refund_required: "Cần hoàn tiền",
-      refunded: "Đã hoàn tiền",
     },
   },
   en: {
@@ -68,14 +66,12 @@ const copy = {
       not_required: "No payment required",
       unconfirmed: "Unconfirmed",
       received: "Received",
-      refund_required: "Refund required",
-      refunded: "Refunded",
     },
   },
 } satisfies Record<
   AdminLocale,
   {
-    paymentMethods: Record<StoreOrder["payment_method"], string>;
+    paymentMethods: Record<StorePaymentMethod, string>;
     paymentStatuses: Record<StorePaymentStatus, string>;
   } & Record<string, unknown>
 >;

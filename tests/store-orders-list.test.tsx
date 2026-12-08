@@ -531,26 +531,25 @@ describe("Store order list", () => {
     expect(apiEnvelope).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps payment pending visible as a filter and as the order badge", async () => {
+  it("keeps delivered visible as a filter and as the order badge", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({
-      data: [storeOrderFixture({ status: "payment_pending" })],
+      data: [storeOrderFixture({ status: "delivered", expires_at: null })],
       meta: { page: 1, page_size: 20, total: 21 },
     });
     view();
     const statuses = screen.getByRole("radiogroup", { name: "Trạng thái" });
-    const pending = within(statuses).getByRole("radio", { name: "Chờ thanh toán" });
-    expect(pending).toBeVisible();
+    const delivered = within(statuses).getByRole("radio", { name: "Đã giao" });
+    expect(delivered).toBeVisible();
     expect(
-      await screen.findByText("Chờ thanh toán", {
+      await screen.findByText("Đã giao", {
         selector: ".store-order-status .mantine-Badge-label",
       }),
     ).toBeVisible();
-    expect(screen.queryByText("Chờ khách báo chuyển tiền")).not.toBeInTheDocument();
-    fireEvent.click(pending);
+    fireEvent.click(delivered);
     await waitFor(() => {
-      expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=payment_pending");
+      expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=delivered");
     });
-    expect(pending).toBeChecked();
+    expect(delivered).toBeChecked();
   });
 
   it("filters a complete all-orders snapshot locally without another loading state", async () => {
@@ -613,54 +612,38 @@ describe("Store order list", () => {
     expect(apiEnvelope).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps payment-status filters distinct while cancelled includes every refund claim", async () => {
+  it("keeps payment-status filters distinct from order states", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({
       data: [
         storeOrderFixture({
-          reference_code: "NEEDS-REFUND",
-          status: "cancelled",
-          payment_status: "refund_required",
-          refund_status: "pending",
+          reference_code: "UNPAID",
+          status: "delivered",
+          expires_at: null,
         }),
         storeOrderFixture({
           id: "other",
-          reference_code: "REFUNDED",
-          status: "cancelled",
-          payment_status: "refunded",
-          refund_status: "refunded",
-        }),
-        storeOrderFixture({
-          id: "claim",
-          reference_code: "UNVERIFIED-CLAIM",
-          status: "cancelled",
-          refund_status: "pending",
+          reference_code: "PAID",
+          status: "completed",
+          payment_status: "received",
+          payment_method: "cash",
+          expires_at: null,
         }),
       ],
-      meta: { page: 1, page_size: 20, total: 3 },
+      meta: { page: 1, page_size: 20, total: 2 },
     });
     view();
-    await screen.findByText("REFUNDED");
+    await screen.findByText("PAID");
     fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
     const money = screen.getByRole("combobox", { name: "Trạng thái tiền" });
     fireEvent.click(money);
-    expect(screen.getByRole("option", { name: "Đã nhận tiền, cần hoàn" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "Đã thu tiền" })).toBeVisible();
     fireEvent.keyDown(money, { key: "Escape" });
-    selectOption(money, "refund_required");
-    expect(screen.getByText("NEEDS-REFUND")).toBeVisible();
-    expect(screen.queryByText("REFUNDED")).not.toBeInTheDocument();
-    expect(screen.queryByText("UNVERIFIED-CLAIM")).not.toBeInTheDocument();
-    selectOption(money, "refunded");
-    expect(screen.getByText("REFUNDED")).toBeVisible();
-    expect(screen.queryByText("NEEDS-REFUND")).not.toBeInTheDocument();
-    selectOption(money, "");
-    fireEvent.click(
-      within(screen.getByRole("radiogroup", { name: "Trạng thái" })).getByRole("radio", {
-        name: "Đã hủy",
-      }),
-    );
-    expect(screen.getByText("REFUNDED")).toBeVisible();
-    expect(screen.getByText("NEEDS-REFUND")).toBeVisible();
-    expect(screen.getByText("UNVERIFIED-CLAIM")).toBeVisible();
+    selectOption(money, "unconfirmed");
+    expect(screen.getByText("UNPAID")).toBeVisible();
+    expect(screen.queryByText("PAID")).not.toBeInTheDocument();
+    selectOption(money, "received");
+    expect(screen.getByText("PAID")).toBeVisible();
+    expect(screen.queryByText("UNPAID")).not.toBeInTheDocument();
     expect(apiEnvelope).toHaveBeenCalledTimes(1);
   });
 
@@ -846,7 +829,6 @@ describe("Store order list", () => {
           subtotal_vnd: "0",
           shipping_fee_vnd: "0",
           total_vnd: "0",
-          payment: null,
         }),
       ],
       meta: { page: 1, page_size: 20, total: 2 },
@@ -856,11 +838,13 @@ describe("Store order list", () => {
     expect(await screen.findByText("NFV-STORE-001")).toBeVisible();
     expect(
       within(screen.getByRole("radiogroup", { name: "Trạng thái" })).getByRole("radio", {
-        name: "Chờ thanh toán",
+        name: "Hoàn thành",
       }),
     ).toBeVisible();
     expect(
-      screen.getAllByText("Chờ duyệt", { selector: ".store-order-status .mantine-Badge-label" }),
+      screen.getAllByText("Chờ xác nhận đơn", {
+        selector: ".store-order-status .mantine-Badge-label",
+      }),
     ).toHaveLength(2);
     expect(
       screen.queryByText("Chưa xác nhận tiền", {
@@ -895,42 +879,23 @@ describe("Store order list", () => {
     }
     expect(screen.getByRole("button", { name: "Tìm kiếm" })).toHaveClass("mantine-ActionIcon-root");
     expect(
-      screen.getAllByText("Chờ duyệt", { selector: ".store-order-status .mantine-Badge-label" })[0],
+      screen.getAllByText("Chờ xác nhận đơn", {
+        selector: ".store-order-status .mantine-Badge-label",
+      })[0],
     ).toBeVisible();
   });
 
-  it("shows cancelled plus a refund status without presenting the old checkout deadline as a refund deadline", async () => {
+  it("shows a cancelled order without presenting the old checkout deadline", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({
-      data: [
-        storeOrderFixture({
-          status: "cancelled",
-          payment_status: "refund_required",
-          refund_status: "pending",
-        }),
-        storeOrderFixture({
-          id: "99999999-9999-4999-8999-999999999999",
-          reference_code: "REFUNDED-ORDER",
-          status: "cancelled",
-          payment_status: "refunded",
-          refund_status: "refunded",
-        }),
-      ],
-      meta: { page: 1, page_size: 20, total: 2 },
+      data: [storeOrderFixture({ status: "cancelled" })],
+      meta: { page: 1, page_size: 20, total: 1 },
     });
     view();
-    const awaiting = await screen.findByRole("link", { name: /NFV-STORE-001/u });
-    const refunded = screen.getByRole("link", { name: /REFUNDED-ORDER/u });
-    expect(
-      within(awaiting.closest("tr")!).getByText("Chờ hoàn", { selector: ".mantine-Badge-label" }),
-    ).toBeVisible();
-    expect(
-      within(refunded.closest("tr")!).getByText("Đã hoàn", { selector: ".mantine-Badge-label" }),
-    ).toBeVisible();
-    for (const row of [awaiting.closest("tr")!, refunded.closest("tr")!]) {
-      expect(row.querySelectorAll(".mantine-Badge-root")).toHaveLength(2);
-      expect(within(row).getByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
-      expect(within(row).queryByText(/Hạn xử lý:/u)).not.toBeInTheDocument();
-    }
+    const cancelled = await screen.findByRole("link", { name: /NFV-STORE-001/u });
+    const row = cancelled.closest("tr")!;
+    expect(row.querySelectorAll(".mantine-Badge-root")).toHaveLength(1);
+    expect(within(row).getByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
+    expect(within(row).queryByText(/Hạn xử lý:/u)).not.toBeInTheDocument();
   });
 
   it.each(["0901234567", "090", "4567"])("sends phone search %s unchanged", async (search) => {
@@ -967,7 +932,7 @@ describe("Store order list", () => {
     await waitFor(() => expect(filters).toBeEnabled());
     fireEvent.click(filters);
     expect(screen.getByRole("combobox", { name: "Trạng thái tiền" })).toBeEnabled();
-    selectOption(screen.getByRole("combobox", { name: "Trạng thái tiền" }), "refund_required");
+    selectOption(screen.getByRole("combobox", { name: "Trạng thái tiền" }), "unconfirmed");
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Sắp xếp" })).toBeEnabled());
     selectOption(screen.getByRole("combobox", { name: "Sắp xếp" }), "total_desc");
 
@@ -975,7 +940,7 @@ describe("Store order list", () => {
       const path = vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0] as string;
       expect(path).toContain("page=1&page_size=20&search=Nguy%E1%BB%85n+An");
       expect(path).toContain("status=cancelled");
-      expect(path).toContain("payment_status=refund_required");
+      expect(path).toContain("payment_status=unconfirmed");
       expect(path).toContain("sort=total_desc");
     });
 
@@ -1177,30 +1142,19 @@ it.each([
   },
 );
 
-it("keeps six order states and shows an unverified refund claim alongside cancelled", async () => {
+it("shows the five order states as filters", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({
-    data: [
-      storeOrderFixture({
-        workflow_version: 2,
-        status: "cancelled",
-        payment_status: "unconfirmed",
-        refund_status: "pending",
-      }),
-    ],
+    data: [storeOrderFixture({ status: "cancelled" })],
     meta: { page: 1, page_size: 20, total: 21 },
   });
   view();
-  const link = await screen.findByRole("link", { name: /NFV-STORE-001/u });
-  const row = within(link.closest("tr")!);
-  expect(row.getByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
-  expect(row.getByText("Chờ đối soát", { selector: ".mantine-Badge-label" })).toBeVisible();
+  await screen.findByRole("link", { name: /NFV-STORE-001/u });
   const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-  expect(tabs.getAllByRole("radio")).toHaveLength(7);
-  fireEvent.click(tabs.getByRole("radio", { name: "Chờ xác nhận thanh toán" }));
+  expect(tabs.getAllByRole("radio")).toHaveLength(6);
+  fireEvent.click(tabs.getByRole("radio", { name: "Hoàn thành" }));
   await waitFor(() =>
-    expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=payment_review"),
+    expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=completed"),
   );
-  expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).not.toContain("refund_status");
 });
 
 it("reconciles a mounted page at the backend deadline without inventing a local cancelled state", async () => {
@@ -1210,8 +1164,6 @@ it("reconciles a mounted page at the backend deadline without inventing a local 
       .mockResolvedValueOnce({
         data: [
           storeOrderFixture({
-            workflow_version: 2,
-            status: "payment_review",
             server_time: "2026-11-20T09:00:00Z",
             expires_at: "2026-11-20T09:00:01Z",
           }),
@@ -1219,22 +1171,19 @@ it("reconciles a mounted page at the backend deadline without inventing a local 
         meta: { page: 1, page_size: 20, total: 1 },
       })
       .mockResolvedValueOnce({
-        data: [
-          storeOrderFixture({ workflow_version: 2, status: "cancelled", refund_status: "pending" }),
-        ],
+        data: [storeOrderFixture({ status: "cancelled" })],
         meta: { page: 1, page_size: 20, total: 1 },
       });
     view();
     await act(async () => {});
     expect(
-      screen.getByText("Chờ xác nhận thanh toán", { selector: ".mantine-Badge-label" }),
+      screen.getByText("Chờ xác nhận đơn", { selector: ".mantine-Badge-label" }),
     ).toBeVisible();
     await act(async () => {
       vi.advanceTimersByTime(1000);
     });
     expect(apiEnvelope).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
-    expect(screen.getByText("Chờ đối soát", { selector: ".mantine-Badge-label" })).toBeVisible();
   } finally {
     vi.useRealTimers();
   }
@@ -1247,8 +1196,6 @@ it("refreshes filtered counts when a known cached pending order expires off the 
       .mockResolvedValueOnce({
         data: [
           storeOrderFixture({
-            workflow_version: 2,
-            status: "payment_pending",
             server_time: "2026-11-20T09:00:00Z",
             expires_at: "2026-11-20T09:00:01Z",
           }),
@@ -1258,7 +1205,6 @@ it("refreshes filtered counts when a known cached pending order expires off the 
       .mockResolvedValueOnce({
         data: [
           storeOrderFixture({
-            workflow_version: 2,
             status: "cancelled",
             expires_at: "2026-11-20T09:00:01Z",
           }),

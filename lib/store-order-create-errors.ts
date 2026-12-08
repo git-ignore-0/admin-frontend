@@ -91,7 +91,6 @@ export function storeOrderCreateErrors(
     deliveredAt: hasIssue(fields.delivered_at) || problem?.message === "store_delivered_at_invalid",
     date: hasIssue(fields.delivery_date) || problem?.message === "store_delivery_date_invalid",
     note: hasIssue(fields.admin_note),
-    zeroTotal: problem?.message === "store_payment_pending_requires_total",
     shipping: hasIssue(fields.shipping_fee_vnd) ? price : undefined,
     products: hasIssue(fields.lines),
   };
@@ -142,7 +141,6 @@ export function keepUnchangedOrderErrors(
   )
     errors.deliveredAt = false;
   if (draft.adminNote !== submitted.adminNote) errors.note = false;
-  if (changedStatus || draft.shippingFee !== submitted.shippingFee) errors.zeroTotal = false;
   if (changedStatus || draft.shippingFee !== submitted.shippingFee) errors.shipping = undefined;
   if (draft.lines.length !== submitted.lines.length) errors.products = false;
   return errors;

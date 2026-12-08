@@ -56,9 +56,7 @@ beforeEach(() => {
 
 function adminOrder(overrides: Partial<StoreOrder> = {}): StoreOrder {
   const row = storeOrderFixture({
-    workflow_version: 2,
     status: "pending_delivery",
-    payment_status: "received",
     created_by_admin: true,
     creation: { origin: "admin", actor_id: null, initial_status: "pending_delivery" },
     approved_at: "2026-10-27T09:00:00Z",
