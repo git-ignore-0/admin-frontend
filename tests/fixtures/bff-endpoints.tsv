@@ -75,7 +75,6 @@ admin/store-orders/{order}/refund	POST	no
 admin/store-orders/{order}/deliver	POST	no
 admin/store-orders/{order}/restock	POST	no
 admin/store-orders/{order}/delete	POST	no
-admin/dashboard	GET	no
 admin/site-settings	GET,PATCH	no
 admin/membership-payment-settings	GET,PATCH	no
 admin/membership-banks	GET	no

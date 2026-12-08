@@ -297,11 +297,11 @@ describe("admin requests scoped to the rendered session", () => {
     const oldState = "a".repeat(43);
     const nextState = "b".repeat(43);
     await request(browser, () =>
-      writeOAuthFlow({ returnTo: "/dashboard", verifier: "fixture", state: oldState }),
+      writeOAuthFlow({ returnTo: "/store-orders", verifier: "fixture", state: oldState }),
     );
     const b = await signIn(browser, "B");
     await request(browser, () =>
-      writeOAuthFlow({ returnTo: "/dashboard", verifier: "fixture", state: nextState }),
+      writeOAuthFlow({ returnTo: "/store-orders", verifier: "fixture", state: nextState }),
     );
     const upstream = vi.fn();
     vi.stubGlobal("fetch", upstream);
@@ -319,7 +319,10 @@ describe("admin requests scoped to the rendered session", () => {
     expect(browser.has(`nfv_admin_oauth_flow_${nextState}`)).toBe(true);
   });
 
-  it("redirects browser navigation to Core authorization and back to the requested admin page", async () => {
+  it.each([
+    ["/store-orders", ""],
+    ["/users", "?returnTo=%2Fusers"],
+  ])("redirects through Core authorization and returns to %s", async (returnTo, query) => {
     const browser: Jar = new Map();
     const user = session("A").user;
     const upstream = vi
@@ -336,7 +339,7 @@ describe("admin requests scoped to the rendered session", () => {
     vi.stubGlobal("fetch", upstream);
 
     const authorize = await request(browser, () =>
-      login(new NextRequest(`${base}/api/auth/login?returnTo=%2Fusers`)),
+      login(new NextRequest(`${base}/api/auth/login${query}`)),
     );
     expect(authorize.status).toBe(307);
     const destination = new URL(authorize.headers.get("location")!);
@@ -358,7 +361,7 @@ describe("admin requests scoped to the rendered session", () => {
       createHash("sha256").update(tokenForm.get("code_verifier")!).digest("base64url"),
     );
     expect(signedIn.status).toBe(307);
-    expect(signedIn.headers.get("location")).toBe(`${base}/users`);
+    expect(signedIn.headers.get("location")).toBe(`${base}${returnTo}`);
     expect((await request(browser, readSession))?.accessToken).toBe("issued-access");
   });
 

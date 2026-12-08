@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { getAdminLocale } from "@/lib/admin-locale";
+import { ADMIN_HOME_PATH } from "@/lib/admin-navigation";
 import { readSession } from "@/lib/session";
 
 export async function generateMetadata() {
@@ -17,7 +18,7 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ error?: string }>;
 }) {
-  if (await readSession()) redirect("/dashboard");
+  if (await readSession()) redirect(ADMIN_HOME_PATH);
   const t = adminDictionaries[await getAdminLocale()];
   const { error } = await searchParams;
   return (

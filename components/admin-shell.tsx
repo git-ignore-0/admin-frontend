@@ -48,6 +48,7 @@ import {
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { clearAdminNotifications } from "@/components/toast-provider";
 import {
+  ADMIN_HOME_PATH,
   activeAdminSection,
   adminNavigation,
   type AdminNavigationItem,
@@ -100,7 +101,7 @@ function Brand({ compact = false, onNavigate }: { compact?: boolean; onNavigate?
   return (
     <Box
       component={AdminNavigationLink}
-      href="/dashboard"
+      href={ADMIN_HOME_PATH}
       onNavigate={onNavigate}
       aria-label="NFV Admin"
       style={{ textDecoration: "none", color: "inherit" }}

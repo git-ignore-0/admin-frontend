@@ -1,8 +1,10 @@
 import type { IconName } from "@/components/admin-icon";
 import type { AdminDictionary } from "@/lib/admin-i18n";
 
+export const ADMIN_HOME_PATH = "/store-orders";
+
 export type AdminNavigationSectionKey =
-  "overview" | "store" | "csa" | "farms" | "promotions" | "community" | "website" | "settings";
+  "store" | "csa" | "farms" | "promotions" | "community" | "website" | "settings";
 type ChildScreenLabels = { new?: string; record: string; edit?: string };
 export type AdminNavigationItem = {
   href: string;
@@ -48,18 +50,12 @@ export function activeAdminSection(pathname: string, sections: readonly AdminNav
 export function adminNavigation(t: AdminDictionary): readonly AdminNavigationSection[] {
   return [
     {
-      key: "overview",
-      label: t.common.overviewGroup,
-      icon: "dashboard",
-      items: [{ href: "/dashboard", label: t.common.dashboard, icon: "dashboard" }],
-    },
-    {
       key: "store",
       label: t.common.storeCatalog,
       icon: "store",
       items: [
         {
-          href: "/store-orders",
+          href: ADMIN_HOME_PATH,
           label: t.common.storeOrders,
           icon: "orders",
           childScreens: { new: t.breadcrumb.createStoreOrder, record: t.breadcrumb.orderDetails },

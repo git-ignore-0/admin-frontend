@@ -15,7 +15,7 @@ import { adminDictionaries } from "@/lib/admin-i18n";
 import { ADMIN_SESSION_CHANGED_EVENT, api, apiFile } from "@/lib/client-api";
 
 const navigation = vi.hoisted(() => ({
-  pathname: "/dashboard",
+  pathname: "/store-orders",
   search: "",
   router: {
     push: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock("next/navigation", () => ({
 afterEach(() => {
   cleanup();
   delete document.documentElement.dataset.adminPageSession;
-  navigation.pathname = "/dashboard";
+  navigation.pathname = "/store-orders";
   navigation.search = "";
   window.history.replaceState(null, "", "/");
   window.ResizeObserver = originalResizeObserver;
@@ -51,7 +51,7 @@ beforeEach(() => {
 });
 
 function renderShell(
-  pathname = "/dashboard",
+  pathname = "/store-orders",
   locale: "en" | "vi" = "en",
   user: React.ComponentProps<typeof AdminShell>["user"] = {
     email: "admin@example.com",
@@ -69,7 +69,7 @@ function renderShell(
   );
 }
 
-function renderNavigableShell(initialPath = "/dashboard", initialContent?: ReactNode) {
+function renderNavigableShell(initialPath = "/store-orders", initialContent?: ReactNode) {
   const requests = new Map<string, { promise: Promise<void>; resolve: () => void }>();
   window.history.replaceState(null, "", initialPath);
   let restoreRoute: (href: string) => void;
@@ -238,7 +238,7 @@ describe("admin account identity", () => {
   });
 
   it("displays the login phone when the account has no email", () => {
-    renderShell("/dashboard", "en", {
+    renderShell("/store-orders", "en", {
       name: "Nguyễn An",
       email: null,
       login_phone_number: "+84912345678",
@@ -251,7 +251,7 @@ describe("admin account identity", () => {
   });
 
   it("prefers email when the account also has a login phone", () => {
-    renderShell("/dashboard", "en", {
+    renderShell("/store-orders", "en", {
       name: "Nguyễn An",
       email: "admin@example.com",
       login_phone_number: "+84912345678",
@@ -265,7 +265,7 @@ describe("admin account identity", () => {
   });
 
   it("renders only the name when neither identifier is present", () => {
-    renderShell("/dashboard", "en", {
+    renderShell("/store-orders", "en", {
       name: "Nguyễn An",
       email: null,
       login_phone_number: null,
@@ -278,7 +278,7 @@ describe("admin account identity", () => {
   });
 
   it("keeps a label when the account has no display details", () => {
-    renderShell("/dashboard", "en", {
+    renderShell("/store-orders", "en", {
       name: "",
       email: null,
       login_phone_number: null,
@@ -321,7 +321,10 @@ describe("admin header breadcrumbs", () => {
     expect(title).toHaveClass(headerClasses.breadcrumbRoot);
     expect(within(trail).queryByRole("link")).not.toBeInTheDocument();
     expect(header).not.toHaveTextContent("NFV Admin");
-    expect(screen.getByRole("link", { name: "NFV Admin" })).toHaveAttribute("href", "/dashboard");
+    expect(screen.getByRole("link", { name: "NFV Admin" })).toHaveAttribute(
+      "href",
+      "/store-orders",
+    );
   });
 
   it("provides a real parent link and localized context on direct child entry", () => {
@@ -525,35 +528,35 @@ describe("admin sidebar navigation", () => {
     const { commit } = renderNavigableShell();
     const header = within(screen.getByRole("banner"));
     const sidebar = within(screen.getByRole("navigation", { name: "Administration" }));
-    const overview = sidebar.getByRole("link", { name: "Overview" });
-    const users = sidebar.getByRole("link", { name: "Users" });
     const orders = sidebar.getByRole("link", { name: "Orders" });
+    const users = sidebar.getByRole("link", { name: "Users" });
+    const products = sidebar.getByRole("link", { name: "Products" });
     clickModified(users, { ctrlKey: true });
     expect(navigation.router.push).not.toHaveBeenCalled();
     expect(header.queryByText("Opening page…")).not.toBeInTheDocument();
 
     await clickRoute(users);
     expect(header.getByRole("status")).toHaveTextContent("Opening page…");
-    expect(overview).toHaveAttribute("aria-current", "page");
+    expect(orders).toHaveAttribute("aria-current", "page");
     expect(users).not.toHaveAttribute("aria-current");
-    expect(screen.getByText("Content at /dashboard")).toBeVisible();
+    expect(screen.getByText("Content at /store-orders")).toBeVisible();
 
-    await clickRoute(orders);
+    await clickRoute(products);
     expect(navigation.router.push.mock.calls.map(([href]) => href)).toEqual([
       "/users",
-      "/store-orders",
+      "/store-catalog/products",
     ]);
-    await commit("/store-orders");
+    await commit("/store-catalog/products");
     expect(header.queryByText("Opening page…")).not.toBeInTheDocument();
-    expect(header.getByText("Orders")).toHaveAttribute("aria-current", "page");
-    expect(orders).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByText("Content at /dashboard")).not.toBeInTheDocument();
+    expect(header.getByText("Products")).toHaveAttribute("aria-current", "page");
+    expect(products).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText("Content at /store-orders")).not.toBeInTheDocument();
     await commit("/users");
-    expect(orders).toHaveAttribute("aria-current", "page");
+    expect(products).toHaveAttribute("aria-current", "page");
   });
 
   it("keeps feedback in the header when the collapsed menu closes", async () => {
-    const { commit } = renderNavigableShell();
+    const { commit } = renderNavigableShell("/users");
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     fireEvent.click(screen.getByRole("button", { name: "Store" }));
     await clickRoute(screen.getByRole("menuitem", { name: "Orders" }));
@@ -568,13 +571,13 @@ describe("admin sidebar navigation", () => {
   it("drops pending feedback when a history restoration supersedes the transition", async () => {
     const { commit, restore } = renderNavigableShell("/users");
     const header = within(screen.getByRole("banner"));
-    await clickRoute(screen.getByRole("link", { name: "Orders" }));
+    await clickRoute(screen.getByRole("link", { name: "Products" }));
     expect(header.getByRole("status")).toHaveTextContent("Opening page…");
-    await restore("/dashboard");
+    await restore("/store-orders");
     expect(header.queryByText("Opening page…")).not.toBeInTheDocument();
-    expect(header.getByText("Overview")).toHaveAttribute("aria-current", "page");
-    await commit("/store-orders");
-    expect(screen.queryByText("Content at /store-orders")).not.toBeInTheDocument();
+    expect(header.getByText("Orders")).toHaveAttribute("aria-current", "page");
+    await commit("/store-catalog/products");
+    expect(screen.queryByText("Content at /store-catalog/products")).not.toBeInTheDocument();
   });
 
   it("lets a click on the current route supersede a pending destination through native Link", async () => {
@@ -583,15 +586,15 @@ describe("admin sidebar navigation", () => {
     await clickRoute(sidebar.getByRole("link", { name: "Users" }));
     expect(screen.getByText("Opening page…")).toBeInTheDocument();
 
-    const overview = sidebar.getByRole("link", { name: "Overview" });
-    await clickRoute(overview);
+    const orders = sidebar.getByRole("link", { name: "Orders" });
+    await clickRoute(orders);
     expect(navigation.router.push.mock.calls.map(([href]) => href)).toEqual([
       "/users",
-      "/dashboard",
+      "/store-orders",
     ]);
     expect(screen.queryByText("Opening page…")).not.toBeInTheDocument();
     await commit("/users");
-    expect(overview).toHaveAttribute("aria-current", "page");
+    expect(orders).toHaveAttribute("aria-current", "page");
   });
 
   it("uses the same transition for a parent breadcrumb and removes feedback on session invalidation", async () => {
@@ -614,7 +617,6 @@ describe("admin sidebar navigation", () => {
     const sections = adminNavigation(adminDictionaries.en);
     const routes = sections.flatMap((section) => section.items.map((item) => item.href));
     expect(routes).toEqual([
-      "/dashboard",
       "/store-orders",
       "/store-catalog/products",
       "/store-catalog/categories",
@@ -642,7 +644,6 @@ describe("admin sidebar navigation", () => {
       sections.find((section) => section.key === "farms")?.items.map((item) => item.label),
     ).toEqual(["Farm list", "Stock", "Supply requests"]);
     expect(sections.map((section) => section.key)).toEqual([
-      "overview",
       "store",
       "farms",
       "csa",
@@ -684,7 +685,7 @@ describe("admin sidebar navigation", () => {
     expect(screen.queryByRole("button", { name: "CSA" })).toBeNull();
   });
   it("localizes payment settings", () => {
-    renderShell("/dashboard", "vi");
+    renderShell("/store-orders", "vi");
     expect(screen.getByRole("link", { name: "Cài đặt thanh toán" })).toHaveAttribute(
       "href",
       "/membership-payment-settings",

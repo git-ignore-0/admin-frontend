@@ -26,19 +26,19 @@ function renderControl(children: React.ReactNode) {
 describe("Mantine control compatibility", () => {
   it("re-exports the shared Icon and preserves its Tabler rendering contract", () => {
     expect(LegacyIcon).toBe(Icon);
-    const name: IconName = "dashboard";
+    const name: IconName = "users";
     const { container } = renderControl(
       <>
         <Icon name={name} />
         <LegacyIcon name="store" size={16} />
       </>,
     );
-    const [dashboard, store] = container.querySelectorAll("svg");
-    expect(dashboard).toHaveClass("tabler-icon-layout-dashboard");
-    expect(dashboard).toHaveAttribute("width", "18");
+    const [users, store] = container.querySelectorAll("svg");
+    expect(users).toHaveClass("tabler-icon-users");
+    expect(users).toHaveAttribute("width", "18");
     expect(store).toHaveClass("tabler-icon-shopping-bag");
     expect(store).toHaveAttribute("width", "16");
-    for (const icon of [dashboard, store]) {
+    for (const icon of [users, store]) {
       expect(icon).toHaveAttribute("stroke-width", "1.7");
       expect(icon).toHaveAttribute("aria-hidden", "true");
       expect(icon).toHaveStyle({ flexShrink: "0" });

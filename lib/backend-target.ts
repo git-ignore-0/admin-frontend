@@ -225,7 +225,6 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
   }
   if (extra !== undefined) return false;
 
-  if (["dashboard"].includes(resource) && id === undefined) return READ.has(normalizedMethod);
   if (resource === "site-settings" && id === undefined)
     return new Set(["GET", "PATCH"]).has(normalizedMethod);
   if (resource === "membership-payment-settings" && id === undefined)

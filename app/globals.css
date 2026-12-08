@@ -512,33 +512,6 @@
 .nfv-field-error {
   color: var(--danger);
 }
-.stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-.stat {
-  min-width: 0;
-  padding: 20px;
-}
-.stat + .stat {
-  border-left: 1px solid var(--border);
-}
-.stat strong {
-  display: block;
-  color: var(--text);
-  font-size: 1.8rem;
-  font-weight: 650;
-  line-height: 1.2;
-}
-.stat span {
-  display: block;
-  margin-top: 4px;
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
 .panel {
   margin-top: 20px;
   padding: 22px;
@@ -563,23 +536,6 @@
 }
 .empty p:first-child {
   margin-top: 0;
-}
-.activity {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.activity li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
-}
-.activity time {
-  color: var(--text-muted);
-  font-size: 0.82rem;
-  white-space: nowrap;
 }
 .form-grid {
   display: grid;
@@ -1606,7 +1562,6 @@
   color: var(--danger);
 }
 @media (max-width: 820px) {
-  .stats,
   .form-grid,
   .link-row,
   .detail-grid,
@@ -1683,11 +1638,6 @@
 
   .redemption-actions {
     justify-content: flex-start;
-  }
-
-  .stat + .stat {
-    border-top: 1px solid var(--border);
-    border-left: 0;
   }
 
   .field.full {
@@ -1844,15 +1794,6 @@
   .brand-seed {
     width: 30px;
     height: 30px;
-  }
-
-  .activity li {
-    grid-template-columns: 1fr;
-    gap: 4px;
-  }
-
-  .activity time {
-    white-space: normal;
   }
 
   .form-actions {

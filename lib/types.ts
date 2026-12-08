@@ -1,18 +1,6 @@
 import type { CommerceSaleMode } from "@/lib/commerce-quantity";
 export type Locale = "vi" | "en";
 
-export type Dashboard = {
-  upcoming: number;
-  drafts: number;
-  incomplete_translations: number;
-  recent_activity: Array<{
-    action: string;
-    entity_type: string;
-    entity_id: string;
-    created_at: string;
-  }>;
-};
-
 export type PaginationMeta = { page: number; page_size: number; total: number };
 
 export type StoreTranslation = { locale: "vi" | "en"; name: string; description: string };

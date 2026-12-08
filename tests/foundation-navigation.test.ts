@@ -45,7 +45,6 @@ describe("foundation breadcrumbs", () => {
   }
 
   it.each([
-    ["/dashboard", "Overview"],
     ["/users", "Users"],
     ["/store-catalog", "Products"],
     ["/membership-catalog", "CSA packages"],
