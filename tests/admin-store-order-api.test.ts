@@ -23,7 +23,7 @@ const farm = "55555555-5555-4555-8555-555555555555";
 const placedAt = "2026-11-25T09:00:00+07:00";
 const input = {
   kind: "recorded",
-  initial_status: "pending_delivery",
+  initial_status: "preparing",
   buyer_user_id: buyer,
   placed_at: placedAt,
   delivery_date: "2026-11-28",
@@ -46,7 +46,7 @@ const line = {
   suggested_farm_id: farm,
 };
 const quote = {
-  initial_status: "pending_delivery",
+  initial_status: "preparing",
   placed_at: "2026-11-25T09:00:00+07:00",
   delivered_at: null,
   delivery_date: "2026-11-28",

@@ -360,13 +360,13 @@ it("marks rejected replacements and clears the error when the same value is ente
 });
 
 it("shows the typed amounts and the expected payment of each starting status", () => {
-  const view = render(<EditableOrder key="waiting" status="pending_delivery" />);
+  const view = render(<EditableOrder key="waiting" status="preparing" />);
   const row = screen.getByRole("listitem", { name: "Tomato" });
   expect(within(row).getByText("TOMATO · 1.5 kg")).toBeVisible();
   expect(within(row).queryByText("Line total")).not.toBeInTheDocument();
   const payment = screen.getByRole("region", { name: "Payment" });
   expect(within(payment).getByText("Amount due")).toBeVisible();
-  expect(within(payment).getByText("Pending delivery")).toBeVisible();
+  expect(within(payment).getByText("Preparing")).toBeVisible();
   expect(within(payment).getByText("Not yet paid")).toBeVisible();
   expect(within(payment).getByText(formatStoreMoney("610", "en"))).toBeVisible();
 
@@ -374,7 +374,7 @@ it("shows the typed amounts and the expected payment of each starting status", (
   const delivered = screen.getByRole("region", { name: "Payment" });
   expect(within(delivered).getByText("Total to record")).toBeVisible();
   expect(within(delivered).queryByText("Amount due")).not.toBeInTheDocument();
-  expect(within(delivered).getByText("Delivered")).toBeVisible();
+  expect(within(delivered).getByText("Delivered · Awaiting payment")).toBeVisible();
   expect(within(delivered).getByText("Not yet paid")).toBeVisible();
   expect(within(delivered).getByText(formatStoreMoney("610", "en"))).toBeVisible();
   fireEvent.change(screen.getByRole("textbox", { name: "Unit price (VND) · Tomato" }), {
@@ -391,7 +391,7 @@ it("shows the typed amounts and the expected payment of each starting status", (
 
 it("lets a waiting order choose a Farm from the Backend's proposal and never asks a delivered order", () => {
   const view = render(
-    <EditableOrder status="pending_delivery" suggestionQuote={suggestion} farmId={farmA} />,
+    <EditableOrder status="preparing" suggestionQuote={suggestion} farmId={farmA} />,
   );
   const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
   expect(farm).toHaveValue("Farm A · 20 left");
@@ -410,12 +410,12 @@ it("lets a waiting order choose a Farm from the Backend's proposal and never ask
 });
 
 it("waits for the Backend's Farms and says when no Farm has stock", () => {
-  const view = render(<EditableOrder status="pending_delivery" />);
+  const view = render(<EditableOrder status="preparing" />);
   expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toBeDisabled();
   const empty = {
     lines: [{ ...suggestion.lines[0], farms: [], suggested_farm_id: null }],
   } as unknown as StoreOrderQuote;
-  view.rerender(<EditableOrder status="pending_delivery" suggestionQuote={empty} />);
+  view.rerender(<EditableOrder status="preparing" suggestionQuote={empty} />);
   const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
   expect(farm).toHaveAccessibleDescription("No Farm has stock for this product.");
   // The note sits under the field, so the field stays level with quantity and price.
@@ -424,16 +424,14 @@ it("waits for the Backend's Farms and says when no Farm has stock", () => {
 });
 
 it("blocks a discontinued product on a waiting order immediately", () => {
-  render(
-    <EditableOrder status="pending_delivery" lineProduct={{ ...product, status: "discontinued" }} />,
-  );
+  render(<EditableOrder status="preparing" lineProduct={{ ...product, status: "discontinued" }} />);
   expect(
     within(screen.getByRole("listitem", { name: "Tomato" })).getByRole("alert"),
   ).toHaveTextContent("This product cannot be used for the selected status.");
 });
 
 it("shows the suggested delivery fee in Vietnamese", () => {
-  render(<EditableOrder status="pending_delivery" locale="vi" />);
+  render(<EditableOrder status="preparing" locale="vi" />);
   const payment = within(screen.getByRole("region", { name: "Thanh toán" }));
   expect(payment.getByText("Chưa thu tiền")).toBeVisible();
   expect(payment.getByText("610 ₫")).toBeVisible();
@@ -486,8 +484,8 @@ it("associates backend errors with the affected controls and product row", () =>
 it("shows a free order as needing no payment", () => {
   render(
     <AdminI18nProvider initialLocale="en">
-      <StoreOrderAmounts status="pending_delivery" subtotal="0" shipping="0" total="0" />
-      <StoreOrderProspectiveStatus status="pending_delivery" total="0" />
+      <StoreOrderAmounts status="preparing" subtotal="0" shipping="0" total="0" />
+      <StoreOrderProspectiveStatus status="preparing" total="0" />
     </AdminI18nProvider>,
   );
   expect(screen.getByText("Listed product value")).toBeVisible();

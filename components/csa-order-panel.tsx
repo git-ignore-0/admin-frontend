@@ -31,7 +31,6 @@ export function CSAOrderPanel({
   const { round, selection } = order.csa;
   const canReopen =
     order.status === "pending_review" &&
-    !order.approved_at &&
     ["locked", "confirmed", "reselecting"].includes(selection.state);
 
   return (

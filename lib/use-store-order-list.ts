@@ -10,8 +10,6 @@ import {
   listStoreOrders,
   storeOrderListRevisionKey,
   storeOrderStatusQuery,
-  storeOrderHasDeadline,
-  storeDeadlineRemainingMs,
   type StoreOrderCreatedBy,
   type StoreOrderDisplayStatus,
 } from "@/lib/store-orders";
@@ -60,7 +58,6 @@ export function useStoreOrderList({
   const [failure, setFailure] = useState<{ key?: string; message: string } | null>(null);
   const [refreshKey, setRefreshKey] = useState<string | null>(null);
   const requestId = useRef(0);
-  const expiredReloads = useRef(new Set<string>());
   const denied = failure !== null && failure.key === undefined;
   const key = JSON.stringify([
     revision,
@@ -83,17 +80,14 @@ export function useStoreOrderList({
     if (!retire) return;
     setCache(new Map());
     setRefreshKey(null);
-    expiredReloads.current.clear();
   }, [retire]);
   useEffect(() => {
     setCache((previous) => (previous.size ? new Map() : previous));
-    expiredReloads.current.clear();
   }, [revision]);
   const retireAccess = useCallback((message: string) => {
     requestId.current += 1;
     setCache(new Map());
     setRefreshKey(null);
-    expiredReloads.current.clear();
     setFailure({ message });
   }, []);
   const failedCurrentPage = failure?.key === key;
@@ -116,7 +110,7 @@ export function useStoreOrderList({
       (order) =>
         (!filter.status || order.status === filter.status) &&
         (!paymentStatus || order.payment_status === paymentStatus) &&
-        (!createdBy || order.created_by_admin === (createdBy === "admin")),
+        (!createdBy || (order.source === "admin") === (createdBy === "admin")),
     );
     const pageSize = all.meta.page_size;
     return {
@@ -225,42 +219,6 @@ export function useStoreOrderList({
     if (!denied) setFailure(null);
     setRefreshKey(key);
   }, [denied, enabled, isCurrentLocation, isSessionCurrent, key, payload]);
-  useEffect(() => {
-    if (!enabled) return;
-    const now = performance.now();
-    // Cached waiting orders may expire into the currently empty cancelled tab.
-    // Observe every known page, not only its visible filtered projection.
-    const due = [...cache.values()]
-      .filter((cached) => cached.userId === userId)
-      .flatMap((cached) =>
-        cached.data
-          .filter(
-            (order) =>
-              storeOrderHasDeadline(order) &&
-              !expiredReloads.current.has(`${order.id}:${order.expires_at}`),
-          )
-          .map((order) => ({
-            order,
-            delay: storeDeadlineRemainingMs(order, cached.receivedAt, now),
-          }))
-          .filter(
-            (item): item is { order: StoreOrder; delay: number } =>
-              item.delay !== null && Number.isFinite(item.delay),
-          ),
-      );
-    if (!due.length) return;
-    const first = Math.min(...due.map((item) => item.delay));
-    const timer = window.setTimeout(() => {
-      for (const item of due) {
-        if (item.delay <= first)
-          expiredReloads.current.add(`${item.order.id}:${item.order.expires_at}`);
-      }
-      // Refresh authoritative states and counts; never mark an order cancelled locally.
-      reload();
-    }, first);
-    return () => window.clearTimeout(timer);
-  }, [cache, enabled, reload, userId]);
-
   const error = denied || failure?.key === key ? (failure?.message ?? "") : "";
   return {
     items: !enabled || denied ? null : (payload?.data ?? null),

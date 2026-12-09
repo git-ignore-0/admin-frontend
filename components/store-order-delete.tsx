@@ -35,7 +35,7 @@ import type { StoreOrder } from "@/lib/types";
 export function storeOrderDeleteReturns(order: StoreOrder) {
   if (order.status === "cancelled") return [];
   return (order.allocations ?? []).flatMap((row) => {
-    const quantity = row.quantity - row.restocked_quantity;
+    const quantity = row.quantity;
     const line = order.lines.find((item) => item.id === row.line_id);
     return quantity > 0 && line ? [{ row, line, quantity }] : [];
   });
@@ -133,7 +133,7 @@ export function StoreOrderDelete({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
 
-  if (!order.created_by_admin) return null;
+  if (order.source !== "admin") return null;
 
   const returns = storeOrderDeleteReturns(order).map(({ row, line, quantity }) => {
     const amount = formatCommerceQuantity(quantity, line.sale_mode, locale);

@@ -45,7 +45,6 @@ import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import {
   duplicateStoreOrderHref,
   formatStoreMoney,
-  storeOrderHasDeadline,
   formatStoreDeliveryDate,
   readStoreOrderListContext,
   storeDeliveryDate,
@@ -301,9 +300,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                       </Text>
                     </Stack>
                   </Table.Td>
-                  <Table.Td style={{ whiteSpace: "nowrap" }}>
-                    {item.created_by_admin ? c.createdByAdmin : c.createdByCustomer}
-                  </Table.Td>
+                  <Table.Td style={{ whiteSpace: "nowrap" }}>{c.sources[item.source]}</Table.Td>
                   <Table.Td style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
                     {deliveryDate && formattedDeliveryDate !== "—" ? (
                       <time dateTime={deliveryDate}>{formattedDeliveryDate}</time>
@@ -317,14 +314,6 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                   <Table.Td>
                     <Stack gap={4} align="flex-start">
                       <StoreOrderStatusBadge order={item} />
-                      {storeOrderHasDeadline(item) ? (
-                        <Text size="sm" c="dimmed">
-                          {c.deadline}:{" "}
-                          <time dateTime={item.expires_at ?? undefined}>
-                            {formatAdminDateTime(item.expires_at)}
-                          </time>
-                        </Text>
-                      ) : null}
                     </Stack>
                   </Table.Td>
                   <Table.Td>

@@ -86,9 +86,6 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
   const { locale } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const covered = quotaCovered(order);
-  const voucherCode = order.coupon?.code;
-  const discount = order.discount_amount_vnd ?? "0";
-  const hasVoucher = Boolean(voucherCode) || BigInt(discount) > 0n;
   const shippingBenefit =
     order.shipping_discount_reason === "csa_companion_delivery" && order.shipping_benefit;
 
@@ -103,15 +100,6 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
         </PaymentRow>
         {BigInt(covered) > 0n && (
           <PaymentRow label={c.quotaCovered}>−{formatStoreMoney(covered, locale)}</PaymentRow>
-        )}
-        {hasVoucher && (
-          <>
-            <PaymentRow label={c.cashSubtotalBeforeDiscount}>
-              {formatStoreMoney(order.subtotal_vnd, locale)}
-            </PaymentRow>
-            {voucherCode && <PaymentRow label={c.voucherCode}>{voucherCode}</PaymentRow>}
-            <PaymentRow label={c.voucherDiscount}>−{formatStoreMoney(discount, locale)}</PaymentRow>
-          </>
         )}
         <PaymentRow label={c.shippingFee}>
           {formatStoreMoney(order.shipping_fee_vnd, locale)}
@@ -148,6 +136,8 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
       <Divider />
       <Box component="dl" m={0}>
         <PaymentRow label={c.total} emphasis>
+          {order.ordered_total_vnd !== order.total_vnd &&
+            `${formatStoreMoney(order.ordered_total_vnd, locale)} → `}
           {formatStoreMoney(order.total_vnd, locale)}
         </PaymentRow>
       </Box>

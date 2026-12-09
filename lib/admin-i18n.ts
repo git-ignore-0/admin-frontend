@@ -166,7 +166,11 @@ const vi = {
     filterType: "Lọc loại giảm",
     filterScope: "Lọc phạm vi áp dụng",
     applicationScope: "Phạm vi áp dụng",
-    applicationScopes: { csa: "Mua gói CSA", store: "Mua hàng Store", both: "Cả hai" },
+    applicationScopes: {
+      csa: "Mua gói CSA",
+      store: "Mua hàng Store (không còn áp dụng)",
+      both: "Mua gói CSA và Store (Store không còn áp dụng)",
+    },
     historyUnknown:
       "API chưa cung cấp thông tin mã đã từng được dùng hay chưa. Tạm khóa cấu hình kinh tế và phạm vi của mã đã lưu; vẫn có thể sửa giới hạn lượt và bật/tắt.",
     statuses: {
@@ -1601,7 +1605,11 @@ const en: AdminDictionary = {
     filterType: "Filter discount type",
     filterScope: "Filter application scope",
     applicationScope: "Application scope",
-    applicationScopes: { csa: "CSA packages", store: "Store orders", both: "Both" },
+    applicationScopes: {
+      csa: "CSA packages",
+      store: "Store orders (no longer applies)",
+      both: "CSA packages and Store orders (Store no longer applies)",
+    },
     historyUnknown:
       "The API does not expose whether this voucher has ever been used. Economic settings and scope of saved vouchers are temporarily read only; usage limit and activation remain available.",
     statuses: {

@@ -2,28 +2,44 @@
 
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 
-import { formatCommercePrice, formatCommerceQuantity } from "@/lib/commerce-quantity";
+import {
+  formatCommercePrice,
+  formatCommerceQuantity,
+  formatWeightKg,
+  weightDraftText,
+} from "@/lib/commerce-quantity";
 import { Box, CheckIcon, Divider, Group, Skeleton, Stack, Text, Title } from "@mantine/core";
 import { useId } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { FormSelect } from "@/components/nfv-controls";
 import { formatAdminDate } from "@/lib/admin-date";
-import { formatStoreMoney, type inspectStoreFarmDraft } from "@/lib/store-orders";
+import type { AdminLocale } from "@/lib/admin-i18n";
+import {
+  formatStoreMoney,
+  type inspectStorePrepareDraft,
+  type StorePrepareDraft,
+} from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreOrder, StoreOrderAllocation } from "@/lib/types";
 import styles from "./store-order-detail.module.css";
 
-type FarmSelections = ReturnType<typeof inspectStoreFarmDraft>["selections"];
+type FarmSelections = ReturnType<typeof inspectStorePrepareDraft>["selections"];
 type FarmSelection = NonNullable<ReturnType<FarmSelections["get"]>>;
 
 type StoreOrderProductsProps = {
   order?: StoreOrder;
-  farms?: {
+  /** While the order is being prepared: the actual quantity and Farm of each line. */
+  prepare?: {
     selections: FarmSelections;
-    onChange: (lineId: string, farmId: string) => void;
+    draft: StorePrepareDraft;
+    onChange: (
+      lineId: string,
+      change: { farmId?: string; quantity?: string; locale?: AdminLocale },
+    ) => void;
     disabled: boolean;
   };
 };
@@ -140,6 +156,45 @@ function SupplyingFarmSelect({
   );
 }
 
+function PrepareQuantity({
+  line,
+  entry,
+  error,
+  disabled,
+  onChange,
+}: {
+  line: StoreOrder["lines"][number];
+  entry: { quantity: string; locale: AdminLocale };
+  error?: "outOfRange";
+  disabled: boolean;
+  onChange: (change: { quantity: string; locale: AdminLocale }) => void;
+}) {
+  const { locale } = useAdminI18n();
+  const c = storeOrdersCopy(locale);
+  const weighted = line.sale_mode === "weight";
+  const max = formatCommerceQuantity(line.quantity, line.sale_mode, locale);
+  return (
+    <AdminQuantityInput
+      label={`${c.prepareQuantity.replace("{product}", line.name)}${weighted ? " (kg)" : ""}`}
+      decimalSeparator={weighted ? (locale === "vi" ? "," : ".") : undefined}
+      rightSection={weighted ? "kg" : undefined}
+      disabled={disabled}
+      error={
+        error
+          ? weighted
+            ? commerceWeightCopy(locale).prepareRange.replace(
+                "{max}",
+                formatWeightKg(line.quantity, locale, false),
+              )
+            : c.prepareQuantityRange.replace("{max}", max)
+          : undefined
+      }
+      value={weighted ? weightDraftText(entry.quantity, entry.locale, locale) : entry.quantity}
+      onValueChange={(quantity) => onChange({ quantity, locale })}
+    />
+  );
+}
+
 function ProductsSkeleton() {
   return (
     <Stack component="ul" aria-hidden gap={0} m={0} p={0} className={styles.productList}>
@@ -167,7 +222,7 @@ function ProductsSkeleton() {
   );
 }
 
-export function StoreOrderProducts({ order, farms }: StoreOrderProductsProps) {
+export function StoreOrderProducts({ order, prepare }: StoreOrderProductsProps) {
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const id = useId();
@@ -192,7 +247,9 @@ export function StoreOrderProducts({ order, farms }: StoreOrderProductsProps) {
               const productLabelId = `${id}-${lineId}`;
               const skuLabelId = `${productLabelId}-sku`;
               const farmLabelId = `${productLabelId}-farm`;
-              const selection = farms?.selections.get(lineId);
+              const selection = prepare?.selections.get(lineId);
+              const entry = prepare?.draft.get(lineId);
+              const changed = line.ordered_quantity !== line.quantity;
               const allocations = allocationsByLine.get(lineId) ?? [];
               const hasQuota = line.quota_quantity > 0 || line.quota_units > 0;
 
@@ -222,9 +279,13 @@ export function StoreOrderProducts({ order, farms }: StoreOrderProductsProps) {
                           className={styles.numeric}
                         >
                           <Text size="md" fw={600}>
+                            {changed &&
+                              `${formatStoreMoney(line.ordered_cash_subtotal_vnd, locale)} → `}
                             {formatStoreMoney(line.cash_subtotal_vnd, locale)}
                           </Text>
                           <Text size="sm" c="dimmed">
+                            {changed &&
+                              `${formatCommerceQuantity(line.ordered_quantity, line.sale_mode, locale)} → `}
                             {formatCommerceQuantity(line.quantity, line.sale_mode, locale)} ×{" "}
                             {formatCommercePrice(line.unit_price_vnd, locale, line.sale_mode)}
                           </Text>
@@ -248,7 +309,16 @@ export function StoreOrderProducts({ order, farms }: StoreOrderProductsProps) {
                         </Group>
                       )}
                     </Stack>
-                    {((farms && selection) || allocations.length > 0) && (
+                    {prepare && selection && entry && (
+                      <PrepareQuantity
+                        line={line}
+                        entry={entry}
+                        error={selection.quantityError}
+                        disabled={prepare.disabled}
+                        onChange={(change) => prepare.onChange(lineId, change)}
+                      />
+                    )}
+                    {((prepare && selection) || allocations.length > 0) && (
                       <Box
                         role="group"
                         aria-labelledby={farmLabelId}
@@ -260,12 +330,12 @@ export function StoreOrderProducts({ order, farms }: StoreOrderProductsProps) {
                         <span id={farmLabelId} hidden>
                           {c.supplyingFarm}
                         </span>
-                        {farms && selection ? (
+                        {prepare && selection ? (
                           <SupplyingFarmSelect
                             selection={selection}
                             labelledBy={`${farmLabelId} ${productLabelId} ${skuLabelId}`}
-                            disabled={farms.disabled}
-                            onChange={(farmId) => farms.onChange(lineId, farmId)}
+                            disabled={prepare.disabled}
+                            onChange={(farmId) => prepare.onChange(lineId, { farmId })}
                           />
                         ) : (
                           <SourceSnapshot

@@ -24,7 +24,7 @@ export function storeOrderStatusLabel(
   status: StoreOrderInitialStatus,
   copy: ReturnType<typeof storeOrderCreateCopy>,
 ) {
-  return status === "pending_delivery" ? copy.statusPendingDelivery : copy.statusDelivered;
+  return status === "preparing" ? copy.statusPreparing : copy.statusDelivered;
 }
 
 export function OrderReviewFields({

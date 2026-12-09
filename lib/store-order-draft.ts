@@ -77,7 +77,7 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
 ): StoreOrderDraft<P> {
   const placedAt = defaultStoreOrderPlacedAt(now);
   return {
-    status: "pending_delivery",
+    status: "preparing",
     placedAt,
     deliveryDate: "",
     deliveredAt: placedAt,
@@ -322,9 +322,7 @@ export function validateStoreOrderDraft(
       kind: "recorded",
       initial_status: draft.status,
       placed_at: placedIso,
-      ...(delivered
-        ? { delivered_at: deliveredIso! }
-        : { delivery_date: deliveryDate! }),
+      ...(delivered ? { delivered_at: deliveredIso! } : { delivery_date: deliveryDate! }),
       ...(adminNote && { admin_note: adminNote }),
       ...(withFee !== null && { shipping_fee_vnd: withFee.toString() }),
       locale,

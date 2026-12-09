@@ -56,11 +56,10 @@ beforeEach(() => {
 
 function adminOrder(overrides: Partial<StoreOrder> = {}): StoreOrder {
   const row = storeOrderFixture({
-    status: "pending_delivery",
-    created_by_admin: true,
-    creation: { origin: "admin", actor_id: null, initial_status: "pending_delivery" },
-    approved_at: "2026-10-27T09:00:00Z",
-    expires_at: null,
+    status: "shipping",
+    source: "admin",
+    creation: { actor_id: null },
+    prepared_at: "2026-10-27T09:00:00Z",
     ...overrides,
   });
   return {
@@ -77,14 +76,10 @@ function adminOrder(overrides: Partial<StoreOrder> = {}): StoreOrder {
         farm_name: "Vườn A",
         start_date: "2026-11-01",
         end_date: "2026-11-30",
-        restocked_quantity: 0,
-        restock_remaining_quantity: 3,
-        restock_eligible: false,
-        restock_unavailable_reason: null,
       },
     ],
     source_inventory: {
-      refresh_required_before_approve: false,
+      refresh_required_before_prepare: false,
       lines: row.lines.map((line) => sourceLineFixture(line)),
       product_reservations: [],
       candidates: [],
@@ -267,7 +262,7 @@ it("shows the returns of the reread order before deleting again", async () => {
     .mockRejectedValueOnce(new Error("network_error"))
     .mockResolvedValueOnce({
       ...order,
-      allocations: order.allocations?.map((row) => ({ ...row, restocked_quantity: 1 })),
+      allocations: order.allocations?.map((row) => ({ ...row, quantity: 2 })),
     });
   fireEvent.click(within(dialog).getByRole("button", { name: "Xóa đơn" }));
   expect(await within(dialog).findByText("Đơn chưa được xóa. Bạn có thể xóa lại.")).toBeVisible();

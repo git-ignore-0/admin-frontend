@@ -156,14 +156,7 @@ describe("backend API target", () => {
     expect(isAllowedBackendRequest("GET", [...base, id])).toBe(true);
     expect(isAllowedBackendRequest("PATCH", [...base, id])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, id])).toBe(false);
-    for (const action of [
-      "approve",
-      "cancel",
-      "record-payment",
-      "deliver",
-      "restock",
-      "delete",
-    ])
+    for (const action of ["approve", "cancel", "record-payment", "deliver", "restock", "delete"])
       expect(isAllowedBackendRequest("POST", [...base, id, action])).toBe(true);
     expect(isAllowedBackendRequest("GET", [...base, id, "approve"])).toBe(false);
     expect(isAllowedBackendRequest("DELETE", [...base, id, "delete"])).toBe(false);

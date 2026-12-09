@@ -81,9 +81,9 @@ it.each([
   ["suggestion", { allocation_suggestion: [{ line_id: other, batch_id: other, quantity: 1 }] }],
   ["inventory", { source_inventory: { ...order.source_inventory, candidates: [null] } }],
   ["omitted admin inventory", { source_inventory: undefined }],
-  ["creation origin", { creation: { origin: "web", actor_id: null } }],
-  ["creation actor", { creation: { origin: "admin", actor_id: "bad" } }],
-  ["missing creation actor", { creation: { origin: "admin" } }],
+  ["source", { source: "web" }],
+  ["creation actor", { creation: { actor_id: "bad" } }],
+  ["missing creation actor", { creation: {} }],
   ["CSA", { csa: { round: {}, selection: {} } }],
 ])(
   "rejects an invalid %s while recognizing a separately valid write receipt",
@@ -100,8 +100,7 @@ it.each([
   ["placement date", { placed_at: undefined }],
   ["payment method", { payment_method: "card" }],
   ["missing payment method", { payment_method: undefined }],
-  ["creator flag", { created_by_admin: "yes" }],
-  ["initial status", { creation: { origin: "admin", actor_id: null, initial_status: "paid" } }],
+  ["source", { source: "robot" }],
 ])("rejects an order with an invalid %s", async (_, override) => {
   const projection = { ...adminDeliveredStoreOrderFixture({ id: order.id }), ...override };
   vi.mocked(api).mockResolvedValueOnce(projection);
@@ -112,7 +111,7 @@ it("accepts an Admin-created delivered order before its payment is recorded", as
   const delivered = adminDeliveredStoreOrderFixture({ id: order.id });
   vi.mocked(api).mockResolvedValueOnce(delivered);
   await expect(getStoreOrder(order.id)).resolves.toMatchObject({
-    created_by_admin: true,
+    source: "admin",
     status: "delivered",
     payment_method: null,
   });

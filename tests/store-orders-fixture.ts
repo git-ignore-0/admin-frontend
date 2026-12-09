@@ -24,19 +24,18 @@ export function adminDeliveredStoreOrderFixture(overrides: Partial<StoreOrder> =
   const order = storeOrderFixture({
     status: "delivered",
     payment_status: "unconfirmed",
-    creation: { origin: "admin", actor_id: null, initial_status: "delivered" },
-    created_by_admin: true,
+    source: "admin",
+    creation: { actor_id: null },
     placed_at: "2026-10-27T09:00:00Z",
-    approved_at: "2026-10-27T09:00:00Z",
+    confirmed_at: "2026-10-27T09:00:00Z",
     delivered_at: "2026-10-29T09:00:00Z",
     delivery_date: "2026-10-29",
-    expires_at: null,
     ...overrides,
   });
   return {
     ...order,
     source_inventory: {
-      refresh_required_before_approve: false,
+      refresh_required_before_prepare: false,
       lines: order.lines.map((line) => sourceLineFixture(line)),
       product_reservations: [],
       candidates: [],
@@ -56,7 +55,13 @@ export function createStoreOrderApiMock() {
     const { idempotency_key } = JSON.parse(String(init.body));
     return {
       data: await api(...args),
-      meta: { action_receipt: { order_id, action: action.replaceAll("-", "_"), idempotency_key } },
+      meta: {
+        action_receipt: {
+          order_id,
+          action: action === "delivery-date" ? "change_delivery_date" : action.replaceAll("-", "_"),
+          idempotency_key,
+        },
+      },
     };
   };
   return { api, apiEnvelope };
@@ -87,6 +92,10 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
         quota_units: 0,
         cash_quantity: 3,
         cash_subtotal_vnd: "90000",
+        ordered_quantity: 3,
+        ordered_quota_quantity: 0,
+        ordered_cash_quantity: 3,
+        ordered_cash_subtotal_vnd: "90000",
       },
     ],
     shipping_address: {
@@ -97,15 +106,20 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
       address: "1 Đường Vườn",
     },
     subtotal_vnd: "90000",
+    ordered_subtotal_vnd: "90000",
     shipping_fee_vnd: "15000",
     shipping_discount_reason: null,
     total_vnd: "105000",
-    expires_at: "2026-10-31T10:08:00Z",
+    ordered_total_vnd: "105000",
     server_time: "2026-10-31T10:00:00Z",
+    confirmed_at: null,
+    confirmed_by: null,
+    prepared_at: null,
+    prepared_by: null,
+    shipping_at: null,
+    shipping_by: null,
     payment_received_at: null,
     payment_received_by: null,
-    approved_at: null,
-    approved_by: null,
     delivered_at: null,
     delivered_by: null,
     cancelled_at: null,
@@ -114,12 +128,13 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
     reconciliation_note: "",
     placed_at: "2026-10-31T09:55:00Z",
     payment_method: null,
-    created_by_admin: false,
+    source: "customer",
+    allowed_actions: [],
     created_at: "2026-10-31T09:55:00Z",
     updated_at: "2026-10-31T10:00:00Z",
     allocation_suggestion: [],
     source_inventory: {
-      refresh_required_before_approve: true,
+      refresh_required_before_prepare: true,
       lines: [],
       product_reservations: [],
       candidates: [],
@@ -127,12 +142,11 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
     allocations: [],
     ...overrides,
   };
+  if (!Object.hasOwn(overrides, "allowed_actions")) item.allowed_actions = allowedActions(item);
   if (item.source_inventory && !Object.hasOwn(overrides, "source_inventory"))
     item.source_inventory.lines = item.lines.map((line) => {
       const farmId = "77777777-7777-4777-8777-777777777777";
-      const eligible =
-        item.status === "pending_review" &&
-        (!item.csa || ["locked", "confirmed"].includes(item.csa.selection.state));
+      const eligible = item.status === "preparing";
       return sourceLineFixture(
         line,
         [
@@ -147,4 +161,28 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
       );
     });
   return item;
+}
+
+// Mirrors the action table of Core so fixtures list what the order could do next.
+const actionStatuses: Record<string, StoreOrder["status"][]> = {
+  confirm: ["pending_review"],
+  prepare: ["preparing"],
+  start_delivery: ["pending_delivery"],
+  deliver: ["shipping"],
+  record_payment: ["delivered"],
+  cancel: ["pending_review", "preparing", "pending_delivery", "shipping"],
+  change_delivery_date: ["pending_review", "preparing", "pending_delivery"],
+};
+
+function allowedActions(order: StoreOrder) {
+  return Object.entries(actionStatuses)
+    .filter(([action, statuses]) => {
+      if (!statuses.includes(order.status)) return false;
+      if (action === "change_delivery_date") return order.source !== "csa_round";
+      if (action === "confirm" && order.csa)
+        return ["locked", "confirmed"].includes(order.csa.selection.state);
+      return true;
+    })
+    .map(([action]) => action)
+    .concat(order.source === "admin" ? ["delete"] : []);
 }

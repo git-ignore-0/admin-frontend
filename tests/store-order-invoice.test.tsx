@@ -75,15 +75,9 @@ describe("Store order invoice", () => {
     expect(screen.queryByText(/VAT/)).not.toBeInTheDocument();
   });
 
-  it("hides the discount row without a coupon and labels it with the coupon code", () => {
+  it("has no discount row, since Store vouchers no longer exist", () => {
     invoice(storeOrderFixture());
     expect(screen.queryByText(/Giảm giá/)).not.toBeInTheDocument();
-    cleanup();
-
-    invoice(storeOrderFixture({ discount_amount_vnd: "50000", coupon: { code: "SALE50" } }));
-    expect(plain(screen.getByText("Giảm giá (SALE50)").nextElementSibling?.textContent)).toBe(
-      `-${money("50000")}`,
-    );
   });
 
   it("explains the quantities on a fully quota-paid line", () => {

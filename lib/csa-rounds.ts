@@ -141,7 +141,6 @@ export function csaOrderReopenUntil(order: StoreOrder, selectionId: string, deli
   const selected = order.csa?.selection;
   if (
     order.status !== "pending_review" ||
-    order.approved_at ||
     order.csa?.round.status === "cancelled" ||
     selected?.id !== selectionId ||
     !["locked", "confirmed", "reselecting"].includes(selected.state)

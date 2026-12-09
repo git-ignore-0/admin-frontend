@@ -620,60 +620,57 @@ describe("admin backend proxy", () => {
     },
   );
 
-  it.each([
-    "pending_review",
-    "pending_delivery",
-    "delivered",
-    "completed",
-    "cancelled",
-  ])("forwards only the Store order list query contract (%s)", async (status) => {
-    const path = ["admin", "store-orders"];
-    const base = `https://admin.example.test/api/backend/${path.join("/")}`;
-    const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
-    const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
-    vi.stubGlobal("fetch", upstream);
+  it.each(["pending_review", "pending_delivery", "delivered", "completed", "cancelled"])(
+    "forwards only the Store order list query contract (%s)",
+    async (status) => {
+      const path = ["admin", "store-orders"];
+      const base = `https://admin.example.test/api/backend/${path.join("/")}`;
+      const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+      const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+      vi.stubGlobal("fetch", upstream);
 
-    const allowed = await GET(
-      pageRequest(
-        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&created_by=admin&sort=deadline_asc&user_id=${userId}`,
-      ),
-      { params: Promise.resolve({ path }) },
-    );
-    expect(allowed.status).toBe(200);
-    expect(new URL(String(upstream.mock.calls[0][0])).searchParams.get("user_id")).toBe(userId);
-    upstream.mockClear();
+      const allowed = await GET(
+        pageRequest(
+          `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&created_by=admin&sort=deadline_asc&user_id=${userId}`,
+        ),
+        { params: Promise.resolve({ path }) },
+      );
+      expect(allowed.status).toBe(200);
+      expect(new URL(String(upstream.mock.calls[0][0])).searchParams.get("user_id")).toBe(userId);
+      upstream.mockClear();
 
-    for (const query of [
-      "?unknown=1",
-      "?status=other",
-      "?status=payment_pending",
-      "?payment_status=other",
-      "?payment_status=refunded",
-      "?created_by=other",
-      "?created_by=admin&created_by=customer",
-      "?refund_status=pending",
-      "?sort=other",
-      "?page=0",
-      "?page=10001",
-      "?page_size=51",
-      `?search=${"x".repeat(201)}`,
-      "?page_size=20&page_size=50",
-      "?user_id=",
-      "?user_id=unknown",
-      `?user_id=${userId}&user_id=${userId}`,
-    ]) {
-      const blocked = await GET(pageRequest(`${base}${query}`), {
-        params: Promise.resolve({ path }),
+      for (const query of [
+        "?unknown=1",
+        "?status=other",
+        "?status=payment_pending",
+        "?payment_status=other",
+        "?payment_status=refunded",
+        "?created_by=other",
+        "?created_by=admin&created_by=customer",
+        "?refund_status=pending",
+        "?sort=other",
+        "?page=0",
+        "?page=10001",
+        "?page_size=51",
+        `?search=${"x".repeat(201)}`,
+        "?page_size=20&page_size=50",
+        "?user_id=",
+        "?user_id=unknown",
+        `?user_id=${userId}&user_id=${userId}`,
+      ]) {
+        const blocked = await GET(pageRequest(`${base}${query}`), {
+          params: Promise.resolve({ path }),
+        });
+        expect(blocked.status).toBe(404);
+      }
+      const detailPath = [...path, "24803641-2dce-4cac-8fc4-91e55f03e95f"];
+      const blockedDetail = await GET(pageRequest(`${base}/${detailPath[2]}?page=1`), {
+        params: Promise.resolve({ path: detailPath }),
       });
-      expect(blocked.status).toBe(404);
-    }
-    const detailPath = [...path, "24803641-2dce-4cac-8fc4-91e55f03e95f"];
-    const blockedDetail = await GET(pageRequest(`${base}/${detailPath[2]}?page=1`), {
-      params: Promise.resolve({ path: detailPath }),
-    });
-    expect(blockedDetail.status).toBe(404);
-    expect(upstream).not.toHaveBeenCalled();
-  });
+      expect(blockedDetail.status).toBe(404);
+      expect(upstream).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["", "/quote", "/close-creation"])(
     "protects and forwards Store order creation POST%s",

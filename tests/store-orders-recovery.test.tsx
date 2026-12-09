@@ -38,18 +38,15 @@ const orderTree = (id: string) => (
 const renderOrder = (id = storeOrderFixture().id) => render(orderTree(id));
 
 it.each([false, true])(
-  "replays legacy approval bytes without using the current Farm suggestion (conflict=%s)",
+  "replays the unknown prepare bytes without using the current Farm suggestion (conflict=%s)",
   async (conflict) => {
-    const item = storeOrderFixture({ expires_at: null });
+    const item = storeOrderFixture({ status: "preparing" });
     const line = item.lines[0];
     const firstBatch = "00000000-0000-4000-8000-0000000000a1";
     const secondBatch = "00000000-0000-4000-8000-0000000000a2";
     const payload = {
       idempotency_key: "00000000-0000-4000-8000-000000000045",
-      allocations: [
-        { line_id: line.id, batch_id: secondBatch, quantity: 1 },
-        { line_id: line.id, batch_id: firstBatch, quantity: 2 },
-      ],
+      lines: [{ line_id: line.id, quantity: 3, farm_id: "00000000-0000-4000-8000-0000000000b2" }],
     };
     const suggestedFarm = {
       farm_id: "00000000-0000-4000-8000-0000000000b1",
@@ -72,9 +69,9 @@ it.each([false, true])(
           phase: "unknown",
           payload: {
             orderId: item.id,
-            action: "approve",
+            action: "prepare",
             payload,
-            confirmation: { action: "approve" },
+            confirmation: { action: "prepare" },
           },
         });
         setReady(true);
@@ -90,22 +87,20 @@ it.each([false, true])(
         .mockResolvedValueOnce(snapshot);
     } else {
       vi.mocked(api).mockResolvedValueOnce({
-        ...snapshot,
-        status: "pending_delivery",
-        approved_at: "2026-10-31T10:01:00Z",
-        allocations: payload.allocations.map((allocation, index) => ({
+        ...storeOrderFixture({ id: item.id, status: "pending_delivery" }),
+        prepared_at: "2026-10-31T10:01:00Z",
+        allocations: [
+          { id: "00000000-0000-4000-8000-0000000000c1", batch_id: firstBatch, quantity: 2 },
+          { id: "00000000-0000-4000-8000-0000000000c2", batch_id: secondBatch, quantity: 1 },
+        ].map((allocation, index) => ({
           ...allocation,
-          id: index === 0 ? firstBatch : secondBatch,
+          line_id: line.id,
           product_id: line.product_id,
           sale_mode: line.sale_mode,
           farm_id: index === 0 ? line.id : line.product_id,
           farm_name: index === 0 ? "Historic Farm A" : "Historic Farm B",
           start_date: "2026-10-29",
           end_date: "2026-11-03",
-          restocked_quantity: 0,
-          restock_remaining_quantity: allocation.quantity,
-          restock_eligible: false,
-          restock_unavailable_reason: "order_not_cancelled",
         })),
       });
     }
@@ -131,14 +126,14 @@ it.each([false, true])(
     if (conflict) {
       const reload = await within(dialog).findByRole("button", { name: "Tải trạng thái mới" });
       expect(reload).toBeEnabled();
-      expect(within(dialog).getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
       expect(api).toHaveBeenCalledTimes(2);
       fireEvent.click(reload);
       const selection = await screen.findByRole("combobox", { name: /Trang trại cung cấp/ });
       expect(within(products.getByRole("listitem")).getByRole("combobox")).toBe(selection);
       expect(selection).toBeEnabled();
       expect(selection).toHaveDisplayValue(/Current suggestion/);
-      expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled();
     } else {
       expect(await screen.findByText("Historic Farm A")).toBeVisible();
       const item = within(products.getByRole("listitem"));
@@ -147,18 +142,17 @@ it.each([false, true])(
       expect(source.getByText("Historic Farm B")).toBeVisible();
     }
     expect(api).toHaveBeenCalledTimes(conflict ? 3 : 2);
-    expect(vi.mocked(api).mock.calls[1]?.[0]).toBe(`admin/store-orders/${item.id}/approve`);
+    expect(vi.mocked(api).mock.calls[1]?.[0]).toBe(`admin/store-orders/${item.id}/prepare`);
     expect(vi.mocked(api).mock.calls[1]?.[1]?.body).toBe(JSON.stringify(payload));
   },
 );
 
-it("pending delivery never polls an inactive expiry and blocks refresh during delivery", async () => {
+it("blocks refresh and never polls while a delivery is being confirmed", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const initial = storeOrderFixture({
-    status: "pending_delivery",
+    status: "shipping",
     payment_status: "received",
     server_time: "2026-11-02T00:00:00Z",
-    expires_at: "2026-11-02T00:01:00Z",
   });
   let resolveMutation!: (value: StoreOrder) => void;
   vi.mocked(api)
@@ -181,17 +175,18 @@ it("pending delivery never polls an inactive expiry and blocks refresh during de
   expect(api).toHaveBeenCalledTimes(2);
   await act(async () =>
     resolveMutation({
-      ...initial,
-      status: "delivered",
+      ...storeOrderFixture({ status: "delivered", payment_status: "received" }),
       delivered_at: "2026-11-02T00:01:00Z",
     }),
   );
-  expect(screen.getByText("Đã giao", { selector: ".mantine-Badge-label" })).toBeVisible();
+  expect(
+    screen.getByText("Đã giao · Chờ thanh toán", { selector: ".mantine-Badge-label" }),
+  ).toBeVisible();
   expect(api).toHaveBeenCalledTimes(2);
 });
 
 it("409 must disable the modal confirm button until reload", async () => {
-  const initial = storeOrderFixture({ status: "pending_delivery", expires_at: null });
+  const initial = storeOrderFixture({ status: "pending_delivery" });
   vi.mocked(api)
     .mockResolvedValueOnce(initial)
     .mockRejectedValueOnce(Object.assign(new Error("version_conflict"), { status: 409 }));
@@ -205,152 +200,10 @@ it("409 must disable the modal confirm button until reload", async () => {
   expect(confirm).toBeDisabled();
 });
 
-function restockOrder(sale_mode: "unit" | "weight" = "unit") {
-  const [line] = storeOrderFixture().lines;
-  const quantity = sale_mode === "weight" ? 535 : 3;
-  const lines =
-    sale_mode === "weight"
-      ? [
-          {
-            ...line,
-            sale_mode,
-            price_basis_quantity: 1000,
-            unit_size: "1.000",
-            quantity,
-            cash_quantity: quantity,
-            cash_subtotal_vnd: "16050",
-          },
-        ]
-      : [line];
-  return storeOrderFixture({
-    status: "cancelled",
-    expires_at: null,
-    approved_at: "2026-11-01T00:00:00Z",
-    lines,
-    ...(sale_mode === "weight" && { subtotal_vnd: "16050", total_vnd: "31050" }),
-    allocations: [
-      {
-        id: "00000000-0000-4000-8000-0000000000c1",
-        line_id: line.id,
-        batch_id: "00000000-0000-4000-8000-0000000000a1",
-        quantity,
-        sale_mode,
-        product_id: line.product_id,
-        farm_id: "00000000-0000-4000-8000-0000000000b1",
-        farm_name: "Farm",
-        start_date: "2026-11-01",
-        end_date: "2026-11-05",
-        restocked_quantity: 0,
-        restock_remaining_quantity: quantity,
-        restock_eligible: true,
-        restock_unavailable_reason: null,
-      },
-    ],
-  });
-}
-
-it.each([0, 1])(
-  "reopening restock after reconciliation respects the confirmed ledger (%i)",
-  async (completed) => {
-    const initial = restockOrder();
-    const withRestock = (restocked_quantity: number) => ({
-      ...initial,
-      allocations: [
-        {
-          ...initial.allocations![0],
-          restocked_quantity,
-          restock_remaining_quantity: 3 - restocked_quantity,
-        },
-      ],
-    });
-    vi.mocked(api)
-      .mockResolvedValueOnce(initial)
-      .mockRejectedValueOnce(new Error("network_error"))
-      .mockResolvedValueOnce(withRestock(completed))
-      .mockResolvedValueOnce(withRestock(1));
-    renderOrder();
-    fireEvent.click(await screen.findByRole("button", { name: "Hoàn tồn kho" }));
-    let dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u }), {
-      target: { value: "1" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Hoàn tồn kho" }));
-    await within(dialog).findByRole("alert");
-    const first = JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
-    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Làm mới" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Hoàn tồn kho" }));
-    dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u }), {
-      target: { value: "1" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Hoàn tồn kho" }));
-    const second = JSON.parse(String(vi.mocked(api).mock.calls[3][1]?.body));
-    expect(second.allocations).toEqual(first.allocations);
-    expect(second.idempotency_key).toBe(first.idempotency_key);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    vi.mocked(api).mockResolvedValueOnce(withRestock(2));
-    fireEvent.click(screen.getByRole("button", { name: "Hoàn tồn kho" }));
-    const deliberate = screen.getByRole("dialog");
-    fireEvent.change(within(deliberate).getByRole("textbox", { name: /^Số lượng hoàn/u }), {
-      target: { value: "1" },
-    });
-    fireEvent.click(within(deliberate).getByRole("button", { name: "Hoàn tồn kho" }));
-    const third = JSON.parse(String(vi.mocked(api).mock.calls[4][1]?.body));
-    expect(third.idempotency_key).not.toBe(first.idempotency_key);
-  },
-);
-
-it.each([
-  ["a connectivity failure", () => Promise.reject(new Error("network_error"))],
-  [
-    "an invalid HTTP 200 response",
-    () => Promise.reject(Object.assign(new Error("invalid_response"), { status: 200 })),
-  ],
-])("keeps the unresolved restock intent after %s and a ledger refresh", async (_label, fail) => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  vi.setSystemTime(new Date("2026-11-02T00:00:00Z"));
-  const initial = {
-    ...restockOrder(),
-    server_time: "2026-11-02T00:00:00Z",
-    expires_at: "2026-11-02T00:01:00Z",
-  };
-  const reconciled = {
-    ...initial,
-    allocations: [
-      { ...initial.allocations![0], restocked_quantity: 1, restock_remaining_quantity: 2 },
-    ],
-  };
-  vi.mocked(api)
-    .mockResolvedValueOnce(initial)
-    .mockImplementationOnce(fail)
-    .mockResolvedValueOnce(reconciled)
-    .mockResolvedValueOnce(reconciled);
-  renderOrder();
-  fireEvent.click(await screen.findByRole("button", { name: "Hoàn tồn kho" }));
-  const dialog = screen.getByRole("dialog");
-  fireEvent.change(within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u }), {
-    target: { value: "1" },
-  });
-  const confirm = within(dialog).getByRole("button", { name: "Hoàn tồn kho" });
-  fireEvent.click(confirm);
-  await within(dialog).findByRole("alert");
-  const first = JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body));
-  fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Làm mới" })).toBeEnabled());
-  expect(api).toHaveBeenCalledTimes(3);
-  expect(confirm).toBeEnabled();
-  fireEvent.click(confirm);
-  const second = JSON.parse(String(vi.mocked(api).mock.calls[3][1]?.body));
-  expect(second.idempotency_key).toBe(first.idempotency_key);
-});
-
 const otherOrder = storeOrderFixture({
   id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
   reference_code: "OTHER-ORDER",
   shipping_address: { ...storeOrderFixture().shipping_address, recipient_name: "Other recipient" },
-  expires_at: null,
 });
 
 function cancelOrder() {
@@ -381,7 +234,7 @@ it.each([
 ])(
   "hides the previous order after a refresh returns %s and reads again explicitly",
   async (_, result) => {
-    const item = storeOrderFixture({ expires_at: null });
+    const item = storeOrderFixture();
     vi.mocked(api).mockResolvedValueOnce(item);
     if (result instanceof Error) vi.mocked(api).mockRejectedValueOnce(result);
     else vi.mocked(api).mockResolvedValueOnce(result);
@@ -405,7 +258,7 @@ it.each([
   ["forbidden", 403],
   ["session_changed", 409],
 ])("retires protected data after %s while cancelling", async (message, status) => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   vi.mocked(api)
     .mockResolvedValueOnce(item)
     .mockRejectedValueOnce(Object.assign(new Error(message), { status }));
@@ -419,7 +272,7 @@ it.each([
 });
 
 it("does not retire readable order details when a write fails the CSRF check", async () => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   vi.mocked(api)
     .mockResolvedValueOnce(item)
     .mockRejectedValueOnce(Object.assign(new Error("csrf_rejected"), { status: 403 }));
@@ -435,7 +288,7 @@ it.each([
   ["HTTP 502", Object.assign(new Error("unavailable"), { status: 502 })],
   ["invalid envelope", new Error("invalid_response")],
 ])("keeps a single cancel intent for an explicit replay after %s", async (_, outcome) => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   vi.mocked(api).mockResolvedValueOnce(item);
   if (outcome instanceof Error) vi.mocked(api).mockRejectedValueOnce(outcome);
   else vi.mocked(api).mockResolvedValueOnce(outcome);
@@ -462,7 +315,7 @@ it.each([
 });
 
 it("replays the submitted bytes after leaving the route before a lost response", async () => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   let rejectMutation!: (error: Error) => void;
   vi.mocked(api)
     .mockResolvedValueOnce(item)
@@ -493,7 +346,7 @@ it("replays the submitted bytes after leaving the route before a lost response",
 });
 
 it("keeps a stale readable snapshot after a network read error but blocks actions", async () => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   vi.mocked(api).mockResolvedValueOnce(item).mockRejectedValueOnce(new Error("network_error"));
   renderOrder(item.id);
   await screen.findByText("Nguyễn An");
@@ -512,7 +365,7 @@ it.each([401, 403])("shows an initial HTTP %i without protected details", async 
 });
 
 it("ignores an obsolete GET after switching order routes", async () => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   let complete!: (order: StoreOrder) => void;
   vi.mocked(api)
     .mockImplementationOnce(
@@ -535,7 +388,7 @@ it("ignores an obsolete GET after switching order routes", async () => {
 });
 
 it("only lets a newer verified read restore the same route after access loss", async () => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   const response = { ...item, reference_code: "VERIFIED-ORDER" };
   vi.mocked(api)
     .mockResolvedValueOnce(item)
@@ -551,7 +404,7 @@ it("only lets a newer verified read restore the same route after access loss", a
 });
 
 it("preserves only the exact submitted intent across a bad read and CSRF rejection of its replay", async () => {
-  const item = storeOrderFixture({ expires_at: null });
+  const item = storeOrderFixture();
   vi.mocked(api)
     .mockResolvedValueOnce(item)
     .mockRejectedValueOnce(Object.assign(new Error("request_failed"), { status: 408 }))
@@ -586,53 +439,3 @@ it("preserves only the exact submitted intent across a bad read and CSRF rejecti
   expect(attempts).toHaveLength(3);
   expect(new Set(attempts.map(([, init]) => init?.body)).size).toBe(1);
 });
-
-it.each([
-  ["unit", "3", "3"],
-  ["weight", "0,535", "Rau muống · 0,535 kg"],
-] as const)(
-  "shows the frozen %s allocation and quantity when replaying a fully restocked batch",
-  async (mode, entry, expectedSummary) => {
-    const initial = restockOrder(mode);
-    const allocation = initial.allocations![0];
-    const completed = {
-      ...initial,
-      allocations: [
-        {
-          ...allocation,
-          restocked_quantity: allocation.quantity,
-          restock_remaining_quantity: 0,
-          restock_eligible: false,
-          restock_unavailable_reason: "fully_restocked",
-        },
-      ],
-    };
-    vi.mocked(api)
-      .mockResolvedValueOnce(initial)
-      .mockRejectedValueOnce(new Error("network_error"))
-      .mockResolvedValueOnce(completed)
-      .mockResolvedValueOnce(completed);
-    renderOrder();
-    fireEvent.click(await screen.findByRole("button", { name: "Hoàn tồn kho" }));
-    const dialog = screen.getByRole("dialog");
-    const amount = () => within(dialog).getByText("Số lượng").nextElementSibling?.textContent;
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u }), {
-      target: { value: entry },
-    });
-    expect(amount()).toBe(expectedSummary);
-    const confirm = within(dialog).getByRole("button", { name: "Hoàn tồn kho" });
-    fireEvent.click(confirm);
-    await within(dialog).findByRole("alert");
-    const first = vi.mocked(api).mock.calls[1][1]?.body;
-    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Làm mới" })).toBeEnabled());
-    expect(amount()).toBe(expectedSummary);
-    const frozenRow = within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u });
-    expect(frozenRow).toBeDisabled();
-    expect(frozenRow).toHaveValue(entry);
-    expect(confirm).toBeEnabled();
-    fireEvent.click(confirm);
-    expect(vi.mocked(api).mock.calls[3][1]?.body).toBe(first);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  },
-);

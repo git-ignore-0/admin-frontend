@@ -4,7 +4,7 @@ const copy = {
   vi: {
     order: "Thông tin đơn hàng",
     startingStatus: "Trạng thái bắt đầu",
-    statusPendingDelivery: "Chờ giao",
+    statusPreparing: "Đang chuẩn bị",
     statusDelivered: "Đã giao",
     placedAt: "Ngày đặt",
     placedAtPicker: "Mở lịch chọn ngày đặt",
@@ -98,7 +98,7 @@ const copy = {
   en: {
     order: "Order information",
     startingStatus: "Starting status",
-    statusPendingDelivery: "Awaiting delivery",
+    statusPreparing: "Preparing",
     statusDelivered: "Delivered",
     placedAt: "Order date",
     placedAtPicker: "Open order date calendar",

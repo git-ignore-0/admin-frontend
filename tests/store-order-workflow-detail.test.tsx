@@ -54,9 +54,8 @@ function row(overrides: Partial<StoreOrder> = {}) {
 function delivered(overrides: Partial<StoreOrder> = {}) {
   return row({
     status: "delivered",
-    approved_at: "2026-10-31T09:50:00Z",
+    prepared_at: "2026-10-31T09:50:00Z",
     delivered_at: "2026-10-31T09:55:00Z",
-    expires_at: null,
     ...overrides,
   });
 }
@@ -71,21 +70,16 @@ function fillPayment(modal: HTMLElement, method = "cash") {
   fireEvent.click(within(modal).getByLabelText(paymentConfirm));
 }
 
-it("buyer cancellation before goods approval offers no payment actions", async () => {
-  const item = row({ approved_at: null });
+it("buyer cancellation before preparation offers no payment actions", async () => {
+  const item = row({ status: "preparing" });
   vi.mocked(api)
     .mockResolvedValueOnce(item)
-    .mockResolvedValueOnce({
-      ...item,
-      status: "cancelled",
-      expires_at: null,
-      cancellation_reason: "buyer_cancelled",
-    });
+    .mockResolvedValueOnce(row({ status: "cancelled", cancellation_reason: "buyer_cancelled" }));
   render(tree(item.id));
-  await screen.findByRole("button", { name: "Xác nhận đủ hàng" });
+  await screen.findByRole("button", { name: "Chuẩn bị hàng" });
   fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
   await screen.findByText("Đã hủy", { selector: ".mantine-Badge-label" });
-  expect(screen.queryByRole("button", { name: "Xác nhận thanh toán" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ghi nhận thanh toán" })).toBeNull();
   expect(api).toHaveBeenCalledTimes(2);
 });
 
@@ -94,23 +88,24 @@ it("unknown payment record keeps exact intent despite edit, locale and retry", a
   vi.mocked(api)
     .mockResolvedValueOnce(item)
     .mockRejectedValueOnce(new Error("network_error"))
-    .mockResolvedValueOnce({
-      ...item,
-      status: "completed",
-      payment_status: "received",
-      payment_method: "cash",
-      payment_received_at: "2026-10-31T10:03:00Z",
-    });
+    .mockResolvedValueOnce(
+      row({
+        status: "completed",
+        payment_status: "received",
+        payment_method: "cash",
+        payment_received_at: "2026-10-31T10:03:00Z",
+      }),
+    );
   render(tree(item.id));
-  const modal = await dialog("Xác nhận thanh toán");
+  const modal = await dialog("Ghi nhận thanh toán");
   fillPayment(modal);
   fireEvent.change(within(modal).getByRole("textbox"), { target: { value: "Bank checked" } });
-  fireEvent.click(within(modal).getByRole("button", { name: "Xác nhận thanh toán" }));
+  fireEvent.click(within(modal).getByRole("button", { name: "Ghi nhận thanh toán" }));
   await within(modal).findByRole("alert");
   expect(within(modal).getByRole("textbox")).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "English" }));
   const next = screen.getByRole("dialog");
-  fireEvent.click(within(next).getByRole("button", { name: "Confirm payment" }));
+  fireEvent.click(within(next).getByRole("button", { name: "Record payment" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const writes = vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST");
   expect(writes).toHaveLength(2);
@@ -140,58 +135,28 @@ it("late mutation from previous order never overwrites the next order", async ()
     )
     .mockResolvedValueOnce(second);
   const view = render(tree(first.id));
-  const modal = await dialog("Xác nhận thanh toán");
+  const modal = await dialog("Ghi nhận thanh toán");
   fillPayment(modal);
-  fireEvent.click(within(modal).getByRole("button", { name: "Xác nhận thanh toán" }));
+  fireEvent.click(within(modal).getByRole("button", { name: "Ghi nhận thanh toán" }));
   view.rerender(tree(second.id));
   await screen.findByRole("heading", { name: "NEXT-ORDER" });
   await act(async () =>
-    finish({
-      ...first,
-      status: "completed",
-      payment_status: "received",
-      payment_method: "cash",
-      payment_received_at: "2026-10-31T10:01:00Z",
-    }),
+    finish(
+      row({
+        status: "completed",
+        payment_status: "received",
+        payment_method: "cash",
+        payment_received_at: "2026-10-31T10:01:00Z",
+      }),
+    ),
   );
   expect(screen.getByRole("heading", { name: "NEXT-ORDER" })).toBeVisible();
   expect(screen.queryByRole("heading", { name: first.reference_code })).toBeNull();
 });
 
-it("server deadline ignores a later jump of the device wall clock", async () => {
-  const wall = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2040-01-01T00:00:00Z"));
-  vi.spyOn(performance, "now").mockReturnValue(1000);
-  const item = row();
-  vi.mocked(api).mockResolvedValue(item);
-  render(tree(item.id));
-  expect(await screen.findByText("Còn 8 phút")).toBeVisible();
-  wall.mockReturnValue(Date.parse("2050-01-01T00:00:00Z"));
-  fireEvent.click(screen.getByRole("button", { name: "English" }));
-  expect(screen.getByText("8 minutes remaining")).toBeVisible();
-  expect(vi.mocked(api).mock.calls.filter(([, init]) => !init?.method)).toHaveLength(1);
-});
-
-it("rechecks expiry at confirm click before the next countdown tick", async () => {
-  const elapsed = vi.spyOn(performance, "now").mockReturnValue(1000);
-  const item = row({ expires_at: "2026-10-31T10:01:00Z" });
-  vi.mocked(api)
-    .mockResolvedValueOnce(item)
-    .mockResolvedValueOnce({ ...item, status: "cancelled", expires_at: null });
-  render(tree(item.id));
-  const modal = await dialog("Hủy đơn");
-  fireEvent.change(within(modal).getByLabelText("Lý do hủy"), {
-    target: { value: "Không đủ hàng" },
-  });
-  elapsed.mockReturnValue(61_000);
-  fireEvent.click(within(modal).getByRole("button", { name: "Hủy đơn" }));
-  await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(api).mock.calls[1][1]?.method).not.toBe("POST");
-  expect(await screen.findByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
-});
-
 it("separates terminal recovery from order actions and replays the exact unresolved request", async () => {
-  const item = row({ approved_at: null, expires_at: null });
-  const cancelled = { ...item, status: "cancelled", cancellation_reason: "buyer_cancelled" };
+  const item = row({ status: "preparing" });
+  const cancelled = row({ status: "cancelled", cancellation_reason: "buyer_cancelled" });
   vi.mocked(api)
     .mockResolvedValueOnce(item)
     .mockRejectedValueOnce(new Error("network_error"))
@@ -223,27 +188,13 @@ it("separates terminal recovery from order actions and replays the exact unresol
   expect(screen.queryByRole("group", { name: "Thao tác đơn hàng" })).toBeNull();
 });
 
-it("keeps delivery actions when an inactive historical deadline has elapsed", async () => {
-  const item = row({
-    status: "pending_delivery",
-    approved_at: "2026-10-31T09:00:00Z",
-    expires_at: "2026-10-31T09:30:00Z",
-    server_time: "2026-10-31T10:00:00Z",
-  });
-  vi.mocked(api).mockResolvedValue(item);
-  render(tree(item.id));
-  expect(await screen.findByRole("button", { name: "Xác nhận đã giao" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Hủy đơn" })).toBeEnabled();
-});
-
 it("orders admin history by timestamp across goods, delivery and payment", async () => {
   const item = row({
     status: "completed",
-    expires_at: null,
     payment_status: "received",
     payment_method: "cash",
     placed_at: "2026-10-31T08:00:00Z",
-    approved_at: "2026-10-31T08:10:00Z",
+    prepared_at: "2026-10-31T08:10:00Z",
     delivered_at: "2026-10-31T08:20:00Z",
     payment_received_at: "2026-10-31T08:30:00Z",
   });
@@ -259,15 +210,11 @@ it("orders admin history by timestamp across goods, delivery and payment", async
   ]);
 });
 
-it("cancels unapproved goods with only a cancellation reason", async () => {
-  const item = row({ approved_at: null, expires_at: null });
+it("cancels unprepared goods with only a cancellation reason", async () => {
+  const item = row({ status: "preparing" });
   vi.mocked(api)
     .mockResolvedValueOnce(item)
-    .mockResolvedValueOnce({
-      ...item,
-      status: "cancelled",
-      cancelled_at: "2026-10-31T10:03:00Z",
-    });
+    .mockResolvedValueOnce(row({ status: "cancelled", cancelled_at: "2026-10-31T10:03:00Z" }));
   render(tree(item.id));
   const modal = await dialog("Hủy đơn");
   expect(within(modal).getAllByRole("textbox")).toHaveLength(1);

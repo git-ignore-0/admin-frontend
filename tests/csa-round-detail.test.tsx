@@ -448,7 +448,7 @@ it("checks the latest order only when a member drawer is opened and gates reopen
       ? storeOrderFixture({
           id,
           status: "pending_delivery",
-          approved_at: round.server_time,
+          prepared_at: round.server_time,
           server_time: round.server_time,
           csa: {
             selection: {
@@ -529,7 +529,7 @@ it.each(["Escape", "save", "permission_denied", "csrf_rejected"])(
         return storeOrderFixture({
           id,
           status: "pending_review",
-          approved_at: null,
+          prepared_at: null,
           server_time: round.server_time,
           csa: { selection: person, round: closedRound },
         });
@@ -632,7 +632,7 @@ it.each([
         return storeOrderFixture({
           id,
           status: "pending_review",
-          approved_at: null,
+          prepared_at: null,
           server_time: round.server_time,
           csa: {
             selection: {

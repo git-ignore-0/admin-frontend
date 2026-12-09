@@ -27,14 +27,12 @@ vi.mock("next/navigation", () => ({
 const publicOrigin = "https://store.example.test/";
 const token = "a2".repeat(32);
 const shareUrl = `https://store.example.test/store/orders/share/vi#token=${token}`;
-const order = storeOrderFixture({ expires_at: null });
+const order = storeOrderFixture();
 const other = storeOrderFixture({
   id: "14111111-1111-4111-8111-111111111111",
   reference_code: "NFV-STORE-002",
-  expires_at: null,
 });
 const csa = storeOrderFixture({
-  expires_at: null,
   csa: {
     round: {
       id: other.id,
@@ -132,16 +130,15 @@ afterEach(() => {
 });
 
 it.each([
-  storeOrderFixture({ status: "pending_delivery", expires_at: null }),
-  storeOrderFixture({ status: "delivered", expires_at: null }),
+  storeOrderFixture({ status: "pending_delivery" }),
+  storeOrderFixture({ status: "delivered" }),
   storeOrderFixture({
     status: "completed",
     payment_status: "received",
     payment_method: "cash",
     payment_received_at: "2026-10-31T10:00:00Z",
-    expires_at: null,
   }),
-  storeOrderFixture({ status: "cancelled", expires_at: null }),
+  storeOrderFixture({ status: "cancelled" }),
   adminDeliveredStoreOrderFixture(),
   csa,
 ])("shows one utility action for valid order fixture %#", async (shown) => {

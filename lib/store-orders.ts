@@ -1,20 +1,24 @@
-import { storeOrderInitialStatuses } from "@/lib/admin-store-order-api";
 import { formatAdminDate } from "@/lib/admin-date";
 import { requirePaginatedList } from "@/lib/api-response";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { api, apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
+import type { AdminLocale } from "@/lib/admin-i18n";
 import {
   commerceLineSubtotalVnd,
   commercePriceBasis,
+  formatWeightKg,
   isCommerceSaleMode,
+  parseCommerceQuantity,
+  weightDraftText,
 } from "@/lib/commerce-quantity";
 import { csaRoundStatuses } from "@/lib/csa-rounds";
 import type {
   PaginationMeta,
   StoreOrder,
   StoreOrderAction,
-  StoreApprovalSource,
+  StorePrepareLine,
+  StoreOrderSource,
   StoreOrderSort,
   StoreOrderStatus,
   StorePaymentStatus,
@@ -39,7 +43,9 @@ export type StoreOrderCreatedBy = (typeof storeOrderCreators)[number];
 
 export const storeOrderDisplayStatuses = [
   "pending_review",
+  "preparing",
   "pending_delivery",
+  "shipping",
   "delivered",
   "completed",
   "cancelled",
@@ -57,10 +63,6 @@ export function storeOrderStatusQuery(
   status: StoreOrderDisplayStatus | "",
 ): Pick<StoreOrderQuery, "status"> {
   return { status };
-}
-
-export function storeOrderHasDeadline(order: Pick<StoreOrder, "status" | "expires_at">) {
-  return Boolean(order.expires_at) && order.status === "pending_review";
 }
 
 export function buildStoreOrderQuery(query: StoreOrderQuery) {
@@ -83,7 +85,7 @@ export const storePaymentMethods = ["cash", "bank_transfer"] as const;
 const storeOrderSorts: StoreOrderSort[] = [
   "created_desc",
   "created_asc",
-  "deadline_asc",
+  "delivery_date_asc",
   "total_desc",
 ];
 
@@ -149,14 +151,12 @@ function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_PATH_SEGMENT.test(value);
 }
 
+const storeOrderSources: StoreOrderSource[] = ["customer", "admin", "csa_round"];
+
 function hasStoreOrderCreation(value: unknown) {
   return (
     value === undefined ||
-    (isApiObject(value) &&
-      value.origin === "admin" &&
-      (value.actor_id === null || isUuid(value.actor_id)) &&
-      (value.initial_status === undefined ||
-        storeOrderInitialStatuses.some((status) => status === value.initial_status)))
+    (isApiObject(value) && (value.actor_id === null || isUuid(value.actor_id)))
   );
 }
 
@@ -166,15 +166,16 @@ function hasStoreOrderSummary(order: StoreOrder) {
     typeof order.id === "string" &&
     typeof order.reference_code === "string" &&
     hasStoreOrderCreation(order.creation) &&
+    storeOrderSources.includes(order.source) &&
+    Array.isArray(order.allowed_actions) &&
+    order.allowed_actions.every((action) => typeof action === "string") &&
     storeOrderDisplayStatuses.includes(order.status) &&
     paymentStatuses.includes(order.payment_status) &&
     typeof order.total_vnd === "string" &&
     typeof order.created_at === "string" &&
     typeof order.placed_at === "string" &&
     (order.payment_method === null || storePaymentMethods.includes(order.payment_method)) &&
-    typeof order.created_by_admin === "boolean" &&
     typeof order.server_time === "string" &&
-    (order.expires_at === null || typeof order.expires_at === "string") &&
     isApiObject(order.shipping_address) &&
     typeof order.shipping_address.recipient_name === "string" &&
     typeof order.shipping_address.phone_number === "string" &&
@@ -236,6 +237,12 @@ function hasOrderLine(value: unknown): value is StoreOrder["lines"][number] {
     value.quantity > 0 &&
     count(value.quota_quantity) &&
     count(value.cash_quantity) &&
+    count(value.ordered_quantity) &&
+    count(value.ordered_quota_quantity) &&
+    count(value.ordered_cash_quantity) &&
+    isVnd(value.ordered_cash_subtotal_vnd) &&
+    value.ordered_cash_quantity + value.ordered_quota_quantity === value.ordered_quantity &&
+    value.quantity <= value.ordered_quantity &&
     (value.quota_group_id === null || isUuid(value.quota_group_id)) &&
     (value.quota_cost === null ||
       (typeof value.quota_cost === "number" && Number.isFinite(value.quota_cost))) &&
@@ -344,21 +351,26 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     (order.buyer_user_id != null && !isUuid(order.buyer_user_id)) ||
     (order.locale !== "vi" && order.locale !== "en") ||
     !isTimestamp(order.server_time) ||
-    (order.expires_at !== null && !isTimestamp(order.expires_at)) ||
     !stringFields(order.shipping_address, ["province_code", "ward_code", "address"]) ||
-    ![order.subtotal_vnd, order.shipping_fee_vnd, order.total_vnd].every(isVnd) ||
+    ![
+      order.subtotal_vnd,
+      order.ordered_subtotal_vnd,
+      order.shipping_fee_vnd,
+      order.total_vnd,
+      order.ordered_total_vnd,
+    ].every(isVnd) ||
     ![
       "delivery_date",
       "shipping_discount_reason",
-      "discount_amount_vnd",
+      "confirmed_at",
+      "prepared_at",
+      "shipping_at",
       "payment_received_at",
-      "approved_at",
       "delivered_at",
       "cancelled_at",
       "reconciliation_note",
       "cancellation_reason",
     ].every((field) => optionalText((order as Record<string, unknown>)[field])) ||
-    (order.coupon != null && (!isApiObject(order.coupon) || !optionalText(order.coupon.code))) ||
     (order.shipping_benefit != null &&
       (!isApiObject(order.shipping_benefit) ||
         !isUuid(order.shipping_benefit.round_id) ||
@@ -400,14 +412,10 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
         isUuid(row.id) &&
         row.sale_mode === lines.get(row.line_id)?.sale_mode &&
         count(row.quantity) &&
-        row.quantity > 0 &&
-        count(row.restocked_quantity) &&
-        count(row.restock_remaining_quantity) &&
-        typeof row.restock_eligible === "boolean" &&
-        optionalText(row.restock_unavailable_reason),
+        row.quantity > 0,
     ) ||
     !isApiObject(inventory) ||
-    typeof inventory.refresh_required_before_approve !== "boolean" ||
+    typeof inventory.refresh_required_before_prepare !== "boolean" ||
     !hasSourceLines(inventory.lines, order.lines) ||
     !Array.isArray(inventory.candidates) ||
     !inventory.candidates.every((row) => batchRow(row) && count(row.available_quantity)) ||
@@ -508,6 +516,19 @@ export function isStoreOrderMissing(error: unknown) {
   return status === 404 && message === "store_order_not_found";
 }
 
+const storeOrderActionPaths: Record<StoreOrderAction, string> = {
+  confirm: "confirm",
+  prepare: "prepare",
+  start_delivery: "start-delivery",
+  deliver: "deliver",
+  record_payment: "record-payment",
+  cancel: "cancel",
+  change_delivery_date: "delivery-date",
+};
+
+/** Every Admin action of the lifecycle, in the order the buttons appear. */
+const storeOrderActions = Object.keys(storeOrderActionPaths) as StoreOrderAction[];
+
 export async function mutateStoreOrder(
   id: string,
   action: StoreOrderAction,
@@ -517,7 +538,7 @@ export async function mutateStoreOrder(
   const key = payload.idempotency_key;
   if (!isUuid(id) || !isUuid(key)) throw invalidApiResponse();
   const orderId = id.toLowerCase();
-  const path = `admin/store-orders/${orderId}/${action}`;
+  const path = `admin/store-orders/${orderId}/${storeOrderActionPaths[action]}`;
   const init = {
     method: "POST",
     body: JSON.stringify(payload),
@@ -531,7 +552,7 @@ export async function mutateStoreOrder(
     !isApiObject(receipt) ||
     !isUuid(receipt.order_id) ||
     receipt.order_id.toLowerCase() !== orderId ||
-    receipt.action !== action.replaceAll("-", "_") ||
+    receipt.action !== action ||
     !isUuid(receipt.idempotency_key) ||
     receipt.idempotency_key.toLowerCase() !== key.toLowerCase()
   ) {
@@ -548,110 +569,125 @@ export async function mutateStoreOrder(
 
 export type StoreOrderConfirmation = {
   action: StoreOrderAction;
-  minimumRestocked?: Record<string, number>;
+  /** The delivery date a `change_delivery_date` request asked for. */
+  deliveryDate?: string;
 };
 
 /** An action receipt confirms the write even when this projection needs a fresh read. */
 export function reflectsStoreOrderAction(
   order: StoreOrder,
-  { action, minimumRestocked }: StoreOrderConfirmation,
+  { action, deliveryDate }: StoreOrderConfirmation,
 ) {
   switch (action) {
-    case "approve":
-      return isTimestamp(order.approved_at);
-    case "cancel":
-      return isTimestamp(order.cancelled_at);
+    case "confirm":
+      return isTimestamp(order.confirmed_at);
+    case "prepare":
+      return isTimestamp(order.prepared_at);
+    case "start_delivery":
+      return isTimestamp(order.shipping_at);
     case "deliver":
       return isTimestamp(order.delivered_at);
-    case "record-payment":
+    case "record_payment":
       return isTimestamp(order.payment_received_at);
-    case "restock":
-      return Object.entries(minimumRestocked ?? {}).every(([id, minimum]) =>
-        order.allocations?.some((row) => row.id === id && row.restocked_quantity >= minimum),
-      );
+    case "cancel":
+      return isTimestamp(order.cancelled_at);
+    case "change_delivery_date":
+      return order.delivery_date === deliveryDate;
   }
 }
 
 export { formatCommerceMoney as formatStoreMoney } from "@/lib/commerce-quantity";
 
-export function storeDeadlineRemainingMs(
-  order: Pick<StoreOrder, "expires_at" | "server_time">,
-  clientReceivedAt: number,
-  clientNow: number,
-) {
-  if (!order.expires_at) return null;
-  const serverOffset = Date.parse(order.server_time) - clientReceivedAt;
-  return Math.max(0, Date.parse(order.expires_at) - (clientNow + serverOffset));
-}
-
-export function getStoreOrderActions(
-  order: StoreOrder,
-  { expired = false }: { expired?: boolean } = {},
-): StoreOrderAction[] {
-  const actions: StoreOrderAction[] = [];
-  const csaReady = !order.csa || ["locked", "confirmed"].includes(order.csa.selection.state);
-  if (order.status === "pending_review" && csaReady) actions.push("approve");
-  if (["pending_review", "pending_delivery"].includes(order.status)) actions.push("cancel");
-  if (order.status === "pending_delivery") actions.push("deliver");
-  // Payment is collected on delivery and confirmed afterwards; it completes the order.
-  if (order.status === "delivered" && order.payment_status === "unconfirmed")
-    actions.push("record-payment");
-  if (
-    order.status === "cancelled" &&
-    order.approved_at &&
-    order.allocations?.some(
-      (allocation) =>
-        allocation.restock_remaining_quantity > 0 && allocation.restock_eligible === true,
-    )
-  )
-    actions.push("restock");
-  return expired && storeOrderHasDeadline(order)
-    ? actions.filter((action) => !["approve", "cancel", "deliver"].includes(action))
-    : actions;
+/** What Core says the Admin may do next; the CMS never infers it from the status. */
+export function getStoreOrderActions(order: Pick<StoreOrder, "allowed_actions">) {
+  return storeOrderActions.filter((action) => order.allowed_actions.includes(action));
 }
 
 export function getStoreOrderPrimaryAction(
   actions: readonly StoreOrderAction[],
 ): StoreOrderAction | null {
-  const priority: StoreOrderAction[] = ["record-payment", "approve", "deliver"];
+  const priority: StoreOrderAction[] = [
+    "record_payment",
+    "confirm",
+    "prepare",
+    "start_delivery",
+    "deliver",
+  ];
   return priority.find((action) => actions.includes(action)) ?? null;
 }
 
-export type StoreFarmDraft = ReadonlyMap<string, string | null>;
+/** The Farm and quantity the Admin sets for each line while preparing the order. */
+export type StorePrepareDraft = ReadonlyMap<
+  string,
+  { farmId: string | null; quantity: string; locale: AdminLocale }
+>;
 
-export function reconcileStoreFarmDraft(
+export function reconcileStorePrepareDraft(
   order: StoreOrder,
-  previous?: StoreFarmDraft,
-): StoreFarmDraft {
+  locale: AdminLocale,
+  previous?: StorePrepareDraft,
+): StorePrepareDraft {
   return new Map(
     (order.source_inventory?.lines ?? []).map(({ line_id, suggested_farm_id }) => {
       const id = line_id.toLowerCase();
+      const line = order.lines.find((item) => item.id.toLowerCase() === id);
+      const kept = previous?.get(id);
       return [
         id,
-        previous?.has(id) ? (previous.get(id) ?? null) : (suggested_farm_id?.toLowerCase() ?? null),
+        kept ?? {
+          farmId: suggested_farm_id?.toLowerCase() ?? null,
+          quantity: line
+            ? line.sale_mode === "weight"
+              ? formatWeightKg(line.quantity, locale, false)
+              : String(line.quantity)
+            : "",
+          locale,
+        },
       ];
     }),
   );
 }
 
 type FarmSelectionError = "chooseFarm" | "noEligibleFarm" | "farmIneligible" | "farmUnavailable";
+type QuantityError = "outOfRange";
 
-export function inspectStoreFarmDraft(order: StoreOrder, draft: StoreFarmDraft) {
+/**
+ * Checks what the Admin entered against the order. A line may be prepared for fewer than
+ * ordered but never more, and the Farm must hold the quantity prepared, not the quantity
+ * ordered, so a short Farm becomes usable once the line is lowered.
+ */
+export function inspectStorePrepareDraft(
+  order: StoreOrder,
+  draft: StorePrepareDraft,
+  locale: AdminLocale,
+) {
   const inventory = new Map(
     (order.source_inventory?.lines ?? []).map((line) => [line.line_id.toLowerCase(), line]),
   );
   const selections = new Map<
     string,
-    { value: string | null; line: StoreSourceLine; error?: FarmSelectionError }
+    {
+      value: string | null;
+      line: StoreSourceLine;
+      quantity: number | null;
+      quantityError?: QuantityError;
+      error?: FarmSelectionError;
+    }
   >();
-  const sources: StoreApprovalSource[] = [];
-  for (const { id } of order.lines) {
-    const key = id.toLowerCase();
-    const line = inventory.get(key);
-    if (!line) continue;
-    const value = draft.get(key) ?? null;
-    const farm = line.farms.find((option) => option.farm_id.toLowerCase() === value);
-    const error = value
+  const lines: StorePrepareLine[] = [];
+  for (const orderLine of order.lines) {
+    const key = orderLine.id.toLowerCase();
+    const source = inventory.get(key);
+    const entry = draft.get(key);
+    if (!source || !entry) continue;
+    const quantity = parsePrepareQuantity(entry, orderLine, locale);
+    const needed = quantity ?? orderLine.quantity;
+    const line = {
+      ...source,
+      farms: source.farms.map((farm) => ({ ...farm, eligible: farm.available_quantity >= needed })),
+    };
+    const farm = line.farms.find((option) => option.farm_id.toLowerCase() === entry.farmId);
+    const error = entry.farmId
       ? !farm
         ? "farmUnavailable"
         : !farm.eligible
@@ -660,16 +696,34 @@ export function inspectStoreFarmDraft(order: StoreOrder, draft: StoreFarmDraft) 
       : line.farms.some((option) => option.eligible)
         ? "chooseFarm"
         : "noEligibleFarm";
-    selections.set(key, { value, line, error });
-    if (farm && !error) sources.push({ line_id: id, farm_id: farm.farm_id });
+    const quantityError = quantity === null ? "outOfRange" : undefined;
+    selections.set(key, { value: entry.farmId, line, quantity, quantityError, error });
+    if (farm && !error && quantity !== null)
+      lines.push({ line_id: orderLine.id, quantity, farm_id: farm.farm_id });
   }
   const valid =
     order.lines.length > 0 &&
     order.lines.length <= 100 &&
-    sources.length === order.lines.length &&
+    lines.length === order.lines.length &&
     selections.size === order.lines.length &&
     draft.size === selections.size;
-  return { selections, sources: valid ? sources : null };
+  return { selections, lines: valid ? lines : null };
+}
+
+/** 1 up to the ordered quantity: the Admin may lower a line, never raise or empty it. */
+export function parsePrepareQuantity(
+  entry: { quantity: string; locale: AdminLocale },
+  line: Pick<StoreOrder["lines"][number], "sale_mode" | "quantity">,
+  locale: AdminLocale,
+) {
+  const raw =
+    line.sale_mode === "weight"
+      ? weightDraftText(entry.quantity, entry.locale, locale)
+      : entry.quantity;
+  return line.sale_mode === "weight"
+    ? (parseCommerceQuantity(raw, { saleMode: "weight", locale, min: 1, max: line.quantity })
+        .value ?? null)
+    : parseStoreQuantity(raw, 1, line.quantity);
 }
 
 export const MAX_STORE_QUANTITY = 999999;
@@ -702,8 +756,8 @@ export class IdempotencyKeyStore {
 
   constructor(private readonly createKey: () => string = () => crypto.randomUUID()) {}
 
-  forPayload(action: StoreOrderAction, payload: unknown, revision?: unknown) {
-    const fingerprint = JSON.stringify(stableValue({ payload, revision }));
+  forPayload(action: StoreOrderAction, payload: unknown) {
+    const fingerprint = JSON.stringify(stableValue(payload));
     const existing = this.current.get(action);
     if (existing?.fingerprint === fingerprint) return existing.key;
     const key = this.createKey();
@@ -727,4 +781,29 @@ export function formatStoreDeliveryDate(order: Pick<StoreOrder, "csa" | "deliver
 export function formatStoreShippingBenefitDate(order: Pick<StoreOrder, "shipping_benefit">) {
   const benefit = order.shipping_benefit;
   return formatAdminDate(benefit?.delivery_date ?? benefit?.delivery_at);
+}
+
+/**
+ * The totals an order would have once prepared, mirroring Core: quota-covered units are
+ * kept and the cash part is reduced first. Core recalculates and has the final word.
+ */
+export function previewStorePreparedTotals(
+  order: Pick<StoreOrder, "lines" | "shipping_fee_vnd">,
+  lines: readonly Pick<StorePrepareLine, "line_id" | "quantity">[],
+) {
+  const quantities = new Map(
+    lines.map(({ line_id, quantity }) => [line_id.toLowerCase(), quantity]),
+  );
+  const rows = order.lines.map((line) => {
+    const quantity = quantities.get(line.id.toLowerCase()) ?? line.quantity;
+    const quota = Math.min(line.ordered_quota_quantity, quantity);
+    const cash = commerceLineSubtotalVnd(
+      line.sale_mode,
+      quantity - quota,
+      BigInt(line.unit_price_vnd),
+    );
+    return { line, quantity, cash };
+  });
+  const subtotal = rows.reduce((total, row) => total + row.cash, 0n);
+  return { rows, subtotal, total: subtotal + BigInt(order.shipping_fee_vnd) };
 }

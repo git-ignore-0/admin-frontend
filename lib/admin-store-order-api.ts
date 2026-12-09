@@ -18,7 +18,7 @@ export { MAX_ORDER_QUANTITY } from "@/lib/commerce-quantity";
 export const MAX_ORDER_AMOUNT = BigInt(Number.MAX_SAFE_INTEGER);
 
 /** The state an Admin-created order starts in; it then follows the normal lifecycle. */
-export const storeOrderInitialStatuses = ["pending_delivery", "delivered"] as const;
+export const storeOrderInitialStatuses = ["preparing", "delivered"] as const;
 export type StoreOrderInitialStatus = (typeof storeOrderInitialStatuses)[number];
 /** Which Products the catalog lists: orderable now (`new`) or also discontinued (`historical`). */
 export type StoreOrderProductKind = "new" | "historical";

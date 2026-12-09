@@ -343,6 +343,9 @@ it.each([null, userId])(
       unit_price_vnd: "10000",
       cash_quantity: 5,
       cash_subtotal_vnd: "50000",
+      ordered_quantity: 5,
+      ordered_cash_quantity: 5,
+      ordered_cash_subtotal_vnd: "50000",
     };
     const soldOut = {
       ...product,
@@ -394,7 +397,7 @@ it.each([null, userId])(
     expect(screen.queryByRole("textbox", { name: /Quantity · (Basil|Carrot)/ })).toBeNull();
     expect(screen.getByRole("note")).toHaveTextContent("Basil");
     expect(screen.getByRole("note")).toHaveTextContent("Carrot");
-    expect(statusSelect()).toHaveValue("Awaiting delivery");
+    expect(statusSelect()).toHaveValue("Preparing");
     expect(screen.getByRole("textbox", { name: "Delivery date" })).toHaveValue("");
     if (buyer === null)
       expect(screen.getByRole("textbox", { name: /recipient name/i })).toHaveValue(
@@ -417,7 +420,7 @@ it.each([null, userId])(
 const statusSelect = () => screen.getByRole("combobox", { name: /Starting status/ });
 
 function selectOrder(status: StoreOrderInitialStatus, buyer: "user" | "guest") {
-  if (status !== "pending_delivery") selectOption(statusSelect(), status);
+  if (status !== "preparing") selectOption(statusSelect(), status);
   if (status !== "delivered") {
     fireEvent.change(screen.getByRole("textbox", { name: "Delivery date" }), {
       target: { value: isoDateToAdminInput(adminTodayIso()) },
@@ -434,7 +437,7 @@ function addProduct(name = "Tomato") {
 }
 
 async function setupDraft(
-  status: StoreOrderInitialStatus = "pending_delivery",
+  status: StoreOrderInitialStatus = "preparing",
   buyer: "user" | "guest" = "user",
 ) {
   selectOrder(status, buyer);
@@ -505,7 +508,7 @@ async function approveQuote() {
   fireEvent.click(confirm);
 }
 
-it.each(["pending_delivery", "delivered"] as const)(
+it.each(["preparing", "delivered"] as const)(
   "blocks quote and creation for an unsupported %s guest address",
   async (kind) => {
     const orderFetch = vi.fn(async (path: string, init: RequestInit) => {
@@ -679,7 +682,7 @@ it("shares an in-flight area read and retires the quote when the draft changes",
   expect(readBody(orderFetch.mock.calls[0][1])).toMatchObject({ lines: [{ quantity: 3 }] });
 });
 
-it.each(["pending_delivery", "delivered"] as const)(
+it.each(["preparing", "delivered"] as const)(
   "blocks direct submission for a %s guest whose phone is outside the mobile format",
   async (kind) => {
     const getAreas = vi.fn(async () => Response.json({ data: supportedShippingAreas }));
@@ -784,7 +787,7 @@ it("focuses the required phone on submit and preserves a Backend guest phone err
   );
   stubOrderFetch(orderFetch);
   render(tree());
-  await setupDraft("pending_delivery", "guest");
+  await setupDraft("preparing", "guest");
   const input = guestPhone();
   fireEvent.change(input, { target: { value: "" } });
   fireEvent.submit(input.form!);
@@ -1113,8 +1116,8 @@ it("keeps the key when the current Admin session changes during recovery", async
 });
 
 it.each([
-  ["pending_delivery", "user"],
-  ["pending_delivery", "guest"],
+  ["preparing", "user"],
+  ["preparing", "guest"],
   ["delivered", "user"],
   ["delivered", "guest"],
 ] as const)(
@@ -1131,7 +1134,7 @@ it.each([
     );
     render(tree());
     expect(screen.getByRole("heading", { name: "Create order" })).toBeInTheDocument();
-    expect(statusSelect()).toHaveValue("Awaiting delivery");
+    expect(statusSelect()).toHaveValue("Preparing");
     submitDraft();
     expect(requests).toEqual([]);
     await setupDraft(status, buyer);
@@ -1231,8 +1234,8 @@ it.each([
     });
     expect(priceInput("Tomato")).toHaveValue(formattedPrice);
     // Moving between statuses keeps what was typed.
-    selectOption(statusSelect(), "pending_delivery");
-    await waitFor(() => expect(statusSelect()).toHaveValue("Awaiting delivery"));
+    selectOption(statusSelect(), "preparing");
+    await waitFor(() => expect(statusSelect()).toHaveValue("Preparing"));
     selectOption(statusSelect(), "delivered");
     await waitFor(() => expect(statusSelect()).toHaveValue("Delivered"));
     expect(priceInput("Tomato")).toHaveValue(formattedPrice);
@@ -1267,7 +1270,7 @@ it.each([
     ),
   );
   fireEvent.click(newOrder);
-  await waitFor(() => expect(statusSelect()).toHaveValue("Awaiting delivery"));
+  await waitFor(() => expect(statusSelect()).toHaveValue("Preparing"));
   expect(feeInput()).toHaveValue("");
 });
 
@@ -1653,7 +1656,7 @@ it("maps a changed product to its row and keeps the row error until the line is 
 it("fills in the Backend's Farm and delivery fee, then clears Farms when the order is already delivered", async () => {
   stubOrderFetch(vi.fn(async () => Response.json({}, { status: 500 })));
   render(tree());
-  selectOrder("pending_delivery", "user");
+  selectOrder("preparing", "user");
   addProduct();
   await waitFor(() =>
     expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("30.000"),
@@ -1661,7 +1664,7 @@ it("fills in the Backend's Farm and delivery fee, then clears Farms when the ord
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: /Farm · / })).toHaveValue("Farm A · 10 left"),
   );
-  expect(statusSelect()).toHaveValue("Awaiting delivery");
+  expect(statusSelect()).toHaveValue("Preparing");
   fireEvent.change(screen.getByRole("textbox", { name: /Quantity/ }), { target: { value: "4" } });
   selectOption(statusSelect(), "delivered");
   expect(screen.queryByRole("combobox", { name: /Farm · / })).not.toBeInTheDocument();
@@ -1673,7 +1676,7 @@ it("drops the suggested delivery fee of the previous buyer instead of sending it
   const fetcher = vi.fn();
   stubOrderFetch(fetcher);
   render(tree());
-  selectOrder("pending_delivery", "user");
+  selectOrder("preparing", "user");
   addProduct();
   await waitFor(() =>
     expect(screen.getByRole("textbox", { name: /Delivery fee/i })).toHaveValue("30.000"),
@@ -1945,7 +1948,7 @@ it.each([5, 11])("checks the selected Farm when the quantity changes to %s", asy
   });
   vi.stubGlobal("fetch", fetcher);
   render(tree());
-  selectOrder("pending_delivery", "user");
+  selectOrder("preparing", "user");
   addProduct();
   const farm = screen.getByRole("combobox", { name: /Farm · / });
   await waitFor(() => expect(farm).toHaveValue("Farm A · 10 left"));
@@ -2149,7 +2152,7 @@ it.each([403, 503])("keeps a rejected Farm out of review after a %i lookup", asy
     return Response.json({ data: [] });
   });
   render(tree());
-  await setupDraft("pending_delivery", "guest");
+  await setupDraft("preparing", "guest");
   const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Create order" });
   fireEvent.click(submit);
   if (status === 403) {

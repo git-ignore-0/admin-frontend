@@ -22,9 +22,6 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
   ]
     .filter(Boolean)
     .join(", ");
-  const discount = /^\d+$/u.test(order.discount_amount_vnd ?? "")
-    ? BigInt(order.discount_amount_vnd ?? "0")
-    : 0n;
   const total = formatStoreMoney(order.total_vnd, locale);
   const money = (value: string) => formatStoreMoney(value, locale);
 
@@ -130,15 +127,6 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
             <th scope="row">{c.subtotal}</th>
             <td>{money(order.subtotal_vnd)}</td>
           </tr>
-          {discount > 0n && (
-            <tr>
-              <th scope="row">
-                {c.discount}
-                {order.coupon?.code ? ` (${order.coupon.code})` : ""}
-              </th>
-              <td>-{money(discount.toString())}</td>
-            </tr>
-          )}
           <tr>
             <th scope="row">{c.shippingFee}</th>
             <td>{money(order.shipping_fee_vnd)}</td>

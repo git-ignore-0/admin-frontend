@@ -78,11 +78,11 @@ function wrapper({ children }: { children: ReactNode }) {
 
 function BuyerHarness({
   type = "user",
-  status = "pending_delivery",
+  status = "preparing",
   errors,
 }: {
   type?: "user" | "guest";
-  status?: "pending_delivery" | "delivered";
+  status?: "preparing" | "delivered";
   errors?: { user?: string };
 }) {
   const [buyerType, onBuyerTypeChange] = useState(type);
@@ -294,7 +294,7 @@ it("hides a previous choice immediately and ignores a late user detail response"
   expect(result.current.address?.recipient_name).toBe("Current");
 });
 
-it.each(["pending_delivery", "delivered"] as const)(
+it.each(["preparing", "delivered"] as const)(
   "uses supported areas for %s guest orders and preserves other fields when the province changes",
   async (status) => {
     const fetcher = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(async () =>
@@ -342,10 +342,7 @@ it.each(["pending_delivery", "delivered"] as const)(
     expect(phoneInput).toHaveValue("0912345678");
     expect(address).toHaveValue("12 Main Street");
     view.rerender(
-      <BuyerHarness
-        type="guest"
-        status={status === "delivered" ? "pending_delivery" : "delivered"}
-      />,
+      <BuyerHarness type="guest" status={status === "delivered" ? "preparing" : "delivered"} />,
     );
     expect(province).toHaveValue("Second City");
     expect(fetcher).toHaveBeenCalledTimes(1);

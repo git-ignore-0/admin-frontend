@@ -1,12 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deferred } from "@/tests/deferred";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { CSAOrderPanel } from "@/components/csa-order-panel";
-import { StoreOrderDetail } from "@/components/store-order-detail";
-import { ToastProvider } from "@/components/toast-provider";
 import { StoreOrderSummary } from "@/components/store-order-summary";
 import { csaRoundsCopy } from "@/lib/csa-rounds-copy";
 import { api } from "@/lib/client-api";
@@ -56,7 +53,6 @@ function csaSummaryOrder(revision = 2): StoreOrder {
     subtotal_vnd: "0",
     total_vnd: "0",
     payment_status: "not_required",
-    expires_at: null,
     server_time: serverTime,
     csa: {
       round: {
@@ -198,7 +194,7 @@ describe("Store voucher snapshot totals", () => {
     );
   }
 
-  it("shows the saved voucher and cash subtotal before discount alongside quota-inclusive goods", () => {
+  it("shows quota-inclusive goods, the cash total and the shipping fee", () => {
     const base = storeOrderFixture();
     renderTotals({
       ...base,
@@ -206,45 +202,37 @@ describe("Store voucher snapshot totals", () => {
         { ...base.lines[0], quota_quantity: 2, cash_quantity: 1, cash_subtotal_vnd: "30000" },
       ],
       subtotal_vnd: "30000",
-      coupon: { code: "SAVED20" },
-      discount_amount_vnd: "20000",
-      total_vnd: "25000",
+      total_vnd: "45000",
+      ordered_total_vnd: "45000",
     });
 
     expect(field("Tiền hàng").getByText(/90.000/)).toBeVisible();
     expect(field("Điểm CSA").getByText(/−60.000/)).toBeVisible();
-    expect(field("Tiền mặt trước giảm giá").getByText(/30.000/)).toBeVisible();
-    expect(field("Mã voucher").getByText("SAVED20")).toBeVisible();
-    expect(field("Giảm giá voucher").getByText(/−20.000/)).toBeVisible();
     expect(field("Phí giao hàng").getByText(/15.000/)).toBeVisible();
-    expect(field("Tổng phải trả").getByText(/25.000/)).toBeVisible();
+    expect(field("Tổng phải trả").getByText(/45.000/)).toBeVisible();
+    expect(screen.queryByText("Mã voucher")).not.toBeInTheDocument();
+    expect(screen.queryByText("Giảm giá voucher")).not.toBeInTheDocument();
   });
 
-  it("uses exact API amounts and English labels for a fully discounted zero-total order", () => {
+  it("uses exact API amounts and English labels for a zero-total order", () => {
     const base = storeOrderFixture();
     renderTotals(
       {
         ...base,
-        subtotal_vnd: "9007199254740993",
-        coupon: { code: "OLD-FULL" },
-        discount_amount_vnd: "9007199254740993",
+        subtotal_vnd: "0",
         shipping_fee_vnd: "0",
         total_vnd: "0",
+        ordered_total_vnd: "0",
       },
       "en",
     );
 
-    expect(field("Cash subtotal before discount").getByText(/9,007,199,254,740,993/)).toBeVisible();
-    expect(field("Voucher code").getByText("OLD-FULL")).toBeVisible();
-    expect(field("Voucher discount").getByText(/−.*9,007,199,254,740,993/)).toBeVisible();
     expect(field("Amount due").getByText(/₫0/)).toBeVisible();
   });
 
-  it.each([undefined, null, {}])("omits voucher rows for a no-voucher snapshot %s", (coupon) => {
-    renderTotals({ ...storeOrderFixture(), coupon, discount_amount_vnd: "0" });
-    expect(screen.queryByText("Mã voucher")).not.toBeInTheDocument();
-    expect(screen.queryByText("Giảm giá voucher")).not.toBeInTheDocument();
-    expect(field("Tổng phải trả").getByText(/105.000/)).toBeVisible();
+  it("shows the ordered total before the prepared total when they differ", () => {
+    renderTotals({ ...storeOrderFixture(), total_vnd: "85000", ordered_total_vnd: "105000" });
+    expect(field("Tổng phải trả").getByText(/105.000.*→.*85.000/)).toBeVisible();
   });
 });
 
@@ -416,58 +404,4 @@ it.each([
   expect(
     within(screen.getByText("Tổng phải trả").parentElement!).getByText(/105.000/),
   ).toBeVisible();
-});
-
-it("reloads after CSA reopen even when an older expiry read is still in flight", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  let elapsed = 0;
-  const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
-  try {
-    const order = { ...csaSummaryOrder(), expires_at: "2026-11-19T18:01:00+07:00" };
-    const next = csaSummaryOrder(3);
-    next.csa!.selection.reopen_until = "2026-11-19T23:00:00+07:00";
-    const old = deferred<StoreOrder>();
-    const post = deferred<object>();
-    vi.mocked(api)
-      .mockResolvedValueOnce(order)
-      .mockResolvedValueOnce(order)
-      .mockReturnValueOnce(post.promise)
-      .mockReturnValueOnce(old.promise)
-      .mockResolvedValueOnce(next);
-
-    render(
-      <AdminI18nProvider initialLocale="en">
-        <ToastProvider>
-          <AdminQueryProvider>
-            <StoreOrderDetail orderId={order.id} />
-          </AdminQueryProvider>
-        </ToastProvider>
-      </AdminI18nProvider>,
-    );
-
-    fireEvent.click(await screen.findByRole("button", { name: "Reopen selection" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.change(await dialog.findByLabelText("Selection deadline"), {
-      target: { value: "2026-11-19T23:00" },
-    });
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm" }));
-    await act(async () => {
-      elapsed = 60_000;
-      vi.advanceTimersByTime(60_000);
-    });
-    expect(api).toHaveBeenCalledTimes(4);
-    const oldSignal = vi.mocked(api).mock.calls[3][1]?.signal;
-    expect(oldSignal?.aborted).toBe(false);
-
-    await act(async () => post.resolve({}));
-    expect(api).toHaveBeenCalledTimes(5);
-    expect(oldSignal?.aborted).toBe(true);
-    expect(await screen.findByText("19/11/2026 23:00")).toBeVisible();
-    await act(async () => old.resolve(order));
-    expect(screen.queryByText("19/11/2026 22:00")).not.toBeInTheDocument();
-    expect(screen.getByText("19/11/2026 23:00")).toBeVisible();
-  } finally {
-    clock.mockRestore();
-    vi.useRealTimers();
-  }
 });

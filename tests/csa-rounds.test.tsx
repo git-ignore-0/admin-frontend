@@ -174,7 +174,7 @@ describe("CSA rounds", () => {
   });
   it("blocks reopening an allocated order", async () => {
     vi.mocked(api).mockResolvedValue(
-      reopenOrderFixture({ status: "pending_delivery", approved_at: dates.closes_at }),
+      reopenOrderFixture({ status: "pending_delivery", prepared_at: dates.closes_at }),
     );
     render(
       <AdminI18nProvider initialLocale="en">
@@ -316,23 +316,6 @@ it("keeps the deadline form when backend rejects the selected deadline", async (
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/before the delivery day/);
   expect(input).toHaveValue("2026-11-21T20:00");
-});
-
-it("does not offer allocation approval while a CSA member is choosing again", async () => {
-  const { getStoreOrderActions } = await import("@/lib/store-orders");
-  const order = {
-    workflow_version: 1,
-    expires_at: null,
-    approved_at: null,
-    status: "pending_review",
-    total_vnd: "0",
-    payment_status: "not_required",
-    csa: { round, selection: { ...selection, state: "reselecting" } },
-  };
-  expect(getStoreOrderActions(order as never)).not.toContain("approve");
-  expect(getStoreOrderActions({ ...order, csa: { round, selection } } as never)).toContain(
-    "approve",
-  );
 });
 
 it("uses round editability metadata without fetching participants", async () => {

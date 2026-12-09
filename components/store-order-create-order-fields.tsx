@@ -120,12 +120,7 @@ export function StoreOrderCreateOrderFields({
               />
             </Input.Wrapper>
           ) : (
-            <Input.Wrapper
-              id={dateId}
-              label={c.deliveryDate}
-              required
-              error={errors.deliveryDate}
-            >
+            <Input.Wrapper id={dateId} label={c.deliveryDate} required error={errors.deliveryDate}>
               <AdminDateInput
                 id={dateId}
                 required

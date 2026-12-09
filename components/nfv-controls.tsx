@@ -410,7 +410,9 @@ const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
   visibility: { visible: "green", hidden: "gray" },
   order: {
     pending_review: "yellow",
+    preparing: "orange",
     pending_delivery: "blue",
+    shipping: "blue",
     delivered: "yellow",
     completed: "green",
     cancelled: "gray",

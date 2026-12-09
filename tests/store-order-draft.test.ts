@@ -59,7 +59,7 @@ describe("default order date", () => {
 
   it("starts as an awaiting-delivery order with the default date for both order and delivery", () => {
     expect(blankStoreOrderDraft(now)).toMatchObject({
-      status: "pending_delivery",
+      status: "preparing",
       placedAt: { date: "01/01/2027", time: "00:00" },
       deliveredAt: { date: "01/01/2027", time: "00:00" },
       adminNote: "",
@@ -69,11 +69,9 @@ describe("default order date", () => {
 
 describe("delivery date of a waiting order", () => {
   it("is never before today or before the day the order was placed", () => {
-    expect(storeOrderDeliveryMinimum(draft({ status: "pending_delivery" }), now)).toBe(
-      "2027-01-01",
-    );
+    expect(storeOrderDeliveryMinimum(draft({ status: "preparing" }), now)).toBe("2027-01-01");
     const past = draft({
-      status: "pending_delivery",
+      status: "preparing",
       placedAt: { date: "25/12/2026", time: "09:00" },
     });
     expect(storeOrderDeliveryMinimum(past, now)).toBe("2027-01-01");
@@ -90,7 +88,6 @@ describe("delivery date of a waiting order", () => {
       );
     }
   });
-
 });
 
 describe("recorded order input", () => {
@@ -98,7 +95,7 @@ describe("recorded order input", () => {
     const result = validateStoreOrderDraft(draft({ adminNote: " Khách quen " }), "vi", now);
     expect(result.input).toEqual({
       kind: "recorded",
-      initial_status: "pending_delivery",
+      initial_status: "preparing",
       placed_at: "2026-12-31T17:00:00.000Z",
       delivery_date: "2027-01-01",
       admin_note: "Khách quen",
@@ -202,8 +199,8 @@ describe("recorded order input", () => {
       guest,
       lines: [{ quantity: "2", unitPrice: "34000", farmId: "" }],
     });
-    expect(changeStoreOrderStatus(delivered, "pending_delivery").lines[0].unitPrice).toBe("34000");
-    expect(changeStoreOrderStatus(typed, "pending_delivery")).toBe(typed);
+    expect(changeStoreOrderStatus(delivered, "preparing").lines[0].unitPrice).toBe("34000");
+    expect(changeStoreOrderStatus(typed, "preparing")).toBe(typed);
   });
 });
 

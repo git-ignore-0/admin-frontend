@@ -437,7 +437,9 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                     }));
                     setFieldErrors({});
                   }}
-                  data={(["csa", "store", "both"] as const).map((value) => ({
+                  data={Array.from(
+                    new Set<CouponApplicationScope>(["csa", draft.application_scope]),
+                  ).map((value) => ({
                     value,
                     label: copy.applicationScopes[value],
                   }))}

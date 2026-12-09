@@ -62,7 +62,7 @@ it("lists the products on sale for a waiting order, only on open", async () => {
   const list = vi.mocked(listStoreProducts);
   list.mockResolvedValue({ data: [active], meta: { page: 1, page_size: 30, total: 1 } });
   const props = {
-    status: "pending_delivery",
+    status: "preparing",
     selected: [active],
     onClose: vi.fn(),
     onAdd: vi.fn(),
@@ -239,7 +239,7 @@ it("retains selections after a verification error and retries the same batch wit
   render(
     <StoreOrderProductPicker
       opened
-      status="pending_delivery"
+      status="preparing"
       selected={[]}
       onClose={vi.fn()}
       onAdd={add}
@@ -270,7 +270,7 @@ it("discards a late verification after the modal closes", async () => {
       }),
   );
   const props = {
-    status: "pending_delivery",
+    status: "preparing",
     selected: [],
     onClose: vi.fn(),
     onAdd: vi.fn(),
@@ -307,7 +307,7 @@ it("does not add products when a concurrent catalog read withdraws access", asyn
   render(
     <StoreOrderProductPicker
       opened
-      status="pending_delivery"
+      status="preparing"
       selected={[]}
       onClose={vi.fn()}
       onAdd={add}
@@ -334,7 +334,7 @@ it("lists a discontinued product on a waiting order but does not let the Admin c
   render(
     <StoreOrderProductPicker
       opened
-      status="pending_delivery"
+      status="preparing"
       selected={[]}
       onClose={vi.fn()}
       onAdd={add}

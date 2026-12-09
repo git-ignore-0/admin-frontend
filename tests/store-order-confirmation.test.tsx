@@ -21,8 +21,8 @@ vi.mock("next/navigation", () => ({
 
 const stamp = "2026-11-03T12:00:00Z";
 const otherUuid = "e2a05262-9d39-4b51-b729-4c355b8dd841";
-const initial = storeOrderFixture({ expires_at: null });
-const cancelled = { ...initial, status: "cancelled", cancelled_at: stamp } as const;
+const initial = storeOrderFixture();
+const cancelled = storeOrderFixture({ status: "cancelled", cancelled_at: stamp });
 
 function orderTree(item: StoreOrder, locale: AdminLocale = "vi") {
   return (
@@ -179,24 +179,25 @@ const farmId = "1a5940a9-71b7-464a-901c-6fca01a8b99b";
 const allocationId = "9f958471-bb55-4acc-ad7c-dc65eb24b742";
 
 it.each(["remount-with-new-suggestion", "refresh-with-farm-removed"] as const)(
-  "describes approval replay without showing an editable draft (%s)",
+  "describes prepare replay without showing an editable draft (%s)",
   async (scenario) => {
     const remount = scenario === "remount-with-new-suggestion";
     const locale = remount ? "vi" : "en";
-    const approve = remount ? "Xác nhận đủ hàng" : "Confirm all goods";
+    const approve = remount ? "Chuẩn bị hàng" : "Prepare goods";
     const retry = remount ? "Thử lại yêu cầu trước" : "Retry previous request";
     const productPanelName = remount ? "Sản phẩm" : "Products";
     const supplyingFarm = remount ? "Trang trại cung cấp" : "Supplying farm";
     const unknown = remount
-      ? /Chưa xác định được kết quả duyệt đơn/
-      : /The approval result is unconfirmed/;
-    const line = initial.lines[0];
+      ? /Chưa xác định được kết quả chốt số lượng/
+      : /The result of finalizing quantities is unconfirmed/;
+    const preparing = storeOrderFixture({ status: "preparing" });
+    const line = preparing.lines[0];
     const farmA = { farm_id: farmId, farm_name: "Farm A", available_quantity: 4, eligible: true };
     const farmB = { ...farmA, farm_id: otherUuid, farm_name: "Farm B" };
     const readAt = (farm: typeof farmB, farms: (typeof farmA)[]) => ({
-      ...initial,
+      ...preparing,
       source_inventory: {
-        refresh_required_before_approve: true,
+        refresh_required_before_prepare: true,
         lines: [sourceLineFixture(line, farms, farm.farm_id, farmA.farm_id)],
         product_reservations: [],
         candidates: [],
@@ -219,12 +220,8 @@ it.each(["remount-with-new-suggestion", "refresh-with-farm-removed"] as const)(
         await pendingReplay;
         return wire(
           {
-            ...refreshed,
-            status: "delivered",
-            approved_at: stamp,
-            delivered_at: "2026-11-04T12:00:00Z",
-            payment_status: "received",
-            payment_received_at: stamp,
+            ...storeOrderFixture({ id: order.id, status: "pending_delivery" }),
+            prepared_at: stamp,
             allocations: [
               {
                 id: allocationId,
@@ -236,15 +233,11 @@ it.each(["remount-with-new-suggestion", "refresh-with-farm-removed"] as const)(
                 start_date: "2026-11-01",
                 end_date: "2026-11-05",
                 quantity: line.quantity,
-                restocked_quantity: 0,
-                restock_remaining_quantity: line.quantity,
                 sale_mode: "unit",
-                restock_eligible: false,
-                restock_unavailable_reason: "order_not_cancelled",
               },
             ],
           },
-          receipt(order.id, "approve", key),
+          receipt(order.id, "prepare", key),
         );
       },
     );
@@ -292,7 +285,7 @@ it.each(["remount-with-new-suggestion", "refresh-with-farm-removed"] as const)(
     fireEvent.click(confirm);
     expect(
       await screen.findByRole("dialog", {
-        name: remount ? "Đang gửi yêu cầu duyệt đơn" : "Submitting approval",
+        name: remount ? "Đang gửi yêu cầu chốt số lượng" : "Submitting quantities",
       }),
     ).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
@@ -301,7 +294,9 @@ it.each(["remount-with-new-suggestion", "refresh-with-farm-removed"] as const)(
       await screen.findByText(remount ? "Đã cập nhật đơn hàng." : "Order updated."),
     ).toBeVisible();
     expect(
-      screen.getByText(remount ? "Đã giao" : "Delivered", { selector: ".mantine-Badge-label" }),
+      screen.getByText(remount ? "Đã sẵn sàng" : "Ready", {
+        selector: ".mantine-Badge-label",
+      }),
     ).toBeVisible();
     const products = within(screen.getByRole("region", { name: productPanelName }));
     const productItem = within(products.getByRole("listitem"));
@@ -314,144 +309,59 @@ it.each(["remount-with-new-suggestion", "refresh-with-farm-removed"] as const)(
     expect(sent[1]).toBe(sent[0]);
     expect(JSON.parse(sent[0])).toEqual({
       idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      sources: [{ line_id: line.id, farm_id: farmId }],
+      lines: [{ line_id: line.id, quantity: line.quantity, farm_id: farmId }],
     });
     expect(fetch).toHaveBeenCalledTimes(remount ? 5 : 4);
   },
 );
 
-it("keeps a confirmed approval with missing inventory locked until a GET reflects it", async () => {
-  const approved = { ...initial, status: "pending_delivery", approved_at: stamp } as const;
-  const reads = [initial, initial, approved];
+it("keeps a confirmed preparation with missing inventory locked until a GET reflects it", async () => {
+  const preparing = storeOrderFixture({ status: "preparing" });
+  const approved = { ...storeOrderFixture({ status: "pending_delivery" }), prepared_at: stamp };
+  const reads = [preparing, preparing, approved];
   const fetch = fetchOrders(
     () => reads.shift() ?? approved,
     ({ key }) =>
-      wire({ ...approved, source_inventory: undefined }, receipt(initial.id, "approve", key)),
+      wire({ ...approved, source_inventory: undefined }, receipt(initial.id, "prepare", key)),
   );
-  render(orderTree(initial));
-  fireEvent.click(await screen.findByRole("button", { name: "Xác nhận đủ hàng" }));
+  render(orderTree(preparing));
+  fireEvent.click(await screen.findByRole("button", { name: "Chuẩn bị hàng" }));
   fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", { name: "Xác nhận đủ hàng" }),
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Chuẩn bị hàng" }),
   );
   const notice = await screen.findByRole("alert");
   expect(notice).toHaveTextContent(/đã xác nhận/i);
-  expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
   fireEvent.click(within(notice).getByRole("button"));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
   await waitFor(() => expect(screen.getByRole("button", { name: "Làm mới" })).toBeEnabled());
-  expect(screen.getByRole("button", { name: "Xác nhận đủ hàng" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
-  expect(await screen.findByRole("button", { name: "Xác nhận đã giao" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Bắt đầu giao" })).toBeEnabled();
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   expect(fetch).toHaveBeenCalledTimes(4);
 });
 
-function historicalRestock(quantity: number): StoreOrder {
-  const line = initial.lines[0];
-  return {
-    ...cancelled,
-    approved_at: stamp,
-    allocations: [
-      {
-        id: allocationId,
-        line_id: line.id,
-        product_id: line.product_id,
-        farm_id: farmId,
-        farm_name: "A",
-        batch_id: batchId,
-        start_date: "2026-11-01",
-        end_date: "2026-11-05",
-        quantity: 3,
-        restocked_quantity: quantity,
-        restock_remaining_quantity: 3 - quantity,
-        sale_mode: "unit",
-        restock_eligible: quantity < 3,
-        restock_unavailable_reason: quantity < 3 ? null : "fully_restocked",
-      },
-    ],
-  };
-}
-
-async function openRestock() {
-  fireEvent.click(await screen.findByRole("button", { name: "Hoàn tồn kho" }));
-  const dialog = screen.getByRole("dialog");
-  fireEvent.change(within(dialog).getByRole("textbox", { name: /^Số lượng hoàn/u }), {
-    target: { value: "1" },
-  });
-  return { dialog, confirm: within(dialog).getByRole("button", { name: "Hoàn tồn kho" }) };
-}
-
-it("uses the original restock key and ledger threshold after a newer GET", async () => {
-  const before = historicalRestock(1);
-  const after = historicalRestock(2);
-  const sent: string[] = [];
-  let reads = 0;
-  fetchOrders(
-    () => (++reads === 1 ? before : after),
-    ({ body, key }) => {
-      sent.push(body);
-      return sent.length === 1 ? wire(before) : wire(after, receipt(before.id, "restock", key));
-    },
-  );
-  render(orderTree(before));
-  const { dialog, confirm } = await openRestock();
-  fireEvent.click(confirm);
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(/chưa xác định/i);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
-  fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
-  const open = screen.getByRole("button", { name: "Hoàn tồn kho" });
-  await waitFor(() => expect(open).toBeEnabled());
-  fireEvent.click(open);
-  const replay = screen.getByRole("dialog");
-  expect(within(replay).getByRole("textbox", { name: /^Số lượng hoàn/u })).toBeDisabled();
-  fireEvent.click(within(replay).getByRole("button", { name: "Hoàn tồn kho" }));
-  expect(await screen.findByText("Đã cập nhật đơn hàng.")).toBeVisible();
-  expect(sent).toHaveLength(2);
-  expect(sent[1]).toBe(sent[0]);
-});
-
-it("blocks a new restock when its receipt confirms more movement than the response shows", async () => {
-  const before = historicalRestock(1);
-  const write = vi.fn(({ key }: { key: string }) =>
-    wire(before, receipt(before.id, "restock", key)),
-  );
-  let reads = 0;
-  fetchOrders(() => historicalRestock(++reads === 2 ? 3 : 1), write);
-  render(orderTree(before));
-  const { confirm } = await openRestock();
-  fireEvent.click(confirm);
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent(/đã xác nhận/i);
-  expect(screen.getByRole("button", { name: "Hoàn tồn kho" })).toBeDisabled();
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  fireEvent.click(within(alert).getByRole("button"));
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Hoàn tồn kho" })).not.toBeInTheDocument(),
-  );
-  expect(write).toHaveBeenCalledTimes(1);
-});
-
 it("accepts a record_payment receipt that completes a delivered order", async () => {
-  const delivered = { ...initial, status: "delivered", delivered_at: stamp } as const;
+  const delivered = storeOrderFixture({ status: "delivered", delivered_at: stamp });
   const fetch = fetchOrders(
     () => delivered,
     ({ path, body, key }) => {
       expect(path).toContain("/record-payment");
       expect(JSON.parse(body)).toEqual({ idempotency_key: key, payment_method: "cash", note: "" });
       return wire(
-        {
-          ...delivered,
+        storeOrderFixture({
           status: "completed",
           payment_status: "received",
           payment_method: "cash",
           payment_received_at: stamp,
-        },
+        }),
         receipt(initial.id, "record_payment", key),
       );
     },
   );
   render(orderTree(delivered));
-  const label = "Xác nhận thanh toán";
+  const label = "Ghi nhận thanh toán";
   fireEvent.click(await screen.findByRole("button", { name: label }));
   const dialog = within(screen.getByRole("dialog"));
   selectOption(dialog.getByRole("combobox", { name: "Phương thức thanh toán" }), "cash");

@@ -5,8 +5,9 @@ import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { StoreOrderProducts } from "@/components/store-order-products";
 import {
   formatStoreMoney,
-  inspectStoreFarmDraft,
-  reconcileStoreFarmDraft,
+  inspectStorePrepareDraft,
+  reconcileStorePrepareDraft,
+  type StorePrepareDraft,
 } from "@/lib/store-orders";
 import type { StoreOrder, StoreSourceCandidate } from "@/lib/types";
 import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
@@ -26,6 +27,19 @@ function candidate(line: StoreOrder["lines"][number], batch: string, name: strin
     end_date: "2026-11-01",
     available_quantity: available,
   } satisfies StoreSourceCandidate;
+}
+
+function prepareProps(
+  order: StoreOrder,
+  onChange: (...args: unknown[]) => void,
+  draft: StorePrepareDraft = reconcileStorePrepareDraft(order, "vi"),
+) {
+  return {
+    selections: inspectStorePrepareDraft(order, draft, "vi").selections,
+    draft,
+    onChange,
+    disabled: false,
+  };
 }
 
 describe("Store order products and sources", () => {
@@ -70,10 +84,6 @@ describe("Store order products and sources", () => {
                 ...source,
                 id: "allocation-a",
                 quantity: 3,
-                restocked_quantity: 1,
-                restock_remaining_quantity: 2,
-                restock_eligible: false,
-                restock_unavailable_reason: "batch_expired",
               },
             ],
           }}
@@ -106,7 +116,7 @@ describe("Store order products and sources", () => {
     expect(within(farm).getByText("Supplying farm")).not.toBeVisible();
     expect(within(farm).getByText("Farm A")).toBeVisible();
     expect(within(farm).getByText("29/10/2026 – 01/11/2026")).toBeVisible();
-    expect(farm).not.toHaveTextContent(/quantity|allocated|restock/iu);
+    expect(farm).not.toHaveTextContent(/quantity|allocated/iu);
     expect(within(secondItem).getByText("Kale")).toBeVisible();
     expect(within(secondItem).queryByRole("group", { name: "Supplying farm" })).toBeNull();
     expect(within(panel).queryByRole("combobox")).toBeNull();
@@ -127,7 +137,7 @@ describe("Store order products and sources", () => {
     const order = storeOrderFixture({
       lines: [first, second],
       source_inventory: {
-        refresh_required_before_approve: true,
+        refresh_required_before_prepare: true,
         product_reservations: [],
         candidates: [],
         lines: [
@@ -139,14 +149,7 @@ describe("Store order products and sources", () => {
     const change = vi.fn();
     render(
       <AdminI18nProvider initialLocale="vi">
-        <StoreOrderProducts
-          order={order}
-          farms={{
-            selections: inspectStoreFarmDraft(order, reconcileStoreFarmDraft(order)).selections,
-            onChange: change,
-            disabled: false,
-          }}
-        />
+        <StoreOrderProducts order={order} prepare={prepareProps(order, change)} />
       </AdminI18nProvider>,
     );
     const firstSelect = screen.getByRole("combobox", { name: /Trang trại cung cấp Rau muống/ });
@@ -162,7 +165,7 @@ describe("Store order products and sources", () => {
     fireEvent.click(screen.getByRole("option", { name: /Cùng tên.*Còn 2/ }));
     expect(change).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("option", { name: /Cùng tên.*Còn 7/ }));
-    expect(change).toHaveBeenCalledExactlyOnceWith(first.id, farmB.farm_id);
+    expect(change).toHaveBeenCalledExactlyOnceWith(first.id, { farmId: farmB.farm_id });
   });
 
   it("shows an inline validation error and preserves the complete selected Farm name", () => {
@@ -175,7 +178,7 @@ describe("Store order products and sources", () => {
     };
     const order = storeOrderFixture({
       source_inventory: {
-        refresh_required_before_approve: true,
+        refresh_required_before_prepare: true,
         candidates: [],
         product_reservations: [],
         lines: [sourceLineFixture(line, [farm])],
@@ -185,11 +188,11 @@ describe("Store order products and sources", () => {
       <AdminI18nProvider initialLocale="vi">
         <StoreOrderProducts
           order={order}
-          farms={{
-            selections: inspectStoreFarmDraft(order, new Map([[line.id, farm.farm_id]])).selections,
-            onChange: vi.fn(),
-            disabled: false,
-          }}
+          prepare={prepareProps(
+            order,
+            vi.fn(),
+            new Map([[line.id, { farmId: farm.farm_id, quantity: "3", locale: "vi" as const }]]),
+          )}
         />
       </AdminI18nProvider>,
     );
@@ -218,7 +221,7 @@ describe("Store order products and sources", () => {
     const order = {
       ...base,
       source_inventory: {
-        refresh_required_before_approve: true,
+        refresh_required_before_prepare: true,
         candidates: [],
         product_reservations: [],
         lines: [sourceLineFixture(line, [unavailable, available])],
@@ -227,14 +230,7 @@ describe("Store order products and sources", () => {
     const onChange = vi.fn();
     render(
       <AdminI18nProvider initialLocale="vi">
-        <StoreOrderProducts
-          order={order}
-          farms={{
-            selections: inspectStoreFarmDraft(order, reconcileStoreFarmDraft(order)).selections,
-            onChange,
-            disabled: false,
-          }}
-        />
+        <StoreOrderProducts order={order} prepare={prepareProps(order, onChange)} />
       </AdminI18nProvider>,
     );
     const select = screen.getByRole("combobox", { name: /Trang trại cung cấp Rau muống/ });
@@ -242,47 +238,41 @@ describe("Store order products and sources", () => {
     expect(screen.getByRole("listbox")).toBeVisible();
     fireEvent.keyDown(select, { key: "ArrowDown", code: "ArrowDown" });
     fireEvent.keyDown(select, { key: "Enter", code: "Enter" });
-    expect(onChange).toHaveBeenCalledExactlyOnceWith(line.id, available.farm_id);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(line.id, { farmId: available.farm_id });
   });
 
   it.each([
     "pending_review",
+    "preparing",
     "pending_delivery",
+    "shipping",
     "delivered",
     "completed",
     "cancelled",
-  ] as const)(
-    "groups historical batches by Farm ID and omits restock presentation for %s",
-    (status) => {
-      const order = storeOrderFixture({ status });
-      const [line] = order.lines;
-      const allocations = ["batch-a", "batch-b", "batch-c"].map((batch, index) => ({
-        ...candidate(line, batch, "Same Farm name"),
-        id: batch,
-        farm_id: index < 2 ? "farm-a" : "farm-b",
-        end_date: `2026-11-0${index + 1}`,
-        quantity: index + 1,
-        restocked_quantity: index < 2 ? 0 : 1,
-        restock_remaining_quantity: index < 2 ? 1 : 0,
-        restock_eligible: index === 0,
-        restock_unavailable_reason: index === 1 ? "batch_expired" : null,
-      }));
-      render(
-        <AdminI18nProvider initialLocale="en">
-          <StoreOrderProducts order={{ ...order, allocations }} />
-        </AdminI18nProvider>,
-      );
-      const farmSection = within(screen.getByRole("listitem")).getByRole("group", {
-        name: "Supplying farm",
-      });
-      const section = within(farmSection);
-      expect(section.getAllByText("Same Farm name")).toHaveLength(2);
-      for (let index = 1; index <= 3; index++) {
-        expect(section.getByText(`29/10/2026 – 0${index}/11/2026`)).toBeVisible();
-        expect(section.getByText(`Qty: ${index}`)).toBeVisible();
-      }
-      expect(screen.queryByRole("combobox")).toBeNull();
-      expect(farmSection).not.toHaveTextContent(/restock/iu);
-    },
-  );
+  ] as const)("groups historical batches by Farm ID for %s", (status) => {
+    const order = storeOrderFixture({ status });
+    const [line] = order.lines;
+    const allocations = ["batch-a", "batch-b", "batch-c"].map((batch, index) => ({
+      ...candidate(line, batch, "Same Farm name"),
+      id: batch,
+      farm_id: index < 2 ? "farm-a" : "farm-b",
+      end_date: `2026-11-0${index + 1}`,
+      quantity: index + 1,
+    }));
+    render(
+      <AdminI18nProvider initialLocale="en">
+        <StoreOrderProducts order={{ ...order, allocations }} />
+      </AdminI18nProvider>,
+    );
+    const farmSection = within(screen.getByRole("listitem")).getByRole("group", {
+      name: "Supplying farm",
+    });
+    const section = within(farmSection);
+    expect(section.getAllByText("Same Farm name")).toHaveLength(2);
+    for (let index = 1; index <= 3; index++) {
+      expect(section.getByText(`29/10/2026 – 0${index}/11/2026`)).toBeVisible();
+      expect(section.getByText(`Qty: ${index}`)).toBeVisible();
+    }
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
 });

@@ -533,15 +533,15 @@ describe("Store order list", () => {
 
   it("keeps delivered visible as a filter and as the order badge", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({
-      data: [storeOrderFixture({ status: "delivered", expires_at: null })],
+      data: [storeOrderFixture({ status: "delivered" })],
       meta: { page: 1, page_size: 20, total: 21 },
     });
     view();
     const statuses = screen.getByRole("radiogroup", { name: "Trạng thái" });
-    const delivered = within(statuses).getByRole("radio", { name: "Đã giao" });
+    const delivered = within(statuses).getByRole("radio", { name: "Đã giao · Chờ thanh toán" });
     expect(delivered).toBeVisible();
     expect(
-      await screen.findByText("Đã giao", {
+      await screen.findByText("Đã giao · Chờ thanh toán", {
         selector: ".store-order-status .mantine-Badge-label",
       }),
     ).toBeVisible();
@@ -563,7 +563,7 @@ describe("Store order list", () => {
     view();
     await screen.findByText("PAID-ORDER");
     const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-    fireEvent.click(tabs.getByRole("radio", { name: "Chờ xác nhận đơn" }));
+    fireEvent.click(tabs.getByRole("radio", { name: "Chờ xác nhận" }));
     expect(screen.getByText("NFV-STORE-001")).toBeVisible();
     expect(screen.queryByText("PAID-ORDER")).not.toBeInTheDocument();
     expect(screen.queryByText("Đang tải đơn hàng…")).not.toBeInTheDocument();
@@ -585,11 +585,11 @@ describe("Store order list", () => {
     view();
     await screen.findByText("NFV-STORE-001");
     const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-    fireEvent.click(tabs.getByRole("radio", { name: "Đã giao" }));
+    fireEvent.click(tabs.getByRole("radio", { name: "Đã giao · Chờ thanh toán" }));
     await screen.findByText("DELIVERED");
     fireEvent.click(tabs.getByRole("radio", { name: "Tất cả" }));
     expect(screen.getByText("NFV-STORE-001")).toBeVisible();
-    fireEvent.click(tabs.getByRole("radio", { name: "Đã giao" }));
+    fireEvent.click(tabs.getByRole("radio", { name: "Đã giao · Chờ thanh toán" }));
     expect(screen.getByText("DELIVERED")).toBeVisible();
     expect(screen.queryByText("Đang tải đơn hàng…")).not.toBeInTheDocument();
     expect(apiEnvelope).toHaveBeenCalledTimes(2);
@@ -605,7 +605,7 @@ describe("Store order list", () => {
     view();
     expect(await screen.findByText("PRIVATE-ORDER")).toBeVisible();
     const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-    fireEvent.click(tabs.getByRole("radio", { name: "Đã giao" }));
+    fireEvent.click(tabs.getByRole("radio", { name: "Đã giao · Chờ thanh toán" }));
     await screen.findByRole("alert");
     fireEvent.click(tabs.getByRole("radio", { name: "Tất cả" }));
     expect(screen.queryByText("PRIVATE-ORDER")).not.toBeInTheDocument();
@@ -618,7 +618,6 @@ describe("Store order list", () => {
         storeOrderFixture({
           reference_code: "UNPAID",
           status: "delivered",
-          expires_at: null,
         }),
         storeOrderFixture({
           id: "other",
@@ -626,7 +625,6 @@ describe("Store order list", () => {
           status: "completed",
           payment_status: "received",
           payment_method: "cash",
-          expires_at: null,
         }),
       ],
       meta: { page: 1, page_size: 20, total: 2 },
@@ -740,9 +738,9 @@ describe("Store order list", () => {
     view();
     await screen.findByText("NFV-STORE-001");
     fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
-    await screen.findByText("Đã giao", { selector: ".mantine-Badge-label" });
+    await screen.findByText("Đã giao · Chờ thanh toán", { selector: ".mantine-Badge-label" });
     const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-    fireEvent.click(tabs.getByRole("radio", { name: "Chờ xác nhận đơn" }));
+    fireEvent.click(tabs.getByRole("radio", { name: "Chờ xác nhận" }));
     expect(screen.getByText("Không có đơn hàng phù hợp.")).toBeVisible();
     expect(apiEnvelope).toHaveBeenCalledTimes(2);
   });
@@ -772,7 +770,7 @@ describe("Store order list", () => {
       await screen.findByText("ALL");
       const pending = within(screen.getByRole("radiogroup", { name: "Trạng thái" })).getByRole(
         "radio",
-        { name: "Chờ xác nhận đơn" },
+        { name: "Chờ xác nhận" },
       );
       fireEvent.click(pending);
       await screen.findByText("PENDING-1");
@@ -842,7 +840,7 @@ describe("Store order list", () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getAllByText("Chờ xác nhận đơn", {
+      screen.getAllByText("Chờ xác nhận", {
         selector: ".store-order-status .mantine-Badge-label",
       }),
     ).toHaveLength(2);
@@ -867,11 +865,7 @@ describe("Store order list", () => {
       "dateTime",
       storeOrderFixture().placed_at,
     );
-    expect(cells[5]).toHaveTextContent("Hạn xử lý:");
-    expect(cells[5].querySelector("time")).toHaveAttribute(
-      "dateTime",
-      storeOrderFixture().expires_at,
-    );
+    expect(cells[5]).not.toHaveTextContent("Hạn xử lý");
     expect(screen.getByText(/105\.000/)).toBeVisible();
     expect(screen.getByRole("searchbox")).toHaveClass("mantine-TextInput-input");
     for (const select of screen.getAllByRole("combobox")) {
@@ -879,7 +873,7 @@ describe("Store order list", () => {
     }
     expect(screen.getByRole("button", { name: "Tìm kiếm" })).toHaveClass("mantine-ActionIcon-root");
     expect(
-      screen.getAllByText("Chờ xác nhận đơn", {
+      screen.getAllByText("Chờ xác nhận", {
         selector: ".store-order-status .mantine-Badge-label",
       })[0],
     ).toBeVisible();
@@ -966,7 +960,7 @@ describe("Store order list", () => {
   it("labels who created each order and filters by it", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({
       data: [
-        storeOrderFixture({ reference_code: "BY-CUSTOMER", created_by_admin: false }),
+        storeOrderFixture({ reference_code: "BY-CUSTOMER", source: "customer" }),
         adminDeliveredStoreOrderFixture({
           id: "99999999-9999-4999-8999-999999999999",
           reference_code: "BY-ADMIN",
@@ -975,16 +969,18 @@ describe("Store order list", () => {
       meta: { page: 1, page_size: 20, total: 2 },
     });
     view();
-    expect(await screen.findByText("User")).toBeVisible();
-    expect(screen.getByText("Admin")).toBeVisible();
+    expect(await screen.findByText("Đơn khách")).toBeVisible();
+    expect(screen.getByText("Đơn Admin tạo")).toBeVisible();
 
     const filters = screen.getByRole("button", { name: "Bộ lọc" });
     await waitFor(() => expect(filters).toBeEnabled());
     fireEvent.click(filters);
     selectOption(screen.getByRole("combobox", { name: "Người tạo đơn" }), "admin");
     // The complete first page is already cached, so the filter narrows it without a new request.
-    await waitFor(() => expect(within(screen.getByRole("table")).queryByText("User")).toBeNull());
-    expect(within(screen.getByRole("table")).getByText("Admin")).toBeVisible();
+    await waitFor(() =>
+      expect(within(screen.getByRole("table")).queryByText("Đơn khách")).toBeNull(),
+    );
+    expect(within(screen.getByRole("table")).getByText("Đơn Admin tạo")).toBeVisible();
     expect(window.location.search).toContain("created_by=admin");
   });
 
@@ -1020,7 +1016,7 @@ describe("Store order list", () => {
     view();
     fireEvent.click(
       within(screen.getByRole("radiogroup", { name: "Trạng thái" })).getByRole("radio", {
-        name: "Chờ xác nhận đơn",
+        name: "Chờ xác nhận",
       }),
     );
     expect(await screen.findByText("LATEST")).toBeVisible();
@@ -1121,7 +1117,7 @@ it.each([
     const orderLink = table.getByRole("link", { name: /^NFV-STORE-001:/ });
     const row = orderLink.closest("tr")!;
     const [reference, recipient, creator, delivery, amount] = within(row).getAllByRole("cell");
-    expect(creator).toHaveTextContent(locale === "vi" ? /Admin|User/ : /Admin|User/);
+    expect(creator).toHaveTextContent(locale === "vi" ? "Đơn khách" : "Customer order");
     expect(reference.querySelector("time")).toHaveTextContent("29/11/2026 01:30");
     expect(reference).not.toHaveTextContent("20/11/2026");
     expect(recipient).toHaveTextContent("0901234567");
@@ -1142,7 +1138,7 @@ it.each([
   },
 );
 
-it("shows the five order states as filters", async () => {
+it("shows the seven order states as filters", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({
     data: [storeOrderFixture({ status: "cancelled" })],
     meta: { page: 1, page_size: 20, total: 21 },
@@ -1150,82 +1146,9 @@ it("shows the five order states as filters", async () => {
   view();
   await screen.findByRole("link", { name: /NFV-STORE-001/u });
   const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-  expect(tabs.getAllByRole("radio")).toHaveLength(6);
+  expect(tabs.getAllByRole("radio")).toHaveLength(8);
   fireEvent.click(tabs.getByRole("radio", { name: "Hoàn thành" }));
   await waitFor(() =>
     expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=completed"),
   );
-});
-
-it("reconciles a mounted page at the backend deadline without inventing a local cancelled state", async () => {
-  vi.useFakeTimers();
-  try {
-    vi.mocked(apiEnvelope)
-      .mockResolvedValueOnce({
-        data: [
-          storeOrderFixture({
-            server_time: "2026-11-20T09:00:00Z",
-            expires_at: "2026-11-20T09:00:01Z",
-          }),
-        ],
-        meta: { page: 1, page_size: 20, total: 1 },
-      })
-      .mockResolvedValueOnce({
-        data: [storeOrderFixture({ status: "cancelled" })],
-        meta: { page: 1, page_size: 20, total: 1 },
-      });
-    view();
-    await act(async () => {});
-    expect(
-      screen.getByText("Chờ xác nhận đơn", { selector: ".mantine-Badge-label" }),
-    ).toBeVisible();
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
-    expect(apiEnvelope).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("refreshes filtered counts when a known cached pending order expires off the visible tab", async () => {
-  vi.useFakeTimers();
-  try {
-    vi.mocked(apiEnvelope)
-      .mockResolvedValueOnce({
-        data: [
-          storeOrderFixture({
-            server_time: "2026-11-20T09:00:00Z",
-            expires_at: "2026-11-20T09:00:01Z",
-          }),
-        ],
-        meta: { page: 1, page_size: 20, total: 1 },
-      })
-      .mockResolvedValueOnce({
-        data: [
-          storeOrderFixture({
-            status: "cancelled",
-            expires_at: "2026-11-20T09:00:01Z",
-          }),
-        ],
-        meta: { page: 1, page_size: 20, total: 1 },
-      });
-    view();
-    await act(async () => {});
-    fireEvent.click(
-      within(screen.getByRole("radiogroup", { name: "Trạng thái" })).getByRole("radio", {
-        name: "Đã hủy",
-      }),
-    );
-    expect(screen.getByText("Không có đơn hàng phù hợp.")).toBeVisible();
-    await act(async () => {
-      vi.advanceTimersByTime(1000);
-    });
-    expect(apiEnvelope).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=cancelled");
-    expect(screen.getByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
-  } finally {
-    vi.useRealTimers();
-  }
 });

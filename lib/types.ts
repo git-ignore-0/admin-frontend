@@ -823,16 +823,21 @@ export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "
 
 export type StoreOrderStatus =
   | "pending_review"
+  | "preparing"
   | "pending_delivery"
+  | "shipping"
   | "delivered"
   | "completed"
   | "cancelled";
+
+/** Where an order came from; set when it is created and never changed. */
+export type StoreOrderSource = "customer" | "admin" | "csa_round";
 
 export type StorePaymentStatus = "not_required" | "unconfirmed" | "received";
 
 export type StorePaymentMethod = "cash" | "bank_transfer";
 
-export type StoreOrderSort = "created_desc" | "created_asc" | "deadline_asc" | "total_desc";
+export type StoreOrderSort = "created_desc" | "created_asc" | "delivery_date_asc" | "total_desc";
 
 export type StoreOrderLine = {
   price_basis_quantity?: number;
@@ -851,6 +856,11 @@ export type StoreOrderLine = {
   quota_units: number;
   cash_quantity: number;
   cash_subtotal_vnd: string;
+  /** As ordered; equal to the current figures until the order is prepared. */
+  ordered_quantity: number;
+  ordered_quota_quantity: number;
+  ordered_cash_quantity: number;
+  ordered_cash_subtotal_vnd: string;
 };
 
 export type StoreSourceCandidate = {
@@ -864,7 +874,8 @@ export type StoreSourceCandidate = {
   available_quantity: number;
 };
 
-export type StoreApprovalSource = { line_id: string; farm_id: string };
+/** One line of the prepare request: the quantity actually prepared and the Farm it comes from. */
+export type StorePrepareLine = { line_id: string; quantity: number; farm_id: string };
 
 export type StoreSourceFarm = {
   farm_id: string;
@@ -897,35 +908,18 @@ export type StoreOrderAllocation = StoreOrderAllocationDraft & {
   farm_name: string;
   start_date: string;
   end_date: string;
-  restocked_quantity: number;
-  restock_remaining_quantity: number;
-  restock_eligible: boolean;
-  restock_unavailable_reason: string | null;
-};
-
-export type StoreOrderCouponSnapshot = {
-  id?: string;
-  code?: string;
-  discount_type?: "fixed" | "percent";
-  discount_value?: string;
-  maximum_discount_amount?: string | null;
-  subtotal_vnd?: number;
-  eligible_subtotal_vnd?: number;
-  discount_amount_vnd?: number;
-  total_vnd?: number;
 };
 
 export type StoreOrder = {
   buyer_user_id?: string | null;
-  creation?: {
-    origin: "admin";
-    actor_id: string | null;
-    initial_status?: "pending_delivery" | "delivered";
-  };
+  /** Present on Admin-created orders only. */
+  creation?: { actor_id: string | null };
+  source: StoreOrderSource;
+  /** What Core lets the Admin do next; the CMS never infers it from the status. */
+  allowed_actions: string[];
   placed_at: string;
   /** Chosen when the Admin confirms the payment collected on delivery. */
   payment_method: StorePaymentMethod | null;
-  created_by_admin: boolean;
   admin_note?: string;
   csa?: {
     round: import("@/lib/csa-rounds").CSARound;
@@ -945,8 +939,7 @@ export type StoreOrder = {
     address: string;
   };
   subtotal_vnd: string;
-  discount_amount_vnd?: string;
-  coupon?: StoreOrderCouponSnapshot | null;
+  ordered_subtotal_vnd: string;
   shipping_fee_vnd: string;
   delivery_date?: string | null;
   shipping_benefit?: {
@@ -960,12 +953,16 @@ export type StoreOrder = {
   } | null;
   shipping_discount_reason: string | null;
   total_vnd: string;
-  expires_at: string | null;
+  ordered_total_vnd: string;
   server_time: string;
+  confirmed_at: string | null;
+  confirmed_by: string | null;
+  prepared_at: string | null;
+  prepared_by: string | null;
+  shipping_at: string | null;
+  shipping_by: string | null;
   payment_received_at: string | null;
   payment_received_by: string | null;
-  approved_at: string | null;
-  approved_by: string | null;
   delivered_at: string | null;
   delivered_by: string | null;
   cancelled_at: string | null;
@@ -976,7 +973,7 @@ export type StoreOrder = {
   updated_at: string;
   allocation_suggestion?: StoreOrderAllocationDraft[];
   source_inventory?: {
-    refresh_required_before_approve: boolean;
+    refresh_required_before_prepare: boolean;
     lines: StoreSourceLine[];
     product_reservations: Array<{
       product_id: string;
@@ -989,12 +986,15 @@ export type StoreOrder = {
   allocations?: StoreOrderAllocation[];
 };
 
+/** The Admin actions of an order, named as in `allowed_actions`. */
 export type StoreOrderAction =
-  | "approve"
-  | "cancel"
-  | "record-payment"
+  | "confirm"
+  | "prepare"
+  | "start_delivery"
   | "deliver"
-  | "restock";
+  | "record_payment"
+  | "cancel"
+  | "change_delivery_date";
 
 export type MediaAsset = {
   id: string;

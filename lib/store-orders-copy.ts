@@ -1,8 +1,8 @@
 import { adminDictionaries, type AdminLocale } from "@/lib/admin-i18n";
 import type { StoreOrderDisplayStatus } from "@/lib/store-orders";
 import type {
-  StoreOrder,
   StoreOrderAction,
+  StoreOrderSource,
   StorePaymentMethod,
   StoreOrderSort,
   StoreOrderStatus,
@@ -44,7 +44,12 @@ const copy = {
     paymentMethodBankTransfer: "Chuyển khoản",
     paymentMethodCash: "Tiền mặt",
     adminNote: "Ghi chú nội bộ",
-    deadline: "Hạn xử lý",
+    source: "Nguồn đơn",
+    sources: {
+      customer: "Đơn khách",
+      admin: "Đơn Admin tạo",
+      csa_round: "Đơn theo đợt CSA",
+    } satisfies Record<StoreOrderSource, string>,
     csaBenefit: "Dùng điểm CSA",
     refresh: "Làm mới",
     share: "Chia sẻ",
@@ -55,7 +60,6 @@ const copy = {
     shareOriginUnavailable: "Origin của trang bán hàng chưa được cấu hình đúng.",
     shareClipboardError: "Không thể sao chép liên kết đơn hàng. Hãy thử lại.",
     refreshList: "Làm mới",
-    restockPending: "Còn hàng có thể hoàn tồn kho",
     staleSnapshot:
       "Dữ liệu đang hiển thị chưa được làm mới. Các thao tác tạm khóa đến khi tải lại thành công.",
     conflictReloadRequired:
@@ -76,17 +80,21 @@ const copy = {
     farmUnavailable: "Trang trại đã chọn không còn khả dụng. Vui lòng chọn lại.",
     farmUnavailableOption: "Trang trại không còn khả dụng",
     noEligibleFarm: "Không có trang trại nào đáp ứng đủ số lượng sản phẩm này.",
-    approveSourcesInvalid: "Kiểm tra trang trại cung cấp của từng sản phẩm.",
+    prepareInvalid: "Kiểm tra số lượng và trang trại của từng sản phẩm.",
+    prepareQuantity: "Số lượng thực tế · {product}",
+    prepareQuantityRange: "Nhập số nguyên từ 1 đến {max}.",
+    prepareHint:
+      "Chỉ được giảm số lượng so với khách đặt. Hết hẳn một sản phẩm thì hủy cả đơn. Đã chốt thì không sửa được nữa.",
+    prepareChanges: "Thay đổi so với đơn khách đặt",
+    prepareNoChanges: "Không có thay đổi số lượng.",
+    prepareTotal: "Tổng tiền",
+    orderedQuantity: "Đặt {ordered} → thực tế {current}",
     detailPaymentStatus: "Trạng thái thanh toán",
     detailPaymentStatuses: {
       not_required: "Không cần thu tiền",
       unconfirmed: "Chưa thu tiền",
       received: "Đã thu tiền",
     } satisfies Record<StorePaymentStatus, string>,
-    restockableQuantity: "Có thể hoàn thêm {count}",
-    fullyRestocked: "Đã hoàn tồn kho đầy đủ",
-    restockUnavailable: "Không thể hoàn tồn kho",
-    remainingLessThanMinute: "Còn dưới 1 phút",
     paymentSummary: "Thanh toán",
     quantity: "Số lượng",
     quotaUsage: "Quyền lợi CSA: {quantity} sản phẩm · {units} lượt",
@@ -94,10 +102,10 @@ const copy = {
     listedSubtotal: "Tiền hàng",
     quotaCovered: "Điểm CSA",
     cashSubtotal: "Tạm tính tiền mặt",
-    cashSubtotalBeforeDiscount: "Tiền mặt trước giảm giá",
-    voucherCode: "Mã voucher",
-    voucherDiscount: "Giảm giá voucher",
     deliveryDate: "Ngày giao",
+    deliveryDateNew: "Ngày giao mới",
+    deliveryDateInvalid: "Chọn ngày giao từ hôm nay trở đi.",
+    deliveryDateUnchanged: "Ngày giao mới trùng ngày hiện tại.",
     sourceRound: "Đợt CSA",
     sourceOrder: "Đơn CSA",
     shippingFee: "Phí giao hàng",
@@ -109,28 +117,34 @@ const copy = {
     paymentMethodRequired: "Hãy chọn phương thức thanh toán.",
     paymentConfirm:
       "Tôi xác nhận đã nhận đủ tiền. Phương thức thanh toán không sửa được sau khi lưu.",
-    reviewDeadline: "Hạn xác nhận đơn",
-    approvedAt: "Duyệt lúc",
+    confirmedAt: "Xác nhận lúc",
+    preparedAt: "Chốt số lượng lúc",
+    shippingAt: "Bắt đầu giao lúc",
     deliveredAt: "Giao lúc",
     cancelledAt: "Hủy lúc",
     cancellationReason: "Lý do hủy",
-    expired: "Đã hết thời hạn xử lý",
+    orderedTotal: "Tổng khách đặt",
     batchQuantity: "SL: {count}",
     actions: "Thao tác đơn hàng",
     actionLabels: {
-      approve: "Duyệt đơn",
-      cancel: "Hủy đơn",
-      "record-payment": "Xác nhận thanh toán",
+      confirm: "Xác nhận đơn",
+      prepare: "Chuẩn bị hàng",
+      start_delivery: "Bắt đầu giao",
       deliver: "Xác nhận đã giao",
-      restock: "Hoàn tồn kho",
-    },
+      record_payment: "Ghi nhận thanh toán",
+      cancel: "Hủy đơn",
+      change_delivery_date: "Đổi ngày giao",
+    } satisfies Record<StoreOrderAction, string>,
     actionTitles: {
-      approve: "Duyệt toàn bộ đơn hàng",
-      cancel: "Hủy đơn hàng",
-      "record-payment": "Xác nhận đã nhận đủ tiền",
+      confirm: "Xác nhận đơn hàng",
+      prepare: "Chốt số lượng và nguồn hàng",
+      start_delivery: "Bắt đầu giao đơn hàng",
       deliver: "Xác nhận khách đã nhận hàng",
-      restock: "Hoàn tồn kho",
-    },
+      record_payment: "Ghi nhận đã nhận đủ tiền",
+      cancel: "Hủy đơn hàng",
+      change_delivery_date: "Đổi ngày giao",
+    } satisfies Record<StoreOrderAction, string>,
+    cancelRestocks: "Hàng đã xuất kho sẽ tự hoàn về đúng lô cũ.",
     cancelReason: "Lý do hủy",
     deleteOrder: "Xóa đơn",
     deleteTitle: "Xóa đơn {code}?",
@@ -155,18 +169,13 @@ const copy = {
     cancelReasonRequired: "Hãy nhập lý do hủy.",
     actionTextTooLong: "Nội dung tối đa {max} ký tự.",
     actionTextInvalid: "Nội dung chứa ký tự không hợp lệ.",
-    restockQuantityRange: "Nhập số nguyên từ 0 đến {max}.",
     deliveredConfirm: "Tôi xác nhận khách đã nhận hàng.",
-    restockQuantity: "Số lượng hoàn · {product} ({sku}) · {farm} · đợt {batch}",
-    restockBatch: "Đợt cung cấp {batch}",
-    restockAllocation: "Đã phân bổ {allocated} · Đã hoàn tồn kho {restocked}",
-    restockInvalid: "Số lượng hoàn phải là số nguyên và không vượt lượng còn có thể hoàn.",
     mutationSuccess: "Đã cập nhật đơn hàng.",
     mutationUncertain:
       "Chưa xác định được kết quả. Nếu thử lại, hệ thống sẽ gửi lại đúng yêu cầu trước.",
-    approvalUncertain:
-      "Chưa xác định được kết quả duyệt đơn. Nếu thử lại, hệ thống sẽ gửi lại đúng yêu cầu trước.",
-    approvalSubmitting: "Đang gửi yêu cầu duyệt đơn",
+    prepareUncertain:
+      "Chưa xác định được kết quả chốt số lượng. Nếu thử lại, hệ thống sẽ gửi lại đúng yêu cầu trước.",
+    prepareSubmitting: "Đang gửi yêu cầu chốt số lượng",
     mutationConfirmedReload: "Đã xác nhận thao tác. Hãy tải lại trạng thái đơn trước khi tiếp tục.",
     saving: "Đang xử lý…",
     cancelButton: "Đóng",
@@ -185,14 +194,14 @@ const copy = {
     },
     cancellationReasons: {
       reselection_expired: "Đã hết hạn chọn lại sản phẩm",
-      expired: "Đơn hết hạn trước khi được duyệt",
       buyer_cancelled: "Khách đã hủy đơn",
-      delivery_date_expired: "Quá ngày giao hàng",
     },
     statuses: {
-      pending_review: "Chờ xác nhận đơn",
-      pending_delivery: "Chờ giao",
-      delivered: "Đã giao",
+      pending_review: "Chờ xác nhận",
+      preparing: "Đang chuẩn bị",
+      pending_delivery: "Đã sẵn sàng",
+      shipping: "Đang giao",
+      delivered: "Đã giao · Chờ thanh toán",
       completed: "Hoàn thành",
       cancelled: "Đã hủy",
     } satisfies Record<StoreOrderStatus, string>,
@@ -204,7 +213,7 @@ const copy = {
     sorts: {
       created_desc: "Mới nhất",
       created_asc: "Cũ nhất",
-      deadline_asc: "Hạn gần nhất",
+      delivery_date_asc: "Ngày giao gần nhất",
       total_desc: "Tổng tiền cao nhất",
     } satisfies Record<StoreOrderSort, string>,
   },
@@ -242,7 +251,12 @@ const copy = {
     paymentMethodBankTransfer: "Bank transfer",
     paymentMethodCash: "Cash",
     adminNote: "Internal note",
-    deadline: "Deadline",
+    source: "Order source",
+    sources: {
+      customer: "Customer order",
+      admin: "Admin-created order",
+      csa_round: "CSA round order",
+    } satisfies Record<StoreOrderSource, string>,
     csaBenefit: "CSA points",
     refresh: "Refresh",
     share: "Share",
@@ -253,7 +267,6 @@ const copy = {
     shareOriginUnavailable: "The public storefront origin is not configured correctly.",
     shareClipboardError: "Couldn't copy the order link. Try again.",
     refreshList: "Refresh",
-    restockPending: "Stock still needs to be returned",
     staleSnapshot:
       "The displayed data has not been refreshed. Actions are locked until reloading succeeds.",
     conflictReloadRequired:
@@ -274,17 +287,21 @@ const copy = {
     farmUnavailable: "The selected farm is no longer available. Select another farm.",
     farmUnavailableOption: "Farm no longer available",
     noEligibleFarm: "No farm can fulfill the required quantity for this product.",
-    approveSourcesInvalid: "Check the supplying farm for each product.",
+    prepareInvalid: "Check the quantity and the supplying farm of each product.",
+    prepareQuantity: "Actual quantity · {product}",
+    prepareQuantityRange: "Enter a whole number from 1 to {max}.",
+    prepareHint:
+      "A quantity can only be lowered from what the customer ordered. If a product ran out, cancel the whole order. A prepared order cannot be edited.",
+    prepareChanges: "Changes from the customer's order",
+    prepareNoChanges: "No quantity changes.",
+    prepareTotal: "Total",
+    orderedQuantity: "Ordered {ordered} → actual {current}",
     detailPaymentStatus: "Payment status",
     detailPaymentStatuses: {
       not_required: "Nothing to collect",
       unconfirmed: "Not yet paid",
       received: "Paid",
     } satisfies Record<StorePaymentStatus, string>,
-    restockableQuantity: "{count} can still be restocked",
-    fullyRestocked: "Fully restocked",
-    restockUnavailable: "Cannot restock",
-    remainingLessThanMinute: "Less than 1 minute remaining",
     paymentSummary: "Payment",
     quantity: "Quantity",
     quotaUsage: "CSA benefits: {quantity} items · {units} units",
@@ -292,10 +309,10 @@ const copy = {
     listedSubtotal: "Listed product value",
     quotaCovered: "CSA points",
     cashSubtotal: "Cash subtotal",
-    cashSubtotalBeforeDiscount: "Cash subtotal before discount",
-    voucherCode: "Voucher code",
-    voucherDiscount: "Voucher discount",
     deliveryDate: "Delivery date",
+    deliveryDateNew: "New delivery date",
+    deliveryDateInvalid: "Choose today or a later date.",
+    deliveryDateUnchanged: "The new date is the same as the current one.",
     sourceRound: "CSA round",
     sourceOrder: "CSA order",
     shippingFee: "Delivery fee",
@@ -307,28 +324,34 @@ const copy = {
     paymentMethodRequired: "Select the payment method.",
     paymentConfirm:
       "I confirm the full amount was received. The payment method cannot be changed after saving.",
-    reviewDeadline: "Order confirmation deadline",
-    approvedAt: "Approved",
+    confirmedAt: "Confirmed",
+    preparedAt: "Quantities finalized",
+    shippingAt: "Delivery started",
     deliveredAt: "Delivered",
     cancelledAt: "Cancelled",
     cancellationReason: "Cancellation reason",
-    expired: "Processing deadline passed",
+    orderedTotal: "Total ordered",
     batchQuantity: "Qty: {count}",
     actions: "Order actions",
     actionLabels: {
-      approve: "Approve order",
-      cancel: "Cancel order",
-      "record-payment": "Confirm payment",
+      confirm: "Confirm order",
+      prepare: "Prepare goods",
+      start_delivery: "Start delivery",
       deliver: "Mark delivered",
-      restock: "Restock",
-    },
-    actionTitles: {
-      approve: "Approve the full order",
+      record_payment: "Record payment",
       cancel: "Cancel order",
-      "record-payment": "Confirm the full payment was received",
+      change_delivery_date: "Change delivery date",
+    } satisfies Record<StoreOrderAction, string>,
+    actionTitles: {
+      confirm: "Confirm the order",
+      prepare: "Finalize quantities and sources",
+      start_delivery: "Start delivering the order",
       deliver: "Confirm customer receipt",
-      restock: "Restock batches",
-    },
+      record_payment: "Record that the full payment was received",
+      cancel: "Cancel order",
+      change_delivery_date: "Change the delivery date",
+    } satisfies Record<StoreOrderAction, string>,
+    cancelRestocks: "Stock already taken out returns to its original batches.",
     cancelReason: "Cancellation reason",
     deleteOrder: "Delete order",
     deleteTitle: "Delete order {code}?",
@@ -354,16 +377,12 @@ const copy = {
     cancelReasonRequired: "Enter a cancellation reason.",
     actionTextTooLong: "Enter at most {max} characters.",
     actionTextInvalid: "The text contains an unsupported character.",
-    restockQuantityRange: "Enter a whole number from 0 to {max}.",
     deliveredConfirm: "I confirm the customer received the order.",
-    restockQuantity: "Restock quantity · {product} ({sku}) · batch {batch}",
-    restockBatch: "Supply batch {batch}",
-    restockAllocation: "Allocated {allocated} · Restocked {restocked}",
-    restockInvalid: "Restock quantities must be whole numbers within the remaining limit.",
     mutationSuccess: "Order updated.",
     mutationUncertain: "The result is unconfirmed. Retrying will send the same request.",
-    approvalUncertain: "The approval result is unconfirmed. Retrying will send the same request.",
-    approvalSubmitting: "Submitting approval",
+    prepareUncertain:
+      "The result of finalizing quantities is unconfirmed. Retrying will send the same request.",
+    prepareSubmitting: "Submitting quantities",
     mutationConfirmedReload: "The action is confirmed. Reload the order before continuing.",
     saving: "Processing…",
     cancelButton: "Close",
@@ -382,14 +401,14 @@ const copy = {
     },
     cancellationReasons: {
       reselection_expired: "Reselection deadline expired",
-      expired: "Order expired before approval",
       buyer_cancelled: "Cancelled by the customer",
-      delivery_date_expired: "Delivery date expired",
     },
     statuses: {
-      pending_review: "Awaiting order confirmation",
-      pending_delivery: "Pending delivery",
-      delivered: "Delivered",
+      pending_review: "Awaiting confirmation",
+      preparing: "Preparing",
+      pending_delivery: "Ready",
+      shipping: "Out for delivery",
+      delivered: "Delivered · Awaiting payment",
       completed: "Completed",
       cancelled: "Cancelled",
     } satisfies Record<StoreOrderStatus, string>,
@@ -401,7 +420,7 @@ const copy = {
     sorts: {
       created_desc: "Newest first",
       created_asc: "Oldest first",
-      deadline_asc: "Nearest deadline",
+      delivery_date_asc: "Nearest delivery date",
       total_desc: "Highest total",
     } satisfies Record<StoreOrderSort, string>,
   },
@@ -422,49 +441,17 @@ export function storeOrderStatusLabel(status: StoreOrderDisplayStatus, locale: A
   return storeOrdersCopy(locale).statuses[status];
 }
 
-export function storeOrderActionLabel(
-  order: StoreOrder,
-  action: StoreOrderAction,
-  locale: AdminLocale,
-) {
-  if (action === "approve" && !order.csa) {
-    return locale === "vi" ? "Xác nhận đủ hàng" : "Confirm all goods";
-  }
+export function storeOrderActionLabel(action: StoreOrderAction, locale: AdminLocale) {
   return storeOrdersCopy(locale).actionLabels[action];
 }
 
-export function storeOrderActionTitle(
-  order: StoreOrder,
-  action: StoreOrderAction,
-  locale: AdminLocale,
-) {
-  if (action === "approve" && !order.csa) {
-    return locale === "vi" ? "Xác nhận đủ toàn bộ hàng" : "Confirm all goods are available";
-  }
+export function storeOrderActionTitle(action: StoreOrderAction, locale: AdminLocale) {
   return storeOrdersCopy(locale).actionTitles[action];
 }
 
 export function storePaymentMethodLabel(method: StorePaymentMethod, locale: AdminLocale) {
   const c = copy[locale];
   return method === "cash" ? c.paymentMethodCash : c.paymentMethodBankTransfer;
-}
-
-export function storeOrderCountdown(remaining: number | null, locale: AdminLocale) {
-  if (remaining === null) return "";
-  const c = storeOrdersCopy(locale);
-  if (remaining <= 0) return c.expired;
-  if (remaining < 60_000) return c.remainingLessThanMinute;
-  const minutes = Math.ceil(remaining / 60_000);
-  const parts = [
-    [Math.floor(minutes / 1440), "ngày", "day"],
-    [Math.floor((minutes % 1440) / 60), "giờ", "hour"],
-    [minutes % 60, "phút", "minute"],
-  ] as const;
-  const duration = parts
-    .filter(([count]) => count > 0)
-    .map(([count, vi, en]) => `${count} ${locale === "vi" ? vi : count === 1 ? en : `${en}s`}`)
-    .join(" ");
-  return locale === "vi" ? `Còn ${duration}` : `${duration} remaining`;
 }
 
 function translatedReason(reasons: Record<string, string>, reason: string): string {
@@ -479,37 +466,4 @@ export function storeShippingDiscountReason(reason: string, locale: AdminLocale)
 export function storeCancellationReason(reason: string, locale: AdminLocale) {
   const reasons = copy[locale].cancellationReasons as Record<string, string>;
   return translatedReason(reasons, reason);
-}
-
-const restockReasons = {
-  vi: {
-    batch_expired: "Nguồn đã hết hạn, không thể hoàn tồn.",
-    batch_not_started: "Nguồn chưa đến ngày áp dụng.",
-    batch_cancelled: "Nguồn đã bị hủy, không thể hoàn tồn.",
-    offer_inactive: "Nguồn cung đã được gỡ khỏi trang trại.",
-    batch_historical: "Đợt cung cấp thuộc lịch sử, không thể hoàn tồn vào nguồn hiện tại.",
-    farm_inactive: "Trang trại đã ngừng hoạt động.",
-    fully_restocked: "Nguồn đã được hoàn tồn đầy đủ.",
-    order_not_cancelled: "Chỉ hoàn tồn cho đơn đã hủy.",
-    order_not_approved: "Đơn chưa trừ tồn kho tại trang trại.",
-  },
-  en: {
-    batch_expired: "This source has expired and cannot be restocked.",
-    batch_not_started: "This source is not active yet.",
-    batch_cancelled: "This source was cancelled and cannot be restocked.",
-    offer_inactive: "This source was removed from the farm.",
-    batch_historical: "This is a historical batch and cannot be restocked into the current supply.",
-    farm_inactive: "This Farm is inactive.",
-    fully_restocked: "This source has already been fully restocked.",
-    order_not_cancelled: "Only cancelled orders can be restocked.",
-    order_not_approved: "This order has not deducted Farm stock.",
-  },
-};
-export function storeRestockUnavailableReason(reason: string | null, locale: AdminLocale) {
-  const reasons = restockReasons[locale] as Record<string, string>;
-  return reason
-    ? translatedReason(reasons, reason)
-    : locale === "vi"
-      ? "Nguồn không còn khả dụng để hoàn tồn."
-      : "This source cannot be restocked.";
 }
