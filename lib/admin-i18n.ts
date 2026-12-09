@@ -1220,7 +1220,7 @@ const vi = {
   paymentSettings: {
     title: "Tài khoản nhận tiền",
     warning:
-      "Tài khoản này dùng cho thanh toán CSA và mã QR của đơn Store. Sau khi lưu, mọi đơn Store chưa thu tiền sẽ hiện mã QR của tài khoản mới.",
+      "Tài khoản này dùng cho thanh toán CSA và mã QR của đơn Store. Sau khi lưu, mọi đơn Store chưa thu tiền sẽ hiện mã QR của tài khoản mới. Hóa đơn đã in và mã QR khách đã quét trước đó vẫn trỏ về tài khoản cũ; hãy đối soát bằng mã đơn.",
     loading: "Đang tải cấu hình ngân hàng…",
     bank: "Ngân hàng",
     chooseBank: "Chọn ngân hàng",
@@ -2664,7 +2664,7 @@ const en: AdminDictionary = {
   paymentSettings: {
     title: "Receiving account",
     warning:
-      "This account is used for CSA payments and Store order QR codes. After saving, every unpaid Store order shows the QR of the new account.",
+      "This account is used for CSA payments and Store order QR codes. After saving, every unpaid Store order shows the QR of the new account. Invoices already printed and QR codes customers already scanned still point to the old account; reconcile by order reference.",
     loading: "Loading bank settings…",
     bank: "Bank",
     chooseBank: "Choose a bank",

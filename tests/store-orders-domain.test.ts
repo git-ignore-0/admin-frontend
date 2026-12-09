@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation } from "@/lib/admin-navigation";
 import {
+  canPrintStoreOrder,
   IdempotencyKeyStore,
   buildStoreOrderQuery,
   formatStoreMoney,
@@ -385,5 +386,20 @@ describe("payment after delivery", () => {
     expect(
       getStoreOrderActions(order({ status: "completed", payment_status: "received" })),
     ).toEqual([]);
+  });
+});
+
+describe("Invoice printing", () => {
+  it.each([
+    ["pending_review", null, false],
+    ["preparing", null, false],
+    ["cancelled", null, false],
+    ["pending_delivery", "2026-10-31T09:00:00Z", true],
+    ["shipping", "2026-10-31T09:00:00Z", true],
+    ["delivered", null, true],
+    ["completed", null, true],
+    ["cancelled", "2026-10-31T09:00:00Z", true],
+  ] as const)("%s with prepared_at %s prints: %s", (status, prepared_at, expected) => {
+    expect(canPrintStoreOrder({ status, prepared_at })).toBe(expected);
   });
 });
