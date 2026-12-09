@@ -22,6 +22,9 @@ let publishLocation = true;
 const publicOrigin = "https://store.example.test";
 
 vi.mock("@/lib/client-api", () => ({ apiEnvelope: vi.fn(), api: vi.fn() }));
+vi.mock("@/lib/use-administrative-unit-names", () => ({
+  useAdministrativeUnitNames: () => ({ loading: false, provinceName: null, wardName: null }),
+}));
 vi.mock("@mantine/hooks", async (original) => ({
   ...(await original<typeof import("@mantine/hooks")>()),
   useElementSize: () => ({ ref: { current: null }, width: contentWidth, height: 0 }),
@@ -667,9 +670,9 @@ describe("Store order list", () => {
     );
     expect(loadingScroll).not.toHaveAttribute("tabindex");
     const loadingWidth = loadingScroll?.style.getPropertyValue("--table-min-width");
-    expect(loadingWidth).toBe("calc(50rem * var(--mantine-scale))");
-    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(7);
-    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(7);
+    expect(loadingWidth).toBe("calc(56.25rem * var(--mantine-scale))");
+    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(8);
+    expect(loadingScroll?.querySelector("tbody tr")?.children).toHaveLength(8);
     expect(loadingScroll?.querySelector("tbody tr > :nth-child(5)")).toHaveStyle({
       textAlign: "right",
     });
@@ -684,7 +687,7 @@ describe("Store order list", () => {
     expect(scroll.style.getPropertyValue("--table-min-width")).toBe(loadingWidth);
     expect(paper.querySelectorAll("table")).toHaveLength(1);
     expect(scroll).toHaveAttribute("tabindex", "0");
-    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(7);
+    expect(within(scroll).getAllByRole("columnheader")).toHaveLength(8);
     const next = within(paper as HTMLElement).getByRole("button", { name: "Sau" });
     expect(next.closest("footer")).not.toBeNull();
     expect(scroll).not.toContainElement(next);
@@ -859,7 +862,7 @@ describe("Store order list", () => {
     expect(within(zeroOrder.closest("tr")!).getAllByRole("cell")[4]).toHaveTextContent(/^0\s*₫$/u);
     const paidOrder = screen.getByRole("link", { name: /NFV-STORE-001/u });
     const cells = within(paidOrder.closest("tr")!).getAllByRole("cell");
-    expect(cells).toHaveLength(7);
+    expect(cells).toHaveLength(8);
     expect(cells[0]).not.toHaveTextContent("Tạo lúc:");
     expect(cells[0].querySelector("time")).toHaveAttribute(
       "dateTime",
@@ -887,7 +890,7 @@ describe("Store order list", () => {
     view();
     const cancelled = await screen.findByRole("link", { name: /NFV-STORE-001/u });
     const row = cancelled.closest("tr")!;
-    expect(row.querySelectorAll(".mantine-Badge-root")).toHaveLength(1);
+    expect(row.querySelectorAll(".mantine-Badge-root")).toHaveLength(2);
     expect(within(row).getByText("Đã hủy", { selector: ".mantine-Badge-label" })).toBeVisible();
     expect(within(row).queryByText(/Hạn xử lý:/u)).not.toBeInTheDocument();
   });
@@ -1056,6 +1059,7 @@ it.each([
       "Ngày giao",
       "Tổng phải trả",
       "Trạng thái",
+      "Trạng thái tiền",
       "Thao tác đơn hàng",
     ],
   ],
@@ -1068,6 +1072,7 @@ it.each([
       "Delivery date",
       "Amount due",
       "Status",
+      "Payment status",
       "Order actions",
     ],
   ],
@@ -1132,7 +1137,7 @@ it.each([
     ] as const) {
       const link = table.getByRole("link", { name: new RegExp(`^${item.reference_code}:`) });
       const cells = within(link.closest("tr")!).getAllByRole("cell");
-      expect(cells).toHaveLength(7);
+      expect(cells).toHaveLength(8);
       expect(cells[0]).toContainElement(link);
       expect(cells[0].querySelectorAll("time")).toHaveLength(1);
       expect(cells[0]).not.toHaveTextContent(headers[3]);

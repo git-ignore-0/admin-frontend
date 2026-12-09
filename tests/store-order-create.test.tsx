@@ -411,8 +411,11 @@ it.each([null, userId])(
       selectOption(statusSelect(), "delivered");
       submitDraft();
       await approveQuote();
-      fireEvent.click(await screen.findByRole("button", { name: "Create another order" }));
-      await waitFor(() => expect(router.replace).toHaveBeenLastCalledWith("/store-orders/new"));
+      await waitFor(() =>
+        expect(router.replace).toHaveBeenCalledWith(
+          expect.stringMatching(/^\/store-orders\/(?!new)/),
+        ),
+      );
     }
   },
 );
@@ -1253,7 +1256,7 @@ it.each([
   submitDraft();
   await screen.findByRole("dialog", { name: "Review order details" });
   await approveQuote();
-  const newOrder = await screen.findByRole("button", { name: "Create another order" });
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(`/store-orders/${orderId}`));
   expect(
     fetcher.mock.calls
       .filter(([path]) => path === quotePath || path === collection)
@@ -1269,9 +1272,9 @@ it.each([
       }),
     ),
   );
-  fireEvent.click(newOrder);
-  await waitFor(() => expect(statusSelect()).toHaveValue("Preparing"));
-  expect(feeInput()).toHaveValue("");
+  // Until the page moves on, the shared loading state replaces the form and its old receipt.
+  expect(screen.queryByRole("button", { name: "Create another order" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: /Quantity/ })).not.toBeInTheDocument();
 });
 
 it("abandons an in-flight quote when the draft changes and keeps the draft across locale changes", async () => {

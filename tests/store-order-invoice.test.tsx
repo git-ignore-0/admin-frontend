@@ -1,8 +1,9 @@
 import { MantineProvider, Portal } from "@mantine/core";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
+import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderInvoice } from "@/components/store-order-invoice";
 import { StoreOrderInvoiceDialog } from "@/components/store-order-invoice-dialog";
 import { getAdministrativeProvinces, getAdministrativeWards } from "@/lib/administrative-units";
@@ -21,7 +22,16 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/store-orders",
 }));
 
+beforeEach(() => {
+  vi.mocked(getAdministrativeProvinces).mockResolvedValue([
+    { code: "79", name: "Thành phố Hồ Chí Minh" },
+  ]);
+  vi.mocked(getAdministrativeWards).mockResolvedValue([{ code: "26734", name: "Phường Bến Nghé" }]);
+});
+
 afterEach(() => {
+  vi.mocked(getAdministrativeProvinces).mockReset();
+  vi.mocked(getAdministrativeWards).mockReset();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -32,17 +42,21 @@ const money = (value: string) => plain(formatStoreMoney(value, "vi"));
 
 function invoice(order: StoreOrder, locale: "vi" | "en" = "vi") {
   return render(
-    <AdminI18nProvider initialLocale={locale}>
-      <StoreOrderInvoice order={order} />
-    </AdminI18nProvider>,
+    <AdminQueryProvider>
+      <AdminI18nProvider initialLocale={locale}>
+        <StoreOrderInvoice order={order} />
+      </AdminI18nProvider>
+    </AdminQueryProvider>,
   );
 }
 
 function dialogView(order = storeOrderFixture(), onClose = vi.fn()) {
   return (
-    <AdminI18nProvider initialLocale="vi">
-      <StoreOrderInvoiceDialog order={order} opener={null} onClose={onClose} />
-    </AdminI18nProvider>
+    <AdminQueryProvider>
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderInvoiceDialog order={order} opener={null} onClose={onClose} />
+      </AdminI18nProvider>
+    </AdminQueryProvider>
   );
 }
 
@@ -123,6 +137,13 @@ describe("Store order invoice", () => {
       expect.stringContaining("970436-123456789-qr_only.png"),
     );
     expect(screen.getByText(/SO261209AB12CD34/)).toBeVisible();
+    // The brand mark is overlaid on the code, as on the website's payment QR.
+    expect(document.querySelector('img[src="/images/logo-mark.png"]')).not.toBeNull();
+    // Dragging or saving the code must not expose the provider image with its own logo.
+    expect(screen.getByRole("img", { name: "Mã QR chuyển khoản" })).toHaveAttribute(
+      "draggable",
+      "false",
+    );
   });
 
   it("prints no QR for an order that needs none", () => {
@@ -175,24 +196,28 @@ describe("Store order invoice", () => {
 });
 
 describe("Store order invoice dialog", () => {
-  it("prints the address saved on the order immediately, even for an obsolete province code", () => {
-    const order = storeOrderFixture();
-    order.shipping_address.province_code = "00";
+  it("prints the ward and province names once they are known, not their codes", async () => {
     const print = vi.fn();
     vi.stubGlobal("print", print);
-    render(dialogView(order));
+    render(dialogView(storeOrderFixture()));
 
-    const button = screen.getByRole("button", { name: "In" });
-    expect(button).toBeEnabled();
     expect(screen.getByText("1 Đường Vườn")).toBeVisible();
-    expect(screen.getByText("Mã phường/xã 26734, Mã tỉnh/thành phố 00")).toBeVisible();
+    expect(await screen.findByText("Phường Bến Nghé, Thành phố Hồ Chí Minh")).toBeVisible();
+    expect(screen.queryByText(/Mã phường|26734/)).toBeNull();
+    const button = await screen.findByRole("button", { name: "In" });
+    await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     expect(print).toHaveBeenCalledOnce();
-    expect(getAdministrativeProvinces).not.toHaveBeenCalled();
-    expect(getAdministrativeWards).not.toHaveBeenCalled();
   });
 
-  it("renders the invoice, prints with window.print and closes", () => {
+  it("falls back to the saved code for an obsolete province", async () => {
+    const order = storeOrderFixture();
+    order.shipping_address.province_code = "00";
+    render(dialogView(order));
+    expect(await screen.findByText("26734, 00")).toBeVisible();
+  });
+
+  it("renders the invoice, prints with window.print and closes", async () => {
     const print = vi.fn();
     vi.stubGlobal("print", print);
     const onClose = vi.fn();
@@ -201,6 +226,7 @@ describe("Store order invoice dialog", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Rau muống")).toBeVisible();
     const button = within(dialog).getByRole("button", { name: "In" });
+    await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     expect(print).toHaveBeenCalledOnce();
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Đóng" })[0]);

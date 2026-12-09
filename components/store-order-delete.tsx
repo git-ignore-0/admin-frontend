@@ -1,6 +1,7 @@
 "use client";
 
-import { Button, List, Stack, Text } from "@mantine/core";
+import { ActionIcon, List, Stack, Text, Tooltip } from "@mantine/core";
+import { IconTrash } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useState } from "react";
 
@@ -156,6 +157,7 @@ export function StoreOrderDelete({
     const code = caught instanceof Error ? caught.message : "";
     if (code === "store_order_delete_rewarded") return c.deleteRewarded;
     if (code === "store_order_delete_forbidden") return c.deleteForbidden;
+    if (code === "store_order_delete_paid") return c.deletePaid;
     return requestErrorMessage(caught, t);
   };
 
@@ -260,20 +262,32 @@ export function StoreOrderDelete({
     confirmDeleted(attempt, farmIds);
   };
 
+  // Core decides whether the order can still be deleted; say why when it cannot.
+  const deletable = order.allowed_actions.includes("delete");
+  const unavailable =
+    order.payment_status === "received" || order.payment_status === "refunded"
+      ? c.deletePaid
+      : c.deleteUnavailable;
+
   return (
     <>
-      <Button
-        variant="outline"
-        color="danger"
-        disabled={disabled}
-        onClick={() => {
-          setError(uncertain ? c.deleteUncertain : "");
-          setOpen(true);
-        }}
-        type="button"
-      >
-        {c.deleteOrder}
-      </Button>
+      <Tooltip label={deletable ? c.deleteOrder : unavailable}>
+        <span>
+          <ActionIcon
+            variant="outline"
+            color="danger"
+            aria-label={c.deleteOrder}
+            disabled={disabled || !deletable}
+            onClick={() => {
+              setError(uncertain ? c.deleteUncertain : "");
+              setOpen(true);
+            }}
+            type="button"
+          >
+            <IconTrash size={17} aria-hidden />
+          </ActionIcon>
+        </span>
+      </Tooltip>
       {open && (
         <ConfirmationDialog
           title={c.deleteTitle.replace("{code}", order.reference_code)}

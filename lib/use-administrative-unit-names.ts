@@ -26,6 +26,7 @@ export function useAdministrativeUnitNames(
     staleTime,
   });
   return {
+    loading: provinces.isFetching || wards.isFetching,
     provinceName: provinces.data ? administrativeUnitName(provinces.data, provinceCode) : null,
     wardName: wards.data ? administrativeUnitName(wards.data, wardCode) : null,
   };

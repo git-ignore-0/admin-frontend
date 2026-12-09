@@ -1,5 +1,6 @@
 "use client";
 
+import AdminRouteLoading from "@/app/(admin)/loading";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import { Alert, Box, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -199,7 +200,10 @@ export function StoreOrderCreate({
   const lastFocusedAttempt = useRef(0);
   const feedback = useRef<HTMLDivElement>(null);
   const recipientHeading = useId();
+  // True from the moment the order is recorded until the page moves on to it.
+  const [leaving, setLeaving] = useState(false);
   const resetDraft = useCallback(() => {
+    setLeaving(false);
     scope.retire();
     quotingRef.current = false;
     setQuoting(false);
@@ -224,6 +228,7 @@ export function StoreOrderCreate({
     onConfirmed(id) {
       resetDraft();
       toast(copy.confirmed);
+      setLeaving(true);
       router.replace(`${listPath}/${id}`);
     },
     onRejected(draft, issue) {
@@ -691,6 +696,9 @@ export function StoreOrderCreate({
         <Alert ref={feedback} tabIndex={-1} color="danger" role="alert">
           {t.common.forbidden}
         </Alert>
+      ) : leaving ? (
+        // The page is moving on to the new order; show the shared loading state meanwhile.
+        <AdminRouteLoading />
       ) : detailPath ? (
         <Paper p="md" ref={feedback} tabIndex={-1}>
           <Stack gap="sm" align="flex-start">

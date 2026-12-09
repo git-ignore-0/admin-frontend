@@ -12,6 +12,7 @@ import {
   type StoreOrderInitialStatus,
 } from "@/lib/admin-store-order-api";
 import { storeOrderStatusLabel } from "@/components/store-order-create-review";
+import { adminDateInputToIso } from "@/lib/admin-date";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { MAX_ADMIN_NOTE_LENGTH, type StoreOrderDraft } from "@/lib/store-order-draft";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
@@ -59,6 +60,10 @@ export function StoreOrderCreateOrderFields({
   const placedId = useId();
   const deliveredId = useId();
   const noteId = useId();
+  // A delivered order was placed no later than it was delivered, and neither is in the future.
+  const deliveredDay = adminDateInputToIso(draft.deliveredAt.date);
+  const placedMaximum =
+    draft.status === "delivered" && deliveredDay && deliveredDay < today ? deliveredDay : today;
   return (
     <Paper component="section" aria-labelledby={typeHeading} p="md">
       <Stack gap="sm">
@@ -93,7 +98,7 @@ export function StoreOrderCreateOrderFields({
               value={draft.placedAt}
               pickerLabel={copy.placedAtPicker}
               timeLabel={copy.placedAtTime}
-              max={today}
+              max={placedMaximum}
               invalid={Boolean(errors.placedAt)}
               describedBy={errors.placedAt ? `${placedId}-error` : undefined}
               onValueChange={(placedAt) => onChange({ placedAt })}
@@ -113,6 +118,7 @@ export function StoreOrderCreateOrderFields({
                 value={draft.deliveredAt}
                 pickerLabel={copy.deliveredAtPicker}
                 timeLabel={copy.deliveredAtTime}
+                min={adminDateInputToIso(draft.placedAt.date) ?? undefined}
                 max={today}
                 invalid={Boolean(errors.deliveredAt)}
                 describedBy={errors.deliveredAt ? `${deliveredId}-error` : undefined}

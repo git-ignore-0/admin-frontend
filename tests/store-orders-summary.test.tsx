@@ -127,6 +127,7 @@ describe("Store order localized summaries", () => {
 
   it("uses localized administrative names and requests them in the active locale", () => {
     vi.mocked(useAdministrativeUnitNames).mockReturnValue({
+      loading: false,
       provinceName: "Thành phố Hồ Chí Minh",
       wardName: "Phường Bến Nghé",
     });
@@ -144,6 +145,7 @@ describe("Store order localized summaries", () => {
 
   it("falls back to codes when administrative names cannot be resolved", () => {
     vi.mocked(useAdministrativeUnitNames).mockReturnValue({
+      loading: false,
       provinceName: null,
       wardName: null,
     });

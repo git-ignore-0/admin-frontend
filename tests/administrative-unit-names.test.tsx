@@ -25,13 +25,13 @@ it("shares public units across consumers and requests a new ward list only for a
     { wrapper: AdminQueryProvider, initialProps: { parent: "79" } },
   );
   await waitFor(() =>
-    expect(result.current[1]).toEqual({ provinceName: "City", wardName: "Ward" }),
+    expect(result.current[1]).toMatchObject({ provinceName: "City", wardName: "Ward" }),
   );
   expect(getAdministrativeProvinces).toHaveBeenCalledTimes(1);
   expect(getAdministrativeWards).toHaveBeenCalledTimes(1);
   rerender({ parent: "66" });
   await waitFor(() =>
-    expect(result.current[1]).toEqual({ provinceName: "Province", wardName: "Ward" }),
+    expect(result.current[1]).toMatchObject({ provinceName: "Province", wardName: "Ward" }),
   );
   expect(getAdministrativeProvinces).toHaveBeenCalledTimes(1);
   expect(getAdministrativeWards).toHaveBeenCalledTimes(2);

@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { StoreOrderInvoice } from "@/components/store-order-invoice";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
+import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 import type { StoreOrder } from "@/lib/types";
 
 import styles from "./store-order-invoice.module.css";
@@ -23,6 +24,12 @@ export function StoreOrderInvoiceDialog({
   const { locale } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const restoreOnClose = useRef(false);
+  // The invoice names the ward and province, so wait for those before printing.
+  const { loading } = useAdministrativeUnitNames(
+    order.shipping_address.province_code,
+    order.shipping_address.ward_code,
+    locale,
+  );
 
   useEffect(() => {
     // The parent unmounts the dialog, so restore focus after its portal is removed.
@@ -69,7 +76,7 @@ export function StoreOrderInvoiceDialog({
             <Button variant="default" type="button" onClick={closeDialog}>
               {c.closeInvoice}
             </Button>
-            <Button type="button" onClick={() => window.print()}>
+            <Button type="button" loading={loading} onClick={() => window.print()}>
               {c.print}
             </Button>
           </Group>

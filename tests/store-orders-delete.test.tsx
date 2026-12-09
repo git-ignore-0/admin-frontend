@@ -139,6 +139,9 @@ it("says where the stock goes, deletes, and leaves for the order list", async ()
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/store-orders"));
   expect(deleteCalls()).toHaveLength(1);
   expect(await screen.findByText("Đã xóa đơn NFV-STORE-001")).toBeVisible();
+  // While the page leaves, only the loading state shows: no error box, no retry.
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Thử lại" })).not.toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: stockReportKey });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: farmSupplyKey(farmA) });
 });
@@ -235,6 +238,31 @@ it("explains why an order with credited referral points cannot be deleted", asyn
     await within(dialog).findByText("Đơn đã được cộng điểm giới thiệu nên không xóa được."),
   ).toBeVisible();
   expect(replace).not.toHaveBeenCalled();
+});
+
+it("explains a paid order that Core refused to delete", async () => {
+  view(adminOrder());
+  const dialog = await openDelete();
+  vi.mocked(api).mockRejectedValueOnce(apiError(409, "store_order_delete_paid"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Xóa đơn" }));
+  expect(
+    await within(dialog).findByText(
+      "Đơn đã ghi nhận thanh toán nên không xóa được. Chỉ có thể hủy đơn.",
+    ),
+  ).toBeVisible();
+});
+
+it("disables the delete icon of an order Core no longer lets be deleted", async () => {
+  view(
+    adminOrder({
+      payment_status: "received",
+      payment_method: "bank_transfer",
+      allowed_actions: ["cancel"],
+    }),
+  );
+  const icon = await screen.findByRole("button", { name: "Xóa đơn" });
+  expect(icon).toBeDisabled();
+  expect(icon).not.toHaveTextContent("Xóa");
 });
 
 it("does not leave the page an Admin moved to when a late delete succeeds", async () => {

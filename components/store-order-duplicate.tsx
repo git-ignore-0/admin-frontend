@@ -1,8 +1,9 @@
 "use client";
 
-import { Alert, Button, List, Stack, Text } from "@mantine/core";
+import { Alert, Button, List, Stack } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 
+import AdminRouteLoading from "@/app/(admin)/loading";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { PageHeading } from "@/components/page-heading";
@@ -51,20 +52,17 @@ export function StoreOrderDuplicate({ sourceOrderId }: { sourceOrderId: string }
       return { order, orderable };
     },
   });
+  if (!source.data && !source.error && !source.isPaused) return <AdminRouteLoading />;
   if (!source.data || source.error) {
     return (
       <Stack gap="md" align="flex-start">
         <PageHeading title={c.createOrder} />
-        {source.error || source.isPaused ? (
-          <RecoveryAlert
-            message={source.error ? requestErrorMessage(source.error, t) : t.users.offline}
-            retryLabel={t.common.retry}
-            loading={source.isFetching}
-            onRetry={() => void source.refetch()}
-          />
-        ) : (
-          <Text role="status">{copy.duplicateLoading}</Text>
-        )}
+        <RecoveryAlert
+          message={source.error ? requestErrorMessage(source.error, t) : t.users.offline}
+          retryLabel={t.common.retry}
+          loading={source.isFetching}
+          onRetry={() => void source.refetch()}
+        />
         <Button component={AdminNavigationLink} variant="default" href="/store-orders/new">
           {c.createOrder}
         </Button>

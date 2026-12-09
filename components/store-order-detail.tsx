@@ -258,6 +258,9 @@ function StoreOrderDetailContent({
     setLoading(false);
   }, []);
 
+  // Set once the order is deleted and the page is moving to the list.
+  const leaving = useRef(false);
+  const [deleted, setDeleted] = useState(false);
   const retireOrder = useCallback(
     (discardIntent: boolean) => {
       discardPendingReads();
@@ -316,6 +319,8 @@ function StoreOrderDetailContent({
           return;
         }
         if (deletion?.phase === "confirmed" && deletion.receipt.kind === "deleted") return;
+        // The deleted order is gone for good: the list is on its way, not a failed read.
+        if (leaving.current) return;
       }
       const { message, status } = (caught ?? {}) as { message?: string; status?: number };
       if (isProtectedDataError(caught) || status === 404) retireOrder(true);
@@ -355,6 +360,8 @@ function StoreOrderDetailContent({
     if (current?.phase !== "confirmed" || current.receipt !== deleteOutcome) return;
     clearDeleteIntent();
     retireOrder(false);
+    leaving.current = true;
+    setDeleted(true);
     toast(latestCopy.current.c.deleted.replace("{code}", deleteOutcome.code));
     router.replace("/store-orders");
   }, [
@@ -397,7 +404,7 @@ function StoreOrderDetailContent({
       <Stack gap="md" miw={0} ref={layoutRef}>
         {breadcrumb}
         <VisuallyHidden component="h1">{t.breadcrumb.orderDetails}</VisuallyHidden>
-        {loading ? (
+        {loading || deleted ? (
           <>
             <Stack gap="xs" aria-hidden>
               <Skeleton height="var(--mantine-h1-font-size)" width="12rem" maw="100%" />
@@ -744,6 +751,11 @@ function StoreOrderDetailContent({
               )
             }
           />
+          <StoreOrderDelete
+            order={currentOrder}
+            disabled={actionLocked || pendingIntent !== null}
+            deletion={deletion}
+          />
           {recoveryAction && (
             <Button
               variant="default"
@@ -779,11 +791,6 @@ function StoreOrderDetailContent({
               ))}
             </Group>
           )}
-          <StoreOrderDelete
-            order={currentOrder}
-            disabled={actionLocked || pendingIntent !== null}
-            deletion={deletion}
-          />
         </Group>
       </Group>
       {!action &&

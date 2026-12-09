@@ -11,6 +11,7 @@ import {
 import { formatStoreMoney } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
+import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 
 import styles from "./store-order-invoice.module.css";
 
@@ -20,10 +21,12 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
   const { quotaUsage, statuses } = storeOrdersCopy(locale);
   const seller = storeOrderInvoiceSeller;
   const recipient = order.shipping_address;
-  const locationCodes = [
-    recipient.ward_code && `${c.wardCode} ${recipient.ward_code}`,
-    recipient.province_code && `${c.provinceCode} ${recipient.province_code}`,
-  ]
+  const { provinceName, wardName } = useAdministrativeUnitNames(
+    recipient.province_code,
+    recipient.ward_code,
+    locale,
+  );
+  const location = [wardName ?? recipient.ward_code, provinceName ?? recipient.province_code]
     .filter(Boolean)
     .join(", ");
   const total = formatStoreMoney(order.total_vnd, locale);
@@ -73,7 +76,7 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
           <p>{recipient.recipient_name}</p>
           <p>{recipient.phone_number}</p>
           {recipient.address && <p>{recipient.address}</p>}
-          {locationCodes && <p className={styles.sub}>{locationCodes}</p>}
+          {location && <p className={styles.sub}>{location}</p>}
         </section>
       </div>
 
@@ -145,14 +148,20 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
       {order.payment_qr && (
         <section className={styles.qr}>
           <h3 className={styles.partyTitle}>{c.qrTitle}</h3>
-          {/* eslint-disable-next-line @next/next/no-img-element -- print document, remote VietQR image */}
-          <img
-            src={storeOrderQrImageUrl(order.payment_qr)}
-            alt={c.qrAlt}
-            width={160}
-            height={160}
-            referrerPolicy="no-referrer"
-          />
+          <div className={styles.qrImage}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- print document, remote VietQR image */}
+            <img
+              className={styles.qrCode}
+              src={storeOrderQrImageUrl(order.payment_qr)}
+              alt={c.qrAlt}
+              width={160}
+              height={160}
+              referrerPolicy="no-referrer"
+              draggable={false}
+            />
+            {/* eslint-disable-next-line @next/next/no-img-element -- print document, fixed small asset */}
+            <img className={styles.qrLogo} src="/images/logo-mark.png" alt="" aria-hidden="true" />
+          </div>
           <p className={styles.sub}>
             {c.transferContent}: {order.payment_qr.transfer_content}
           </p>

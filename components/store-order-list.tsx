@@ -38,6 +38,7 @@ import {
 } from "@/components/store-order-invoice-dialog";
 import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
 import { useStoreOrderInvoice } from "@/components/use-store-order-invoice";
+import { StoreOrderPaymentStatus } from "@/components/store-order-summary";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { formatAdminDateTime } from "@/lib/admin-date";
 import { userAccountPhone } from "@/lib/admin-users";
@@ -237,7 +238,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
     <Table.ScrollContainer
       ref={tableScroll}
       type="native"
-      minWidth={800}
+      minWidth={900}
       role="region"
       aria-label={c.title}
       aria-hidden={initialLoading || undefined}
@@ -254,6 +255,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
               {c.total}
             </Table.Th>
             <Table.Th scope="col">{c.orderStatus}</Table.Th>
+            <Table.Th scope="col">{c.paymentStatus}</Table.Th>
             <Table.Th scope="col" w="1%">
               <VisuallyHidden>{c.actions}</VisuallyHidden>
             </Table.Th>
@@ -262,9 +264,18 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
         <Table.Tbody>
           {initialLoading ? (
             <TableSkeletonRows
-              columns={7}
+              columns={8}
               height={36}
-              alignments={[undefined, undefined, undefined, undefined, "right", undefined, "right"]}
+              alignments={[
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                "right",
+                undefined,
+                undefined,
+                "right",
+              ]}
             />
           ) : (
             items?.map((item) => {
@@ -324,6 +335,9 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                     <Stack gap={4} align="flex-start">
                       <StoreOrderStatusBadge order={item} />
                     </Stack>
+                  </Table.Td>
+                  <Table.Td>
+                    <StoreOrderPaymentStatus status={item.payment_status} />
                   </Table.Td>
                   <Table.Td>
                     <Group gap={4} justify="flex-end" wrap="nowrap">

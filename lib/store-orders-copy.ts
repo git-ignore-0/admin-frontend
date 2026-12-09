@@ -159,6 +159,8 @@ const copy = {
       "Không đọc được trạng thái xóa đã lưu. Hãy kiểm tra quyền lưu trữ của trình duyệt rồi bấm Kiểm tra lại.",
     deleteForbidden: "Chỉ xóa được đơn do admin tạo.",
     deleteRewarded: "Đơn đã được cộng điểm giới thiệu nên không xóa được.",
+    deletePaid: "Đơn đã ghi nhận thanh toán nên không xóa được. Chỉ có thể hủy đơn.",
+    deleteUnavailable: "Đơn này không còn xóa được.",
     deleted: "Đã xóa đơn {code}",
     cancelReasonRequired: "Hãy nhập lý do hủy.",
     actionTextTooLong: "Nội dung tối đa {max} ký tự.",
@@ -363,6 +365,9 @@ const copy = {
       "The saved deletion status could not be read. Check your browser storage settings and select Check again.",
     deleteForbidden: "Only orders created by an Admin can be deleted.",
     deleteRewarded: "Referral points were credited for this order, so it cannot be deleted.",
+    deletePaid:
+      "A payment was recorded for this order, so it cannot be deleted. It can only be cancelled.",
+    deleteUnavailable: "This order can no longer be deleted.",
     deleted: "Deleted order {code}",
     cancelReasonRequired: "Enter a cancellation reason.",
     actionTextTooLong: "Enter at most {max} characters.",
