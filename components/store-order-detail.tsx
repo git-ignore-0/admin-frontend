@@ -78,6 +78,7 @@ import {
   storePaymentMethods,
   type StoreOrderConfirmation,
   type StorePrepareDraft,
+  canPrintStoreOrder,
 } from "@/lib/store-orders";
 import {
   storeCancellationReason,
@@ -99,6 +100,7 @@ type StoreOrderActionPayload = {
   reason?: string;
   note?: string;
   payment_method?: StorePaymentMethod;
+  refund_confirmed?: boolean;
   lines?: StorePrepareLine[];
   delivery_date?: string;
 };
@@ -456,6 +458,8 @@ function StoreOrderDetailContent({
     loading || Boolean(error) || reloadRequired || actionBusy || Boolean(deleteReread);
   const fieldsLocked = actionLocked || unresolved;
   const reasonRequired = action === "cancel" ? c.cancelReasonRequired : undefined;
+  // Money already received must be paid back by the Admin before the order is cancelled.
+  const refundNeeded = action === "cancel" && currentOrder.payment_status === "received";
   const reasonError = reasonRequired
     ? actionTextError(reason, STORE_REASON_MAX_LENGTH, c, reasonRequired)
     : undefined;
@@ -525,7 +529,10 @@ function StoreOrderDetailContent({
   function actionPayload(): StoreOrderActionPayload | null {
     if (!action) return null;
     if (action === "prepare") return prepareDraft?.lines ? { lines: prepareDraft.lines } : null;
-    if (action === "cancel") return { reason: trimActionText(reason) };
+    if (action === "cancel")
+      return refundNeeded
+        ? { reason: trimActionText(reason), refund_confirmed: true }
+        : { reason: trimActionText(reason) };
     if (action === "record_payment")
       return paymentMethod ? { payment_method: paymentMethod, note: trimActionText(note) } : null;
     if (action === "change_delivery_date")
@@ -546,7 +553,7 @@ function StoreOrderDetailContent({
       return true;
     if (replaying) return false;
     return Boolean(
-      ((action === "record_payment" || action === "deliver") && !confirmed) ||
+      ((action === "record_payment" || action === "deliver" || refundNeeded) && !confirmed) ||
       validateActionInput(),
     );
   }
@@ -719,7 +726,11 @@ function StoreOrderDetailContent({
               <IconCopy size={17} aria-hidden />
             </ActionIcon>
           </Tooltip>
-          <StoreOrderPrintButton loading={false} disabled={actionBusy} onClick={setInvoiceOpener} />
+          <StoreOrderPrintButton
+            loading={false}
+            disabled={actionBusy || !canPrintStoreOrder(order)}
+            onClick={setInvoiceOpener}
+          />
           <StoreOrderShareButton
             loading={sharingOrderId === orderId}
             onClick={() =>
@@ -1026,9 +1037,15 @@ function StoreOrderDetailContent({
               }}
             />
           )}
-          {(action === "record_payment" || action === "deliver") && (
+          {(action === "record_payment" || action === "deliver" || refundNeeded) && (
             <Checkbox
-              label={action === "record_payment" ? c.paymentConfirm : c.deliveredConfirm}
+              label={
+                refundNeeded
+                  ? c.refundConfirm
+                  : action === "record_payment"
+                    ? c.paymentConfirm
+                    : c.deliveredConfirm
+              }
               checked={confirmed}
               disabled={fieldsLocked}
               onChange={(event) => setConfirmed(event.currentTarget.checked)}

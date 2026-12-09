@@ -210,9 +210,17 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     return (
       path.length === 4 &&
       normalizedMethod === "POST" &&
-      ["share", "approve", "cancel", "record-payment", "deliver", "restock", "delete"].includes(
-        action,
-      )
+      [
+        "share",
+        "confirm",
+        "prepare",
+        "start-delivery",
+        "deliver",
+        "record-payment",
+        "cancel",
+        "delivery-date",
+        "delete",
+      ].includes(action)
     );
   }
   if (extra !== undefined) return false;

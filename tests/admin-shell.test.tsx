@@ -677,7 +677,7 @@ describe("admin sidebar navigation", () => {
       "href",
       "/csa-rounds",
     );
-    expect(screen.getByRole("link", { name: "Payment settings" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Receiving account" })).toHaveAttribute(
       "href",
       "/membership-payment-settings",
     );
@@ -686,7 +686,7 @@ describe("admin sidebar navigation", () => {
   });
   it("localizes payment settings", () => {
     renderShell("/store-orders", "vi");
-    expect(screen.getByRole("link", { name: "Cài đặt thanh toán" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Tài khoản nhận tiền" })).toHaveAttribute(
       "href",
       "/membership-payment-settings",
     );

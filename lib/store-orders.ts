@@ -34,14 +34,14 @@ export type StoreOrderQuery = {
   search?: string;
   status?: StoreOrderStatus | "";
   paymentStatus?: StorePaymentStatus | "";
-  createdBy?: StoreOrderCreatedBy | "";
+  source?: StoreOrderSource | "";
+  overdue?: boolean;
   sort?: StoreOrderSort;
 };
 
-const storeOrderCreators = ["admin", "customer"] as const;
-export type StoreOrderCreatedBy = (typeof storeOrderCreators)[number];
+export const storeOrderSources: StoreOrderSource[] = ["customer", "admin", "csa_round"];
 
-export const storeOrderDisplayStatuses = [
+export const storeOrderStatuses: StoreOrderStatus[] = [
   "pending_review",
   "preparing",
   "pending_delivery",
@@ -49,21 +49,7 @@ export const storeOrderDisplayStatuses = [
   "delivered",
   "completed",
   "cancelled",
-] as const;
-
-export type StoreOrderDisplayStatus = (typeof storeOrderDisplayStatuses)[number];
-
-export function getStoreOrderDisplayStatus(
-  order: Pick<StoreOrder, "status">,
-): StoreOrderDisplayStatus {
-  return order.status;
-}
-
-export function storeOrderStatusQuery(
-  status: StoreOrderDisplayStatus | "",
-): Pick<StoreOrderQuery, "status"> {
-  return { status };
-}
+];
 
 export function buildStoreOrderQuery(query: StoreOrderQuery) {
   const params = new URLSearchParams({
@@ -74,13 +60,19 @@ export function buildStoreOrderQuery(query: StoreOrderQuery) {
   if (search) params.set("search", search);
   if (query.status) params.set("status", query.status);
   if (query.paymentStatus) params.set("payment_status", query.paymentStatus);
-  if (query.createdBy) params.set("created_by", query.createdBy);
+  if (query.source) params.set("source", query.source);
+  if (query.overdue) params.set("overdue", "true");
   if (query.sort) params.set("sort", query.sort);
   if (query.userId !== undefined) params.set("user_id", query.userId);
   return params.toString();
 }
 
-const paymentStatuses: StorePaymentStatus[] = ["not_required", "unconfirmed", "received"];
+const paymentStatuses: StorePaymentStatus[] = [
+  "not_required",
+  "unconfirmed",
+  "received",
+  "refunded",
+];
 export const storePaymentMethods = ["cash", "bank_transfer"] as const;
 const storeOrderSorts: StoreOrderSort[] = [
   "created_desc",
@@ -93,9 +85,10 @@ export type StoreOrderListContext = {
   // undefined means unfiltered; null means a filter was present but invalid.
   userId: string | null | undefined;
   search: string;
-  status: StoreOrderDisplayStatus | "";
+  status: StoreOrderStatus | "";
   paymentStatus: StorePaymentStatus | "";
-  createdBy: StoreOrderCreatedBy | "";
+  source: StoreOrderSource | "";
+  overdue: boolean;
   sort: StoreOrderSort;
   page: number;
 };
@@ -113,9 +106,10 @@ export function readStoreOrderListContext(
         ? owners[0].toLowerCase()
         : null,
     search: (params.get("search") ?? "").trim(),
-    status: storeOrderDisplayStatuses.find((value) => params.get("status") === value) ?? "",
+    status: storeOrderStatuses.find((value) => params.get("status") === value) ?? "",
     paymentStatus: paymentStatuses.find((value) => params.get("payment_status") === value) ?? "",
-    createdBy: storeOrderCreators.find((value) => params.get("created_by") === value) ?? "",
+    source: storeOrderSources.find((value) => params.get("source") === value) ?? "",
+    overdue: params.get("overdue") === "true",
     sort: storeOrderSorts.find((value) => params.get("sort") === value) ?? "created_desc",
     page: page <= 10_000 ? page : 1,
   };
@@ -127,7 +121,8 @@ export function storeOrderListHref(context: Partial<StoreOrderListContext>, orde
   if (context.search) params.set("search", context.search);
   if (context.status) params.set("status", context.status);
   if (context.paymentStatus) params.set("payment_status", context.paymentStatus);
-  if (context.createdBy) params.set("created_by", context.createdBy);
+  if (context.source) params.set("source", context.source);
+  if (context.overdue) params.set("overdue", "true");
   if (context.sort && context.sort !== "created_desc") params.set("sort", context.sort);
   if (context.page && context.page > 1) params.set("page", String(context.page));
   const path = orderId ? `/store-orders/${encodeURIComponent(orderId)}` : "/store-orders";
@@ -151,8 +146,6 @@ function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_PATH_SEGMENT.test(value);
 }
 
-const storeOrderSources: StoreOrderSource[] = ["customer", "admin", "csa_round"];
-
 function hasStoreOrderCreation(value: unknown) {
   return (
     value === undefined ||
@@ -169,9 +162,10 @@ function hasStoreOrderSummary(order: StoreOrder) {
     storeOrderSources.includes(order.source) &&
     Array.isArray(order.allowed_actions) &&
     order.allowed_actions.every((action) => typeof action === "string") &&
-    storeOrderDisplayStatuses.includes(order.status) &&
+    storeOrderStatuses.includes(order.status) &&
     paymentStatuses.includes(order.payment_status) &&
     typeof order.total_vnd === "string" &&
+    typeof order.is_overdue === "boolean" &&
     typeof order.created_at === "string" &&
     typeof order.placed_at === "string" &&
     (order.payment_method === null || storePaymentMethods.includes(order.payment_method)) &&
@@ -343,6 +337,30 @@ function hasSourceLines(value: unknown, orderLines: StoreOrder["lines"]) {
   });
 }
 
+/** The QR exists only while money is due, and must describe exactly the order's total. */
+function hasPaymentQr(order: StoreOrder) {
+  const qr = order.payment_qr;
+  if (qr === undefined || qr === null) return true;
+  const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
+  const total = Number(order.total_vnd);
+  return (
+    order.payment_status === "unconfirmed" &&
+    isApiObject(qr) &&
+    text(qr.bank_bin) &&
+    text(qr.bank_name) &&
+    text(qr.account_number) &&
+    text(qr.account_name) &&
+    text(qr.transfer_content) &&
+    qr.amount_vnd === total &&
+    isApiObject(qr.qr_payload) &&
+    qr.qr_payload.acqId === qr.bank_bin &&
+    qr.qr_payload.accountNo === qr.account_number &&
+    qr.qr_payload.accountName === qr.account_name &&
+    qr.qr_payload.amount === total &&
+    qr.qr_payload.addInfo === qr.transfer_content
+  );
+}
+
 function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder {
   if (
     !hasStoreOrderSummary(order) ||
@@ -378,6 +396,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
         !optionalText(order.shipping_benefit.delivery_date) ||
         !optionalText(order.shipping_benefit.delivery_at))) ||
     (order.csa !== undefined && !hasOrderCSA(order.csa, orderId)) ||
+    !hasPaymentQr(order) ||
     !hasOrderLines(order.lines)
   )
     throw invalidApiResponse();
@@ -598,6 +617,11 @@ export function reflectsStoreOrderAction(
 
 export { formatCommerceMoney as formatStoreMoney } from "@/lib/commerce-quantity";
 
+/** The invoice needs the final quantities, so it opens once the order is prepared. */
+export function canPrintStoreOrder(order: Pick<StoreOrder, "status">) {
+  return order.status !== "pending_review" && order.status !== "preparing";
+}
+
 /** What Core says the Admin may do next; the CMS never infers it from the status. */
 export function getStoreOrderActions(order: Pick<StoreOrder, "allowed_actions">) {
   return storeOrderActions.filter((action) => order.allowed_actions.includes(action));
@@ -606,12 +630,13 @@ export function getStoreOrderActions(order: Pick<StoreOrder, "allowed_actions">)
 export function getStoreOrderPrimaryAction(
   actions: readonly StoreOrderAction[],
 ): StoreOrderAction | null {
+  // Payment can be recorded alongside other steps, so it leads only when nothing else is left.
   const priority: StoreOrderAction[] = [
-    "record_payment",
     "confirm",
     "prepare",
     "start_delivery",
     "deliver",
+    "record_payment",
   ];
   return priority.find((action) => actions.includes(action)) ?? null;
 }
@@ -770,12 +795,8 @@ export class IdempotencyKeyStore {
   }
 }
 
-export function storeDeliveryDate(order: Pick<StoreOrder, "csa" | "delivery_date">) {
-  return order.csa ? order.csa.round.delivery_date : order.delivery_date;
-}
-
-export function formatStoreDeliveryDate(order: Pick<StoreOrder, "csa" | "delivery_date">) {
-  return formatAdminDate(storeDeliveryDate(order));
+export function formatStoreDeliveryDate(order: Pick<StoreOrder, "delivery_date">) {
+  return formatAdminDate(order.delivery_date);
 }
 
 export function formatStoreShippingBenefitDate(order: Pick<StoreOrder, "shipping_benefit">) {

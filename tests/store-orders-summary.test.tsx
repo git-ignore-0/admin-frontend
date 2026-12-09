@@ -46,7 +46,7 @@ const csaMembershipId = "38703641-2dce-4cac-8fc4-91e55f03e95f";
 function csaSummaryOrder(revision = 2): StoreOrder {
   const serverTime = "2026-11-19T18:00:00+07:00";
   return storeOrderFixture({
-    delivery_date: null,
+    delivery_date: "2026-11-20",
     shipping_benefit: null,
     shipping_discount_reason: "csa_round",
     shipping_fee_vnd: "0",

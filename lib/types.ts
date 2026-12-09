@@ -833,7 +833,7 @@ export type StoreOrderStatus =
 /** Where an order came from; set when it is created and never changed. */
 export type StoreOrderSource = "customer" | "admin" | "csa_round";
 
-export type StorePaymentStatus = "not_required" | "unconfirmed" | "received";
+export type StorePaymentStatus = "not_required" | "unconfirmed" | "received" | "refunded";
 
 export type StorePaymentMethod = "cash" | "bank_transfer";
 
@@ -910,16 +910,36 @@ export type StoreOrderAllocation = StoreOrderAllocationDraft & {
   end_date: string;
 };
 
+export type StoreOrderPaymentQr = {
+  bank_bin: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  amount_vnd: number;
+  transfer_content: string;
+  qr_payload: {
+    acqId: string;
+    accountNo: string;
+    accountName: string;
+    amount: number;
+    addInfo: string;
+  };
+};
+
 export type StoreOrder = {
   buyer_user_id?: string | null;
   /** Present on Admin-created orders only. */
   creation?: { actor_id: string | null };
   source: StoreOrderSource;
+  /** Core's verdict: not delivered although the delivery date has passed. */
+  is_overdue: boolean;
   /** What Core lets the Admin do next; the CMS never infers it from the status. */
   allowed_actions: string[];
   placed_at: string;
-  /** Chosen when the Admin confirms the payment collected on delivery. */
+  /** Chosen when the Admin confirms the payment; kept after a refund. */
   payment_method: StorePaymentMethod | null;
+  /** Where to pay while money is due; Core omits it once paid or without an account. */
+  payment_qr?: StoreOrderPaymentQr | null;
   admin_note?: string;
   csa?: {
     round: import("@/lib/csa-rounds").CSARound;

@@ -81,7 +81,7 @@ function view(locale: "vi" | "en" = "vi") {
 }
 
 it("puts duplicate and share icons at the end of each row and shares the clicked order", async () => {
-  const first = storeOrderFixture();
+  const first = storeOrderFixture({ status: "pending_delivery" });
   const second = adminDeliveredStoreOrderFixture({
     id: "99999999-9999-4999-8999-999999999999",
     reference_code: "NFV-STORE-002",
@@ -165,7 +165,7 @@ it("opens the invoice for the clicked row and restores focus on Escape", async (
 
 it("shows an error and no invoice when loading the order fails", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({
-    data: [storeOrderFixture()],
+    data: [storeOrderFixture({ status: "pending_delivery" })],
     meta: { page: 1, page_size: 20, total: 1 },
   });
   vi.mocked(api).mockRejectedValue(new Error("network_error"));
@@ -177,7 +177,7 @@ it("shows an error and no invoice when loading the order fails", async () => {
 });
 
 it("disables other print buttons while one invoice loads", async () => {
-  const first = storeOrderFixture();
+  const first = storeOrderFixture({ status: "pending_delivery" });
   const second = adminDeliveredStoreOrderFixture({
     id: "99999999-9999-4999-8999-999999999999",
     reference_code: "NFV-STORE-002",
@@ -975,13 +975,31 @@ describe("Store order list", () => {
     const filters = screen.getByRole("button", { name: "Bộ lọc" });
     await waitFor(() => expect(filters).toBeEnabled());
     fireEvent.click(filters);
-    selectOption(screen.getByRole("combobox", { name: "Người tạo đơn" }), "admin");
+    selectOption(screen.getByRole("combobox", { name: "Nguồn đơn" }), "admin");
     // The complete first page is already cached, so the filter narrows it without a new request.
     await waitFor(() =>
       expect(within(screen.getByRole("table")).queryByText("Đơn khách")).toBeNull(),
     );
     expect(within(screen.getByRole("table")).getByText("Đơn Admin tạo")).toBeVisible();
-    expect(window.location.search).toContain("created_by=admin");
+    expect(window.location.search).toContain("source=admin");
+  });
+
+  it("filters overdue orders on the server and flags them in the list", async () => {
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [storeOrderFixture({ is_overdue: true, status: "shipping" })],
+      meta: { page: 1, page_size: 20, total: 1 },
+    });
+    view();
+    expect(await screen.findByText("Quá ngày giao")).toBeVisible();
+
+    const filters = screen.getByRole("button", { name: "Bộ lọc" });
+    await waitFor(() => expect(filters).toBeEnabled());
+    fireEvent.click(filters);
+    selectOption(screen.getByRole("combobox", { name: "Ngày giao" }), "overdue");
+    await waitFor(() => expect(window.location.search).toContain("overdue=true"));
+    await waitFor(() =>
+      expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("overdue=true"),
+    );
   });
 
   it("shows error/retry and empty matching states without stale rows", async () => {
@@ -1034,7 +1052,7 @@ it.each([
     [
       "Đơn hàng",
       "Người nhận",
-      "Người tạo đơn",
+      "Nguồn đơn",
       "Ngày giao",
       "Tổng phải trả",
       "Trạng thái",
@@ -1043,7 +1061,15 @@ it.each([
   ],
   [
     "en",
-    ["Order", "Recipient", "Created by", "Delivery date", "Amount due", "Status", "Order actions"],
+    [
+      "Order",
+      "Recipient",
+      "Order source",
+      "Delivery date",
+      "Amount due",
+      "Status",
+      "Order actions",
+    ],
   ],
 ] as const)(
   "shows delivery in its own column with the same numeric date formats in %s",
@@ -1059,7 +1085,7 @@ it.each([
     const csa = storeOrderFixture({
       id: "csa",
       reference_code: "CSA-001",
-      delivery_date: "2026-11-19",
+      delivery_date: "2026-12-01",
       csa: {
         round: {
           id: "round",
@@ -1101,7 +1127,7 @@ it.each([
     for (const [item, label, iso] of [
       [order, "20/11/2026", order.delivery_date],
       [historical, "29/10/2026", historical.delivery_date],
-      [csa, "01/12/2026", csa.csa!.round.delivery_date],
+      [csa, "01/12/2026", csa.delivery_date],
       [legacy, "—", null],
     ] as const) {
       const link = table.getByRole("link", { name: new RegExp(`^${item.reference_code}:`) });

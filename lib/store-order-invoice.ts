@@ -1,5 +1,15 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
-import type { StorePaymentMethod, StorePaymentStatus } from "@/lib/types";
+import type { StoreOrderPaymentQr, StorePaymentMethod, StorePaymentStatus } from "@/lib/types";
+
+/** The VietQR image of the transfer Core describes; the order code is the transfer content. */
+export function storeOrderQrImageUrl({ qr_payload: qr }: StoreOrderPaymentQr) {
+  const query = new URLSearchParams({
+    amount: String(qr.amount),
+    addInfo: qr.addInfo,
+    accountName: qr.accountName,
+  });
+  return `https://img.vietqr.io/image/${qr.acqId}-${qr.accountNo}-qr_only.png?${query}`;
+}
 
 // Single place to edit the seller block. Optional fields print only when set.
 export const storeOrderInvoiceSeller: {
@@ -31,11 +41,15 @@ const copy = {
     shippingFee: "Phí giao hàng",
     total: "Tổng cộng",
     orderTotal: "Tổng đơn hàng",
+    qrTitle: "Quét mã để thanh toán",
+    qrAlt: "Mã QR chuyển khoản",
+    transferContent: "Nội dung chuyển khoản",
     paymentMethods: { bank_transfer: "Chuyển khoản", cash: "Tiền mặt" },
     paymentStatuses: {
       not_required: "Không cần thanh toán",
-      unconfirmed: "Chưa xác nhận",
-      received: "Đã nhận tiền",
+      unconfirmed: "Chưa thanh toán",
+      received: "Đã thanh toán",
+      refunded: "Đã hoàn tiền",
     },
   },
   en: {
@@ -59,11 +73,15 @@ const copy = {
     shippingFee: "Delivery fee",
     total: "Total",
     orderTotal: "Order total",
+    qrTitle: "Scan to pay",
+    qrAlt: "Bank transfer QR code",
+    transferContent: "Transfer content",
     paymentMethods: { bank_transfer: "Bank transfer", cash: "Cash" },
     paymentStatuses: {
       not_required: "No payment required",
-      unconfirmed: "Unconfirmed",
-      received: "Received",
+      unconfirmed: "Not paid yet",
+      received: "Paid",
+      refunded: "Refunded",
     },
   },
 } satisfies Record<

@@ -23,6 +23,7 @@ const paymentStatusColors = {
   not_required: "neutral",
   unconfirmed: "pending",
   received: "success",
+  refunded: "neutral",
 } satisfies Record<StorePaymentStatus, string>;
 
 function listedSubtotal(order: StoreOrder) {
@@ -77,7 +78,7 @@ export function StoreOrderPaymentStatus({ status }: { status: StorePaymentStatus
     <Status
       status={status}
       color={paymentStatusColors[status]}
-      label={storeOrdersCopy(locale).detailPaymentStatuses[status]}
+      label={storeOrdersCopy(locale).paymentStatuses[status]}
     />
   );
 }

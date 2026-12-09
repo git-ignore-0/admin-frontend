@@ -112,6 +112,7 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
     total_vnd: "105000",
     ordered_total_vnd: "105000",
     server_time: "2026-10-31T10:00:00Z",
+    is_overdue: false,
     confirmed_at: null,
     confirmed_by: null,
     prepared_at: null,

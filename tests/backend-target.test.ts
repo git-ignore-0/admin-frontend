@@ -23,10 +23,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 125 canonical route shapes and 181 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(125);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(125);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(181);
+  it("covers the 127 canonical route shapes and 183 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(127);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(127);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(183);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -156,9 +156,20 @@ describe("backend API target", () => {
     expect(isAllowedBackendRequest("GET", [...base, id])).toBe(true);
     expect(isAllowedBackendRequest("PATCH", [...base, id])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, id])).toBe(false);
-    for (const action of ["approve", "cancel", "record-payment", "deliver", "restock", "delete"])
+    for (const action of [
+      "confirm",
+      "prepare",
+      "start-delivery",
+      "deliver",
+      "record-payment",
+      "cancel",
+      "delivery-date",
+      "delete",
+    ])
       expect(isAllowedBackendRequest("POST", [...base, id, action])).toBe(true);
-    expect(isAllowedBackendRequest("GET", [...base, id, "approve"])).toBe(false);
+    expect(isAllowedBackendRequest("GET", [...base, id, "confirm"])).toBe(false);
+    for (const removed of ["approve", "restock"])
+      expect(isAllowedBackendRequest("POST", [...base, id, removed])).toBe(false);
     expect(isAllowedBackendRequest("DELETE", [...base, id, "delete"])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, id, "refund"])).toBe(false);
     expect(isAllowedBackendRequest("POST", [...base, id, "close-refund-request"])).toBe(false);

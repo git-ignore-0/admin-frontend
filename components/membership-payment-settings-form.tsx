@@ -105,6 +105,9 @@ export function MembershipPaymentSettingsForm() {
 
   return (
     <form className="payment-settings-form" noValidate onSubmit={submit}>
+      <Alert color="yellow" variant="light" role="note">
+        {t.paymentSettings.warning}
+      </Alert>
       <section className="panel vertical-form-section">
         <Select
           id="payment-bank"

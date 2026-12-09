@@ -3,7 +3,11 @@
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { formatAdminDate } from "@/lib/admin-date";
 import { formatCommerceQuantity, formatCommercePrice } from "@/lib/commerce-quantity";
-import { storeOrderInvoiceCopy, storeOrderInvoiceSeller } from "@/lib/store-order-invoice";
+import {
+  storeOrderInvoiceCopy,
+  storeOrderInvoiceSeller,
+  storeOrderQrImageUrl,
+} from "@/lib/store-order-invoice";
 import { formatStoreMoney } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
@@ -137,6 +141,23 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
           </tr>
         </tbody>
       </table>
+
+      {order.payment_qr && (
+        <section className={styles.qr}>
+          <h3 className={styles.partyTitle}>{c.qrTitle}</h3>
+          {/* eslint-disable-next-line @next/next/no-img-element -- print document, remote VietQR image */}
+          <img
+            src={storeOrderQrImageUrl(order.payment_qr)}
+            alt={c.qrAlt}
+            width={160}
+            height={160}
+            referrerPolicy="no-referrer"
+          />
+          <p className={styles.sub}>
+            {c.transferContent}: {order.payment_qr.transfer_content}
+          </p>
+        </section>
+      )}
 
       <footer className={styles.footer}>
         <span>

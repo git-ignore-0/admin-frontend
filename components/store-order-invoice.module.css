@@ -155,3 +155,8 @@
     overflow: visible !important;
   }
 }
+
+.qr {
+  margin-top: 16px;
+  break-inside: avoid;
+}

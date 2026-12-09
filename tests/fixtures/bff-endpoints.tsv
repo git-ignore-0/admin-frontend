@@ -67,11 +67,13 @@ admin/store-orders/quote	POST	no
 admin/store-orders/farm-options	POST	no
 admin/store-orders/close-creation	POST	no
 admin/store-orders/{order}	GET	no
-admin/store-orders/{order}/approve	POST	no
+admin/store-orders/{order}/confirm	POST	no
+admin/store-orders/{order}/prepare	POST	no
+admin/store-orders/{order}/start-delivery	POST	no
 admin/store-orders/{order}/cancel	POST	no
 admin/store-orders/{order}/record-payment	POST	no
 admin/store-orders/{order}/deliver	POST	no
-admin/store-orders/{order}/restock	POST	no
+admin/store-orders/{order}/delivery-date	POST	no
 admin/store-orders/{order}/delete	POST	no
 admin/site-settings	GET,PATCH	no
 admin/membership-payment-settings	GET,PATCH	no

@@ -382,7 +382,7 @@ describe("Store order actions", () => {
   });
 
   it("shows a stale snapshot warning and locks mutations when conflict reload fails", async () => {
-    const item = preparing({ payment_status: "received" });
+    const item = preparing();
     vi.mocked(api)
       .mockResolvedValueOnce(item)
       .mockRejectedValueOnce(
@@ -415,6 +415,38 @@ describe("Store order actions", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled();
   });
+});
+
+it("cancels an order whose payment was received only after the refund is confirmed", async () => {
+  const item = preparing({ payment_status: "received", payment_method: "cash" });
+  view(item);
+  const dialog = await open("Hủy đơn");
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Lý do hủy" }), {
+    target: { value: "Khách đổi ý" },
+  });
+  const confirm = within(dialog).getByRole("button", { name: "Hủy đơn" });
+  expect(confirm).toBeDisabled();
+  vi.mocked(api).mockResolvedValueOnce({
+    ...item,
+    status: "cancelled",
+    payment_status: "refunded",
+    cancelled_at: "2026-10-31T10:00:00Z",
+  });
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: /đã hoàn tiền cho khách/ }));
+  fireEvent.click(confirm);
+  await waitFor(() => expect(vi.mocked(api).mock.calls).toHaveLength(2));
+  expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/cancel`);
+  expect(body(1)).toEqual({
+    idempotency_key: "00000000-0000-4000-8000-000000000001",
+    reason: "Khách đổi ý",
+    refund_confirmed: true,
+  });
+});
+
+it("cancels an unpaid order without a refund confirmation", async () => {
+  view(preparing());
+  const dialog = await open("Hủy đơn");
+  expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
 });
 
 it("counts Unicode code points in a cancel reason and validates the full paste before sending", async () => {

@@ -258,3 +258,34 @@ it("passes Share HTTP errors through the existing client contract", async () => 
   vi.mocked(api).mockRejectedValueOnce(error);
   await expect(getStoreOrderShareToken(order.id)).rejects.toBe(error);
 });
+
+it("accepts a payment QR only while the payment is unconfirmed and matches the order total", async () => {
+  const total = Number(order.total_vnd);
+  const qr = {
+    bank_bin: "970436",
+    bank_name: "Vietcombank",
+    account_number: "123456789",
+    account_name: "NATURAL FARMING VIETNAM",
+    amount_vnd: total,
+    transfer_content: "SO261209AB12CD34",
+    qr_payload: {
+      acqId: "970436",
+      accountNo: "123456789",
+      accountName: "NATURAL FARMING VIETNAM",
+      amount: total,
+      addInfo: "SO261209AB12CD34",
+    },
+  };
+  vi.mocked(api).mockResolvedValueOnce({ ...order, payment_qr: qr });
+  await expect(getStoreOrder(order.id)).resolves.toMatchObject({ payment_qr: qr });
+
+  for (const bad of [
+    { ...order, payment_status: "received", payment_qr: qr },
+    { ...order, payment_qr: { ...qr, amount_vnd: total + 1 } },
+    { ...order, payment_qr: { ...qr, qr_payload: { ...qr.qr_payload, addInfo: "OTHER" } } },
+    { ...order, payment_qr: { ...qr, bank_name: "" } },
+  ]) {
+    vi.mocked(api).mockResolvedValueOnce(bad);
+    await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
+  }
+});

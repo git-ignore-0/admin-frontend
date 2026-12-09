@@ -190,19 +190,22 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       "search",
       "status",
       "payment_status",
-      "created_by",
+      "source",
+      "overdue",
       "sort",
       "user_id",
     ]);
     const statuses = new Set([
       "pending_review",
+      "preparing",
       "pending_delivery",
+      "shipping",
       "delivered",
       "completed",
       "cancelled",
     ]);
-    const paymentStatuses = new Set(["not_required", "unconfirmed", "received"]);
-    const sorts = new Set(["created_desc", "created_asc", "deadline_asc", "total_desc"]);
+    const paymentStatuses = new Set(["not_required", "unconfirmed", "received", "refunded"]);
+    const sorts = new Set(["created_desc", "created_asc", "delivery_date_asc", "total_desc"]);
     const positiveIntegerWithin = (key: string, maximum: bigint) => {
       const value = params.get(key) ?? "";
       return /^[1-9]\d*$/u.test(value) && BigInt(value) <= maximum;
@@ -214,8 +217,9 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       (params.has("search") && (params.get("search")?.length ?? 0) > 200) ||
       (params.has("status") && !statuses.has(params.get("status") ?? "")) ||
       (params.has("payment_status") && !paymentStatuses.has(params.get("payment_status") ?? "")) ||
-      (params.has("created_by") &&
-        !["admin", "customer"].includes(params.get("created_by") ?? "")) ||
+      (params.has("source") &&
+        !["customer", "admin", "csa_round"].includes(params.get("source") ?? "")) ||
+      (params.has("overdue") && !["true", "false"].includes(params.get("overdue") ?? "")) ||
       (params.has("sort") && !sorts.has(params.get("sort") ?? "")) ||
       (params.has("user_id") && !UUID_PATH_SEGMENT.test(params.get("user_id") ?? ""))
     );

@@ -738,14 +738,12 @@ export function StoreOrderCreate({
                           ? copy.creationMissing
                           : recovery.conflictingKey
                             ? copy.creationConflict
-                            : issueCode === "store_payment_unavailable"
-                              ? copy.paymentUnavailable
-                              : issueCode === "store_requote_required" ||
-                                  issueCode === "store_stock_changed"
-                                ? copy.replayRequote
-                                : recovery.submission
-                                  ? copy.creationUnknown
-                                  : copy.recoveryOnly
+                            : issueCode === "store_requote_required" ||
+                                issueCode === "store_stock_changed"
+                              ? copy.replayRequote
+                              : recovery.submission
+                                ? copy.creationUnknown
+                                : copy.recoveryOnly
                       }
                       retryLabel={copy.check}
                       onRetry={() => void creation.recover()}

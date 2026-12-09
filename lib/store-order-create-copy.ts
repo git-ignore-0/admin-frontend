@@ -92,8 +92,6 @@ const copy = {
     confirmed: "Đơn hàng đã được ghi nhận.",
     openOrder: "Mở chi tiết đơn",
     startAnother: "Tạo đơn khác",
-    paymentUnavailable:
-      "Cấu hình nhận chuyển khoản hiện chưa khả dụng. Kiểm tra kết quả trước khi gửi lại yêu cầu.",
   },
   en: {
     order: "Order information",
@@ -188,8 +186,6 @@ const copy = {
     confirmed: "The order was recorded.",
     openOrder: "Open order details",
     startAnother: "Create another order",
-    paymentUnavailable:
-      "Bank transfer is currently unavailable. Check the result before resending.",
   },
 };
 

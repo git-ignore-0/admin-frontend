@@ -620,57 +620,64 @@ describe("admin backend proxy", () => {
     },
   );
 
-  it.each(["pending_review", "pending_delivery", "delivered", "completed", "cancelled"])(
-    "forwards only the Store order list query contract (%s)",
-    async (status) => {
-      const path = ["admin", "store-orders"];
-      const base = `https://admin.example.test/api/backend/${path.join("/")}`;
-      const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
-      const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
-      vi.stubGlobal("fetch", upstream);
+  it.each([
+    "pending_review",
+    "preparing",
+    "pending_delivery",
+    "shipping",
+    "delivered",
+    "completed",
+    "cancelled",
+  ])("forwards only the Store order list query contract (%s)", async (status) => {
+    const path = ["admin", "store-orders"];
+    const base = `https://admin.example.test/api/backend/${path.join("/")}`;
+    const userId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", upstream);
 
-      const allowed = await GET(
-        pageRequest(
-          `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=received&created_by=admin&sort=deadline_asc&user_id=${userId}`,
-        ),
-        { params: Promise.resolve({ path }) },
-      );
-      expect(allowed.status).toBe(200);
-      expect(new URL(String(upstream.mock.calls[0][0])).searchParams.get("user_id")).toBe(userId);
-      upstream.mockClear();
+    const allowed = await GET(
+      pageRequest(
+        `${base}?page=2&page_size=20&search=NFV&status=${status}&payment_status=refunded&source=csa_round&overdue=true&sort=delivery_date_asc&user_id=${userId}`,
+      ),
+      { params: Promise.resolve({ path }) },
+    );
+    expect(allowed.status).toBe(200);
+    expect(new URL(String(upstream.mock.calls[0][0])).searchParams.get("user_id")).toBe(userId);
+    upstream.mockClear();
 
-      for (const query of [
-        "?unknown=1",
-        "?status=other",
-        "?status=payment_pending",
-        "?payment_status=other",
-        "?payment_status=refunded",
-        "?created_by=other",
-        "?created_by=admin&created_by=customer",
-        "?refund_status=pending",
-        "?sort=other",
-        "?page=0",
-        "?page=10001",
-        "?page_size=51",
-        `?search=${"x".repeat(201)}`,
-        "?page_size=20&page_size=50",
-        "?user_id=",
-        "?user_id=unknown",
-        `?user_id=${userId}&user_id=${userId}`,
-      ]) {
-        const blocked = await GET(pageRequest(`${base}${query}`), {
-          params: Promise.resolve({ path }),
-        });
-        expect(blocked.status).toBe(404);
-      }
-      const detailPath = [...path, "24803641-2dce-4cac-8fc4-91e55f03e95f"];
-      const blockedDetail = await GET(pageRequest(`${base}/${detailPath[2]}?page=1`), {
-        params: Promise.resolve({ path: detailPath }),
+    for (const query of [
+      "?unknown=1",
+      "?status=other",
+      "?status=payment_pending",
+      "?payment_status=other",
+      "?payment_status=refund_required",
+      "?source=other",
+      "?created_by=admin",
+      "?overdue=yes",
+      "?source=admin&source=customer",
+      "?refund_status=pending",
+      "?sort=other",
+      "?page=0",
+      "?page=10001",
+      "?page_size=51",
+      `?search=${"x".repeat(201)}`,
+      "?page_size=20&page_size=50",
+      "?user_id=",
+      "?user_id=unknown",
+      `?user_id=${userId}&user_id=${userId}`,
+    ]) {
+      const blocked = await GET(pageRequest(`${base}${query}`), {
+        params: Promise.resolve({ path }),
       });
-      expect(blockedDetail.status).toBe(404);
-      expect(upstream).not.toHaveBeenCalled();
-    },
-  );
+      expect(blocked.status).toBe(404);
+    }
+    const detailPath = [...path, "24803641-2dce-4cac-8fc4-91e55f03e95f"];
+    const blockedDetail = await GET(pageRequest(`${base}/${detailPath[2]}?page=1`), {
+      params: Promise.resolve({ path: detailPath }),
+    });
+    expect(blockedDetail.status).toBe(404);
+    expect(upstream).not.toHaveBeenCalled();
+  });
 
   it.each(["", "/quote", "/close-creation"])(
     "protects and forwards Store order creation POST%s",
@@ -792,14 +799,14 @@ describe("admin backend proxy", () => {
     expect(new Headers(request.headers).get("X-NFV-Commerce-Contract")).toBe("2");
   });
 
-  it.each(["sources", "allocations"] as const)(
-    "forwards Store approval %s bytes and preserves the upstream status and receipt",
-    async (shape) => {
+  it.each(["prepare", "confirm", "start-delivery", "delivery-date"] as const)(
+    "forwards Store %s bytes and preserves the upstream status and receipt",
+    async (step) => {
       const id = "24803641-2dce-4cac-8fc4-91e55f03e95f";
       const key = "77777777-7777-4777-8777-777777777777";
       const line = "11111111-1111-4111-8111-111111111111";
       const farmOrBatch = "22222222-2222-4222-8222-222222222222";
-      const path = ["admin", "store-orders", id, "approve"];
+      const path = ["admin", "store-orders", id, step];
       const request = (body: string) =>
         pageRequest(`https://admin.example.test/api/backend/${path.join("/")}`, {
           method: "POST",
@@ -810,13 +817,14 @@ describe("admin backend proxy", () => {
           },
           body,
         });
-      const payload = JSON.stringify({
-        idempotency_key: key,
-        ...(shape === "sources"
-          ? { sources: [{ line_id: line, farm_id: farmOrBatch }] }
-          : { allocations: [{ line_id: line, batch_id: farmOrBatch, quantity: 3 }] }),
-      });
-      const receipt = { order_id: id, action: "approve", idempotency_key: key };
+      const bodies = {
+        prepare: { lines: [{ line_id: line, quantity: 3, farm_id: farmOrBatch }] },
+        confirm: {},
+        "start-delivery": {},
+        "delivery-date": { delivery_date: "2026-12-20" },
+      };
+      const payload = JSON.stringify({ idempotency_key: key, ...bodies[step] });
+      const receipt = { order_id: id, action: step.replaceAll("-", "_"), idempotency_key: key };
       const success = { data: { id }, meta: { action_receipt: receipt } };
       const conflict = {
         errors: [
@@ -841,7 +849,7 @@ describe("admin backend proxy", () => {
       expect(upstream).toHaveBeenCalledTimes(2);
       for (const [target, init] of upstream.mock.calls) {
         expect(String(target)).toBe(
-          `https://auth.example.test/api/v1/admin/store-orders/${id}/approve`,
+          `https://auth.example.test/api/v1/admin/store-orders/${id}/${step}`,
         );
         expect(init.method).toBe("POST");
         expect(new TextDecoder().decode(init.body)).toBe(payload);

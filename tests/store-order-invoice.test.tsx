@@ -101,6 +101,35 @@ describe("Store order invoice", () => {
     expect(row).toHaveTextContent("Tính tiền: 0 sản phẩm");
   });
 
+  it("prints the payment QR only while Core sends one", () => {
+    const qr = {
+      bank_bin: "970436",
+      bank_name: "Vietcombank",
+      account_number: "123456789",
+      account_name: "NATURAL FARMING VIETNAM",
+      amount_vnd: 105000,
+      transfer_content: "SO261209AB12CD34",
+      qr_payload: {
+        acqId: "970436",
+        accountNo: "123456789",
+        accountName: "NATURAL FARMING VIETNAM",
+        amount: 105000,
+        addInfo: "SO261209AB12CD34",
+      },
+    };
+    invoice(adminDeliveredStoreOrderFixture({ status: "pending_delivery", payment_qr: qr }));
+    expect(screen.getByRole("img", { name: "Mã QR chuyển khoản" })).toHaveAttribute(
+      "src",
+      expect.stringContaining("970436-123456789-qr_only.png"),
+    );
+    expect(screen.getByText(/SO261209AB12CD34/)).toBeVisible();
+  });
+
+  it("prints no QR for an order that needs none", () => {
+    invoice(adminDeliveredStoreOrderFixture({ status: "completed", payment_status: "received" }));
+    expect(screen.queryByRole("img", { name: "Mã QR chuyển khoản" })).not.toBeInTheDocument();
+  });
+
   it("labels the amount on a paid order as the order total", () => {
     invoice(
       adminDeliveredStoreOrderFixture({
@@ -111,14 +140,14 @@ describe("Store order invoice", () => {
       }),
     );
 
-    expect(screen.getByText("Đã nhận tiền")).toBeVisible();
+    expect(screen.getByText("Đã thanh toán")).toBeVisible();
     expect(screen.getByText(/Tổng đơn hàng:/)).toBeVisible();
     expect(screen.queryByText(/Tổng phải trả:/)).not.toBeInTheDocument();
   });
 
   it.each([
-    ["vi", "Trạng thái đơn hàng", "Đã hủy", "Chưa xác nhận"],
-    ["en", "Order status", "Cancelled", "Unconfirmed"],
+    ["vi", "Trạng thái đơn hàng", "Đã hủy", "Chưa thanh toán"],
+    ["en", "Order status", "Cancelled", "Not paid yet"],
   ] as const)("marks a cancelled order on the %s invoice", (locale, label, status, payment) => {
     invoice(storeOrderFixture({ status: "cancelled", payment_status: "unconfirmed" }), locale);
 

@@ -10,9 +10,7 @@ import {
   formatStoreMoney,
   getStoreOrderActions,
   getStoreOrderPrimaryAction,
-  getStoreOrderDisplayStatus,
   parseStoreQuantity,
-  storeOrderStatusQuery,
   inspectStorePrepareDraft,
   previewStorePreparedTotals,
   reconcileStorePrepareDraft,
@@ -88,6 +86,10 @@ describe("Store order admin domain", () => {
     expect(getStoreOrderPrimaryAction(["cancel", "start_delivery"])).toBe("start_delivery");
     expect(getStoreOrderPrimaryAction(["cancel", "deliver"])).toBe("deliver");
     expect(getStoreOrderPrimaryAction(["record_payment"])).toBe("record_payment");
+    expect(getStoreOrderPrimaryAction(["start_delivery", "record_payment", "cancel"])).toBe(
+      "start_delivery",
+    );
+    expect(getStoreOrderPrimaryAction(["deliver", "record_payment", "cancel"])).toBe("deliver");
     expect(getStoreOrderPrimaryAction(["cancel", "change_delivery_date"])).toBeNull();
     expect(getStoreOrderPrimaryAction([])).toBeNull();
   });
@@ -343,28 +345,15 @@ describe("Store order admin domain", () => {
   });
 });
 
-describe("Store order unified status", () => {
-  it.each([
-    ["pending_review", "not_required", "pending_review"],
-    ["pending_review", "received", "pending_review"],
-    ["preparing", "unconfirmed", "preparing"],
-    ["pending_delivery", "unconfirmed", "pending_delivery"],
-    ["shipping", "unconfirmed", "shipping"],
-    ["delivered", "unconfirmed", "delivered"],
-    ["completed", "received", "completed"],
-    ["cancelled", "unconfirmed", "cancelled"],
-  ] as const)("shows %s / %s as one status: %s", (status, payment_status, expected) => {
-    expect(getStoreOrderDisplayStatus(order({ status, payment_status }))).toBe(expected);
-  });
-
+describe("Store order filters", () => {
   it("keeps payment filters separate from the order states", () => {
     expect(buildStoreOrderQuery({ status: "delivered", paymentStatus: "unconfirmed" })).toBe(
       "page=1&page_size=20&status=delivered&payment_status=unconfirmed",
     );
-    expect(buildStoreOrderQuery(storeOrderStatusQuery("pending_review"))).toBe(
+    expect(buildStoreOrderQuery({ status: "pending_review" })).toBe(
       "page=1&page_size=20&status=pending_review",
     );
-    expect(buildStoreOrderQuery(storeOrderStatusQuery(""))).toBe("page=1&page_size=20");
+    expect(buildStoreOrderQuery({ status: "" })).toBe("page=1&page_size=20");
   });
 });
 

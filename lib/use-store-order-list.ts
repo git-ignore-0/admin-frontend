@@ -6,14 +6,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import type { ApiEnvelope } from "@/lib/client-api";
 import { isProtectedDataError, isRequestCanceled } from "@/lib/client-error";
-import {
-  listStoreOrders,
-  storeOrderListRevisionKey,
-  storeOrderStatusQuery,
-  type StoreOrderCreatedBy,
-  type StoreOrderDisplayStatus,
-} from "@/lib/store-orders";
-import type { PaginationMeta, StoreOrder, StoreOrderSort, StorePaymentStatus } from "@/lib/types";
+import { listStoreOrders, storeOrderListRevisionKey } from "@/lib/store-orders";
+import type {
+  PaginationMeta,
+  StoreOrder,
+  StoreOrderSort,
+  StoreOrderStatus,
+  StoreOrderSource,
+  StorePaymentStatus,
+} from "@/lib/types";
 
 type OrderPage = ApiEnvelope<StoreOrder[], PaginationMeta> & {
   receivedAt: number;
@@ -33,7 +34,8 @@ export function useStoreOrderList({
   sort,
   status,
   paymentStatus,
-  createdBy,
+  source,
+  overdue,
   getErrorMessage,
 }: {
   userId?: string;
@@ -44,9 +46,10 @@ export function useStoreOrderList({
   isCurrentLocation: () => boolean;
   search: string;
   sort: StoreOrderSort;
-  status: StoreOrderDisplayStatus | "";
+  status: StoreOrderStatus | "";
   paymentStatus: StorePaymentStatus | "";
-  createdBy: StoreOrderCreatedBy | "";
+  source: StoreOrderSource | "";
+  overdue: boolean;
   getErrorMessage: (error: unknown) => string;
 }) {
   const isSessionCurrent = useIsAdminQueryScopeCurrent();
@@ -66,7 +69,8 @@ export function useStoreOrderList({
     sort,
     status,
     paymentStatus,
-    createdBy,
+    source,
+    overdue,
     page,
   ]);
   const activeKey = useRef<string | null>(null);
@@ -91,7 +95,7 @@ export function useStoreOrderList({
     setFailure({ message });
   }, []);
   const failedCurrentPage = failure?.key === key;
-  const allKey = JSON.stringify([revision, userId, search, sort, "", "", "", 1]);
+  const allKey = JSON.stringify([revision, userId, search, sort, "", "", "", false, 1]);
   const payload = useMemo(() => {
     const exact = cache.get(key);
     if (exact) return exact;
@@ -99,18 +103,18 @@ export function useStoreOrderList({
     // A partial server page must never be mistaken for the whole collection.
     if (
       userId !== undefined ||
-      (!status && !paymentStatus && !createdBy) ||
+      overdue ||
+      (!status && !paymentStatus && !source) ||
       !all?.meta ||
       all.meta.page !== 1 ||
       all.data.length !== all.meta.total
     )
       return null;
-    const filter = storeOrderStatusQuery(status);
     const filtered = all.data.filter(
       (order) =>
-        (!filter.status || order.status === filter.status) &&
+        (!status || order.status === status) &&
         (!paymentStatus || order.payment_status === paymentStatus) &&
-        (!createdBy || (order.source === "admin") === (createdBy === "admin")),
+        (!source || order.source === source),
     );
     const pageSize = all.meta.page_size;
     return {
@@ -118,7 +122,7 @@ export function useStoreOrderList({
       meta: { page, page_size: pageSize, total: filtered.length },
       receivedAt: all.receivedAt,
     };
-  }, [cache, key, allKey, status, paymentStatus, createdBy, page, userId]);
+  }, [cache, key, allKey, status, paymentStatus, source, overdue, page, userId]);
 
   useEffect(() => {
     const current = ++requestId.current;
@@ -137,8 +141,9 @@ export function useStoreOrderList({
             search,
             sort,
             paymentStatus,
-            createdBy,
-            ...storeOrderStatusQuery(status),
+            source,
+            overdue,
+            status,
           },
           controller.signal,
         );
@@ -207,7 +212,8 @@ export function useStoreOrderList({
     sort,
     status,
     paymentStatus,
-    createdBy,
+    source,
+    overdue,
     userId,
     refreshKey,
     retireAccess,

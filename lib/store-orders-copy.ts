@@ -1,5 +1,4 @@
 import { adminDictionaries, type AdminLocale } from "@/lib/admin-i18n";
-import type { StoreOrderDisplayStatus } from "@/lib/store-orders";
 import type {
   StoreOrderAction,
   StoreOrderSource,
@@ -37,9 +36,7 @@ const copy = {
     recipient: "Người nhận",
     total: "Tổng phải trả",
     placedAt: "Ngày đặt",
-    createdBy: "Người tạo đơn",
-    createdByAdmin: "Admin",
-    createdByCustomer: "User",
+    overdue: "Quá ngày giao",
     paymentMethod: "Phương thức thanh toán",
     paymentMethodBankTransfer: "Chuyển khoản",
     paymentMethodCash: "Tiền mặt",
@@ -90,11 +87,6 @@ const copy = {
     prepareTotal: "Tổng tiền",
     orderedQuantity: "Đặt {ordered} → thực tế {current}",
     detailPaymentStatus: "Trạng thái thanh toán",
-    detailPaymentStatuses: {
-      not_required: "Không cần thu tiền",
-      unconfirmed: "Chưa thu tiền",
-      received: "Đã thu tiền",
-    } satisfies Record<StorePaymentStatus, string>,
     paymentSummary: "Thanh toán",
     quantity: "Số lượng",
     quotaUsage: "Quyền lợi CSA: {quantity} sản phẩm · {units} lượt",
@@ -146,6 +138,8 @@ const copy = {
     } satisfies Record<StoreOrderAction, string>,
     cancelRestocks: "Hàng đã xuất kho sẽ tự hoàn về đúng lô cũ.",
     cancelReason: "Lý do hủy",
+    refundConfirm:
+      "Tôi đã hoàn tiền cho khách. Đơn đã thu tiền chỉ hủy được khi xác nhận điều này; hệ thống không tự chuyển tiền.",
     deleteOrder: "Xóa đơn",
     deleteTitle: "Xóa đơn {code}?",
     deleteIntro:
@@ -209,6 +203,7 @@ const copy = {
       not_required: "Không cần thu tiền",
       unconfirmed: "Chưa thu tiền",
       received: "Đã thu tiền",
+      refunded: "Đã hoàn tiền",
     } satisfies Record<StorePaymentStatus, string>,
     sorts: {
       created_desc: "Mới nhất",
@@ -244,9 +239,7 @@ const copy = {
     recipient: "Recipient",
     total: "Amount due",
     placedAt: "Placed",
-    createdBy: "Created by",
-    createdByAdmin: "Admin",
-    createdByCustomer: "User",
+    overdue: "Past delivery date",
     paymentMethod: "Payment method",
     paymentMethodBankTransfer: "Bank transfer",
     paymentMethodCash: "Cash",
@@ -297,11 +290,6 @@ const copy = {
     prepareTotal: "Total",
     orderedQuantity: "Ordered {ordered} → actual {current}",
     detailPaymentStatus: "Payment status",
-    detailPaymentStatuses: {
-      not_required: "Nothing to collect",
-      unconfirmed: "Not yet paid",
-      received: "Paid",
-    } satisfies Record<StorePaymentStatus, string>,
     paymentSummary: "Payment",
     quantity: "Quantity",
     quotaUsage: "CSA benefits: {quantity} items · {units} units",
@@ -353,6 +341,8 @@ const copy = {
     } satisfies Record<StoreOrderAction, string>,
     cancelRestocks: "Stock already taken out returns to its original batches.",
     cancelReason: "Cancellation reason",
+    refundConfirm:
+      "I have refunded the customer. A paid order can only be cancelled with this confirmation; the system moves no money.",
     deleteOrder: "Delete order",
     deleteTitle: "Delete order {code}?",
     deleteIntro:
@@ -416,6 +406,7 @@ const copy = {
       not_required: "Nothing to collect",
       unconfirmed: "Not yet paid",
       received: "Paid",
+      refunded: "Refunded",
     } satisfies Record<StorePaymentStatus, string>,
     sorts: {
       created_desc: "Newest first",
@@ -437,7 +428,7 @@ export function storeOrderConflictMessage(code: string | undefined, locale: Admi
   return labels.conflict;
 }
 
-export function storeOrderStatusLabel(status: StoreOrderDisplayStatus, locale: AdminLocale) {
+export function storeOrderStatusLabel(status: StoreOrderStatus, locale: AdminLocale) {
   return storeOrdersCopy(locale).statuses[status];
 }
 

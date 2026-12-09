@@ -2,6 +2,7 @@
 import {
   ActionIcon,
   Alert,
+  Badge,
   Box,
   Button,
   Divider,
@@ -43,19 +44,18 @@ import { userAccountPhone } from "@/lib/admin-users";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import {
+  canPrintStoreOrder,
   duplicateStoreOrderHref,
   formatStoreMoney,
   formatStoreDeliveryDate,
   readStoreOrderListContext,
-  storeDeliveryDate,
-  storeOrderDisplayStatuses,
+  storeOrderStatuses,
   storeOrderListHref,
-  type StoreOrderCreatedBy,
   type StoreOrderListContext,
 } from "@/lib/store-orders";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import { storeOrdersCopy, storeOrderStatusLabel } from "@/lib/store-orders-copy";
-import type { StoreOrderSort, StorePaymentStatus } from "@/lib/types";
+import type { StoreOrderSort, StoreOrderSource, StorePaymentStatus } from "@/lib/types";
 import { useStoreOrderList } from "@/lib/use-store-order-list";
 
 type StoreOrderOpener = { listHref: string; orderId: string; x: number; y: number; left: number };
@@ -73,7 +73,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
     () => readStoreOrderListContext(new URLSearchParams(searchParams)),
     [searchParams],
   );
-  const { userId, search, status, paymentStatus, createdBy, sort, page } = context;
+  const { userId, search, status, paymentStatus, source, overdue, sort, page } = context;
   const listHref = storeOrderListHref(context);
   const scoped = userId !== undefined;
   const ownerQuery = useAdminUserDetail(userId ?? null, locale);
@@ -126,7 +126,8 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
     sort,
     status,
     paymentStatus,
-    createdBy,
+    source,
+    overdue,
     getErrorMessage: errorMessage,
   });
   const { items, meta } = list;
@@ -208,26 +209,27 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
       search: "",
       status: "",
       paymentStatus: "",
-      createdBy: "",
+      source: "",
+      overdue: false,
       sort: "created_desc",
       page: 1,
     });
   }
 
-  const narrowingFilters = Boolean(search || status || paymentStatus || createdBy);
+  const narrowingFilters = Boolean(search || status || paymentStatus || source || overdue);
   const filtersApplied = narrowingFilters || sort !== "created_desc";
   const initialLoading = loading && items === null;
   const compactStatusFilter = contentWidth < 880;
   const statusOptions = [
     { value: "", label: c.all },
-    ...storeOrderDisplayStatuses.map((value) => ({
+    ...storeOrderStatuses.map((value) => ({
       value,
       label: storeOrderStatusLabel(value, locale),
     })),
   ];
 
   function changeStatus(value: string | null) {
-    const status = storeOrderDisplayStatuses.find((status) => status === value) ?? "";
+    const status = storeOrderStatuses.find((status) => status === value) ?? "";
     navigateList({ status, page: 1 });
   }
 
@@ -246,7 +248,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
           <Table.Tr>
             <Table.Th scope="col">{c.orderColumn}</Table.Th>
             <Table.Th scope="col">{c.recipient}</Table.Th>
-            <Table.Th scope="col">{c.createdBy}</Table.Th>
+            <Table.Th scope="col">{c.source}</Table.Th>
             <Table.Th scope="col">{c.deliveryDate}</Table.Th>
             <Table.Th scope="col" ta="right">
               {c.total}
@@ -266,7 +268,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
             />
           ) : (
             items?.map((item) => {
-              const deliveryDate = storeDeliveryDate(item);
+              const deliveryDate = item.delivery_date;
               const formattedDeliveryDate = formatStoreDeliveryDate(item);
               const orderLinkId = `store-order-${item.id}`;
               return (
@@ -302,11 +304,18 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                   </Table.Td>
                   <Table.Td style={{ whiteSpace: "nowrap" }}>{c.sources[item.source]}</Table.Td>
                   <Table.Td style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-                    {deliveryDate && formattedDeliveryDate !== "—" ? (
-                      <time dateTime={deliveryDate}>{formattedDeliveryDate}</time>
-                    ) : (
-                      formattedDeliveryDate
-                    )}
+                    <Stack gap={4} align="flex-start">
+                      {deliveryDate && formattedDeliveryDate !== "—" ? (
+                        <time dateTime={deliveryDate}>{formattedDeliveryDate}</time>
+                      ) : (
+                        formattedDeliveryDate
+                      )}
+                      {item.is_overdue && (
+                        <Badge color="red" variant="light">
+                          {c.overdue}
+                        </Badge>
+                      )}
+                    </Stack>
                   </Table.Td>
                   <Table.Td ta="right" fw={600} style={{ fontVariantNumeric: "tabular-nums" }}>
                     {formatStoreMoney(item.total_vnd, locale)}
@@ -334,7 +343,10 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                         variant="subtle"
                         describedBy={orderLinkId}
                         loading={loadingInvoiceId === item.id}
-                        disabled={loadingInvoiceId !== null && loadingInvoiceId !== item.id}
+                        disabled={
+                          !canPrintStoreOrder(item) ||
+                          (loadingInvoiceId !== null && loadingInvoiceId !== item.id)
+                        }
                         onClick={(opener) =>
                           void openInvoice(
                             item.id,
@@ -415,7 +427,8 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
           activeCount:
             Number(compactStatusFilter && Boolean(status)) +
             Number(Boolean(paymentStatus)) +
-            Number(Boolean(createdBy)) +
+            Number(Boolean(source)) +
+            Number(overdue) +
             Number(sort !== "created_desc"),
           clearLabel: t.common.clearFilters,
           clearDisabled: !filtersApplied && !query,
@@ -450,16 +463,28 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
               />
               <FormSelect
                 comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
-                label={c.createdBy}
+                label={c.source}
                 disabled={loading}
-                value={createdBy}
+                value={source}
                 onChange={(value) => {
-                  navigateList({ createdBy: (value ?? "") as StoreOrderCreatedBy | "", page: 1 });
+                  navigateList({ source: (value ?? "") as StoreOrderSource | "", page: 1 });
                 }}
                 data={[
                   { value: "", label: c.all },
-                  { value: "customer", label: c.createdByCustomer },
-                  { value: "admin", label: c.createdByAdmin },
+                  ...Object.entries(c.sources).map(([value, label]) => ({ value, label })),
+                ]}
+              />
+              <FormSelect
+                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                label={c.deliveryDate}
+                disabled={loading}
+                value={overdue ? "overdue" : ""}
+                onChange={(value) => {
+                  navigateList({ overdue: value === "overdue", page: 1 });
+                }}
+                data={[
+                  { value: "", label: c.all },
+                  { value: "overdue", label: c.overdue },
                 ]}
               />
               <FormSelect
