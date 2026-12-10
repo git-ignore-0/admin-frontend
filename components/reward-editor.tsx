@@ -1,13 +1,14 @@
 "use client";
 
-import { FormInput, FormTextarea } from "@/components/nfv-controls";
+import { DataState, FormField, FormInput, FormTextarea, Section } from "@/components/nfv-controls";
 
-import { Button, Checkbox, Alert } from "@mantine/core";
+import { Alert, Button, Checkbox, Group, SimpleGrid, Stack } from "@mantine/core";
 
-import Image from "next/image";
-import Link from "next/link";
+import { AdminImagePicker } from "@/components/admin-image-picker";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { RecoveryAlert } from "@/components/recovery-alert";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
@@ -122,9 +123,7 @@ function RewardRecord({ rewardId }: { rewardId?: string }) {
     }));
   }
 
-  function selectImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  function selectImage(file: File | undefined) {
     if (!file) return;
     if (!isSupportedImageFile(file)) {
       setError(t.rewards.imageTypeError);
@@ -222,143 +221,124 @@ function RewardRecord({ rewardId }: { rewardId?: string }) {
     }
   }
 
-  if (loading) return <div className="panel">{t.rewards.loadingDetail}</div>;
+  if (loading) return <DataState kind="loading" title={t.rewards.loadingDetail} />;
   if (loadError)
     return (
-      <div className="panel load-error-state">
-        <Alert color="red" role="alert">
-          {requestErrorMessage(loadError, t)}
-        </Alert>
-        <Button variant="default" onClick={() => setLoadAttempt((value) => value + 1)}>
-          {t.common.retry}
-        </Button>
-      </div>
+      <RecoveryAlert
+        message={requestErrorMessage(loadError, t)}
+        retryLabel={t.common.retry}
+        onRetry={() => setLoadAttempt((value) => value + 1)}
+      />
     );
+  const imageSrc = previewUrl || (image ? mediaUrlForWidth(image, 480) : "");
 
   return (
-    <form className="reward-editor" noValidate onSubmit={submit}>
-      {error && (
-        <Alert color="red" role="alert">
-          {error}
-        </Alert>
-      )}
-      <section className="panel reward-basics" aria-labelledby="reward-basics-title">
-        <div className="panel-head">
-          <div>
-            <h2 id="reward-basics-title">{t.rewards.basics}</h2>
-            <p className="muted-copy">{t.rewards.basicsHelp}</p>
-          </div>
-        </div>
-        <div className="reward-image-field">
-          <div className="reward-image-preview">
-            {previewUrl || image ? (
-              <Image
-                alt={translations.vi.name || t.rewards.imageAlt}
-                height={180}
-                src={previewUrl || mediaUrlForWidth(image!, 480)}
-                unoptimized
-                width={240}
-              />
-            ) : (
-              <span>{t.rewards.noImage}</span>
-            )}
-          </div>
-          <div>
-            <Button component="label" className="reward-upload-button" variant="default">
-              <span>
-                {uploading ? t.rewards.uploading : selectedImage?.name || t.rewards.chooseImage}
-              </span>
-              <input
-                accept="image/jpeg,image/png,image/webp"
-                disabled={uploading || saving}
-                onChange={selectImage}
-                type="file"
-              />
-            </Button>
-            <small className="muted-copy">{t.rewards.imageHelp}</small>
-          </div>
-        </div>
-        <div className="form-grid reward-number-fields">
-          <label className="field">
-            <span>{t.rewards.pointCost} *</span>
-            <FormInput
-              aria-invalid={Boolean(pointCostError)}
-              disabled={saving}
-              inputMode="numeric"
-              onChange={(event) => {
-                setPointCost(sanitizeIntegerInput(event.target.value));
-                setPointCostError("");
+    <form noValidate onSubmit={submit}>
+      <Stack gap="md" miw={0}>
+        {error && (
+          <Alert color="danger" role="alert">
+            {error}
+          </Alert>
+        )}
+        <Section title={t.rewards.basics}>
+          <Stack gap="md">
+            <AdminImagePicker
+              items={
+                imageSrc
+                  ? [
+                      {
+                        id: image?.id ?? "selected-image",
+                        src: imageSrc,
+                        alt: translations.vi.name || t.rewards.imageAlt,
+                      },
+                    ]
+                  : []
+              }
+              maxItems={1}
+              labels={{
+                choose: t.rewards.chooseImage,
+                replace: t.storeCatalog.replaceImage,
+                remove: t.storeCatalog.removeImage,
+                uploading: uploading ? t.rewards.uploading : undefined,
               }}
-              required
-              type="text"
-              value={pointCost}
+              fileName={selectedImage?.name}
+              busy={saving || uploading}
+              onChooseFiles={(files) => selectImage(files[0])}
             />
-            {pointCostError ? (
-              <small className="field-error" role="alert">
-                {pointCostError}
-              </small>
-            ) : null}
-          </label>
-          <Checkbox
-            className="field full"
-            checked={isActive}
-            disabled={saving}
-            onChange={(event) => setIsActive(event.target.checked)}
-            label={t.rewards.activeHelp}
-          />
-        </div>
-      </section>
-
-      <section className="reward-translation-grid" aria-label={t.rewards.translations}>
-        {(["vi", "en"] as const).map((locale) => (
-          <div className="panel" key={locale}>
-            <div className="panel-head">
-              <h2>{locale === "vi" ? t.common.vietnamese : t.common.english}</h2>
-              <span className="locale-code">{locale.toUpperCase()}</span>
-            </div>
-            <div className="form-grid one">
-              <label className="field">
-                <span>{t.rewards.name} *</span>
-                <FormInput
-                  disabled={saving}
-                  maxLength={240}
-                  onChange={(event) => updateTranslation(locale, "name", event.target.value)}
-                  required
-                  value={translations[locale].name}
-                />
-              </label>
-              <label className="field">
-                <span>{t.rewards.shortDescription}</span>
-                <FormTextarea
-                  disabled={saving}
-                  maxLength={800}
-                  onChange={(event) =>
-                    updateTranslation(locale, "shortDescription", event.target.value)
-                  }
-                  value={translations[locale].shortDescription}
-                />
-              </label>
-            </div>
-          </div>
-        ))}
-      </section>
-
-      <div className="form-actions">
-        <Button
-          component={Link}
-          aria-disabled={saving || uploading}
-          variant="default"
-          href="/rewards"
-          onClick={(event) => {
-            if (saving || uploading) event.preventDefault();
-          }}
+            <FormField
+              label={`${t.rewards.pointCost} *`}
+              error={pointCostError}
+              hint={t.rewards.basicsHelp}
+            >
+              <FormInput
+                disabled={saving}
+                inputMode="numeric"
+                onChange={(event) => {
+                  setPointCost(sanitizeIntegerInput(event.target.value));
+                  setPointCostError("");
+                }}
+                required
+                type="text"
+                value={pointCost}
+              />
+            </FormField>
+            <Checkbox
+              checked={isActive}
+              disabled={saving}
+              onChange={(event) => setIsActive(event.target.checked)}
+              label={t.rewards.activeHelp}
+            />
+          </Stack>
+        </Section>
+        <SimpleGrid
+          component="section"
+          aria-label={t.rewards.translations}
+          cols={{ base: 1, md: 2 }}
+          spacing="md"
         >
-          {t.rewards.cancel}
-        </Button>
-        <Button disabled={saving || uploading} type="submit">
-          {saving ? t.rewards.saving : t.rewards.save}
-        </Button>
-      </div>
+          {(["vi", "en"] as const).map((locale) => (
+            <Section key={locale} title={locale === "vi" ? t.common.vietnamese : t.common.english}>
+              <Stack gap="md">
+                <FormField label={`${t.rewards.name} *`}>
+                  <FormInput
+                    disabled={saving}
+                    maxLength={240}
+                    onChange={(event) => updateTranslation(locale, "name", event.target.value)}
+                    required
+                    value={translations[locale].name}
+                  />
+                </FormField>
+                <FormField label={t.rewards.shortDescription}>
+                  <FormTextarea
+                    disabled={saving}
+                    maxLength={800}
+                    onChange={(event) =>
+                      updateTranslation(locale, "shortDescription", event.target.value)
+                    }
+                    value={translations[locale].shortDescription}
+                  />
+                </FormField>
+              </Stack>
+            </Section>
+          ))}
+        </SimpleGrid>
+        <Group justify="flex-end" gap="sm">
+          <Button
+            component={AdminNavigationLink}
+            aria-disabled={saving || uploading}
+            variant="default"
+            href="/rewards"
+            onClick={(event) => {
+              if (saving || uploading) event.preventDefault();
+            }}
+          >
+            {t.rewards.cancel}
+          </Button>
+          <Button disabled={saving || uploading} loading={saving || uploading} type="submit">
+            {saving ? t.rewards.saving : t.rewards.save}
+          </Button>
+        </Group>
+      </Stack>
     </form>
   );
 }

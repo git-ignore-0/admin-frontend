@@ -12,7 +12,7 @@ export default async function NewWorkshopPage() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading title={t.page.newWorkshop} description={t.page.newWorkshopDescription} />
+      <PageHeading title={t.page.newWorkshop} visuallyHiddenTitle />
       <WorkshopEditor />
     </>
   );

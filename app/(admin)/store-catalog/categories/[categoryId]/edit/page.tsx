@@ -12,11 +12,7 @@ export default async function EditStoreCategoryPage({
   const t = adminDictionaries[await getAdminLocale()].storeCatalog;
   return (
     <>
-      <PageHeading
-        title={t.edit}
-        backHref={`/store-catalog/categories/${categoryId}`}
-        backLabel={t.categories}
-      />
+      <PageHeading title={t.edit} visuallyHiddenTitle />
       <StoreCategoryEditor categoryId={categoryId} />
     </>
   );

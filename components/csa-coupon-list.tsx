@@ -1,16 +1,20 @@
 "use client";
-import { Box, Button, Divider, Stack, Table, Text } from "@mantine/core";
+import { Box, Button, Divider, Stack, Table } from "@mantine/core";
 
-import { IconEdit } from "@tabler/icons-react";
-import { useCallback, useState } from "react";
+import { IconPlus } from "@tabler/icons-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { adminListHref, readAdminListPage } from "@/lib/admin-list-navigation";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { ListToolbar } from "@/components/list-toolbar";
-import { FormField, FormSelect, Status } from "@/components/nfv-controls";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { DataListRecordLink } from "@/components/data-list-record-link";
+import { openRecordFromRow } from "@/components/record-row-navigation";
+import { FormSelect, Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { formatAdminDate } from "@/lib/admin-date";
 import { apiEnvelope } from "@/lib/client-api";
@@ -28,14 +32,31 @@ import type { PaginationMeta } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
 import styles from "./csa-coupon-list.module.css";
 
-const filterCombobox = { withinPortal: false, floatingStrategy: "fixed" } as const;
+const statuses: CouponStatus[] = ["active", "inactive", "scheduled", "expired", "exhausted"];
+const discountTypes: CouponDiscountType[] = ["percent", "fixed"];
+const applicationScopes: CouponApplicationScope[] = ["csa", "store", "both"];
 
 export function CSACouponList() {
   const { locale, t } = useAdminI18n();
   const copy = t.csaCoupons;
-  const [status, setStatus] = useState<CouponStatus | "">("");
-  const [discountType, setDiscountType] = useState<CouponDiscountType | "">("");
-  const [applicationScope, setApplicationScope] = useState<CouponApplicationScope | "">("");
+  const router = useRouter();
+  const params = useSearchParams();
+  const status = statuses.find((value) => value === params.get("status")) ?? "";
+  const discountType = discountTypes.find((value) => value === params.get("discount_type")) ?? "";
+  const applicationScope =
+    applicationScopes.find((value) => value === params.get("application_scope")) ?? "";
+  const page = readAdminListPage(params);
+  const [draft, setDraft] = useState<{
+    status: CouponStatus | "";
+    discountType: CouponDiscountType | "";
+    applicationScope: CouponApplicationScope | "";
+  }>({ status, discountType, applicationScope });
+  function resetDraft() {
+    setDraft({ status, discountType, applicationScope });
+  }
+  function navigate(patch: Record<string, string>) {
+    router.push(adminListHref("/csa-coupons", params, patch), { scroll: false });
+  }
   const fetchPage = useCallback(
     (page: number, signal: AbortSignal) => {
       const params = new URLSearchParams({ page: String(page) });
@@ -51,25 +72,27 @@ export function CSACouponList() {
     fetchPage,
     validateRecord: requireAdminCoupon,
     getErrorMessage,
+    controlledPage: page,
+    onPage: (next) => navigate({ page: next > 1 ? String(next) : "" }),
+    requestKey: JSON.stringify([status, discountType, applicationScope]),
   });
+  useEffect(() => {
+    if (loading || !meta) return;
+    const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
+    if (page <= lastPage) return;
+    router.replace(
+      adminListHref("/csa-coupons", params, { page: lastPage > 1 ? String(lastPage) : "" }),
+      { scroll: false },
+    );
+  }, [loading, meta, page, params, router]);
 
   const initialLoading = loading && items === null;
-  const columns = [
-    copy.code,
-    copy.offer,
-    copy.scope,
-    copy.validity,
-    copy.used,
-    copy.status,
-    copy.action,
-  ];
+  const columns = [copy.code, copy.offer, copy.scope, copy.validity, copy.used, copy.status];
   const filterCount =
     Number(Boolean(status)) + Number(Boolean(discountType)) + Number(Boolean(applicationScope));
   function clearFilters() {
-    setStatus("");
-    setDiscountType("");
-    setApplicationScope("");
-    setPage(1);
+    setDraft({ status: "", discountType: "", applicationScope: "" });
+    navigate({ status: "", discount_type: "", application_scope: "", page: "" });
   }
 
   const table = (
@@ -101,11 +124,15 @@ export function CSACouponList() {
             <TableSkeletonRows columns={columns.length} height={30} />
           ) : (
             items?.map((item) => (
-              <Table.Tr key={item.id}>
+              <Table.Tr key={item.id} onClick={openRecordFromRow} style={{ cursor: "pointer" }}>
                 <Table.Td>
-                  <Text span fw={600}>
+                  <DataListRecordLink
+                    component={AdminNavigationLink}
+                    data-record-link
+                    href={`/csa-coupons/${item.id}`}
+                  >
                     {item.code}
-                  </Text>
+                  </DataListRecordLink>
                 </Table.Td>
                 <Table.Td>
                   <span>{couponOffer(item, locale)}</span>
@@ -133,17 +160,6 @@ export function CSACouponList() {
                     label={copy.statuses[item.status]}
                   />
                 </Table.Td>
-                <Table.Td>
-                  <Button
-                    component={AdminNavigationLink}
-                    variant="default"
-                    size="xs"
-                    href={`/csa-coupons/${item.id}`}
-                    leftSection={<IconEdit size={16} aria-hidden />}
-                  >
-                    {copy.edit}
-                  </Button>
-                </Table.Td>
               </Table.Tr>
             ))
           )}
@@ -162,63 +178,88 @@ export function CSACouponList() {
           loading: loading && items !== null,
           disabled: initialLoading,
         }}
+        primaryAction={
+          <Button
+            component={AdminNavigationLink}
+            href="/csa-coupons/new"
+            leftSection={<IconPlus size={16} aria-hidden />}
+          >
+            {copy.create}
+          </Button>
+        }
         filterPopover={{
           label: t.users.filter,
           activeCount: filterCount,
-          clearDisabled: !filterCount,
+          onOpen: resetDraft,
+          onDismiss: resetDraft,
+          clearDisabled:
+            !filterCount && !draft.status && !draft.discountType && !draft.applicationScope,
           clearLabel: t.common.clearFilters,
           onClear: clearFilters,
+          apply: {
+            label: t.users.applyFilters,
+            disabled:
+              draft.status === status &&
+              draft.discountType === discountType &&
+              draft.applicationScope === applicationScope,
+            onApply: () =>
+              navigate({
+                status: draft.status,
+                discount_type: draft.discountType,
+                application_scope: draft.applicationScope,
+                page: "",
+              }),
+          },
           children: (
             <>
-              <FormField label={copy.filterScope}>
-                <FormSelect
-                  comboboxProps={filterCombobox}
-                  disabled={loading}
-                  value={applicationScope}
-                  onChange={(value) => {
-                    setApplicationScope((value ?? "") as CouponApplicationScope | "");
-                    setPage(1);
-                  }}
-                  data={[
-                    { value: "", label: copy.all },
-                    ...(["csa", "store", "both"] as const).map((value) => ({
-                      value,
-                      label: copy.applicationScopes[value],
-                    })),
-                  ]}
-                />
-              </FormField>
-              <FormField label={copy.filterStatus}>
-                <FormSelect
-                  comboboxProps={filterCombobox}
-                  disabled={loading}
-                  onChange={(value) => {
-                    setStatus((value ?? "") as CouponStatus | "");
-                    setPage(1);
-                  }}
-                  value={status}
-                  data={[
-                    { value: "", label: copy.all },
-                    ...Object.entries(copy.statuses).map(([value, label]) => ({ value, label })),
-                  ]}
-                />
-              </FormField>
-              <FormField label={copy.filterType}>
-                <FormSelect
-                  comboboxProps={filterCombobox}
-                  disabled={loading}
-                  onChange={(value) => {
-                    setDiscountType((value ?? "") as CouponDiscountType | "");
-                    setPage(1);
-                  }}
-                  value={discountType}
-                  data={[
-                    { value: "", label: copy.all },
-                    { value: "percent", label: copy.types.percent },
-                    { value: "fixed", label: copy.types.fixed },
-                  ]}
-                />
-              </FormField>
+              <FormSelect
+                {...listFilterSelectProps}
+                label={copy.filterScope}
+                value={draft.applicationScope}
+                onChange={(value) =>
+                  setDraft((current) => ({
+                    ...current,
+                    applicationScope: applicationScopes.find((scope) => scope === value) ?? "",
+                  }))
+                }
+                data={[
+                  { value: "", label: copy.all },
+                  ...applicationScopes.map((value) => ({
+                    value,
+                    label: copy.applicationScopes[value],
+                  })),
+                ]}
+              />
+              <FormSelect
+                {...listFilterSelectProps}
+                label={copy.filterStatus}
+                value={draft.status}
+                onChange={(value) =>
+                  setDraft((current) => ({
+                    ...current,
+                    status: statuses.find((status) => status === value) ?? "",
+                  }))
+                }
+                data={[
+                  { value: "", label: copy.all },
+                  ...statuses.map((value) => ({ value, label: copy.statuses[value] })),
+                ]}
+              />
+              <FormSelect
+                {...listFilterSelectProps}
+                label={copy.filterType}
+                value={draft.discountType}
+                onChange={(value) =>
+                  setDraft((current) => ({
+                    ...current,
+                    discountType: discountTypes.find((type) => type === value) ?? "",
+                  }))
+                }
+                data={[
+                  { value: "", label: copy.all },
+                  ...discountTypes.map((value) => ({ value, label: copy.types[value] })),
+                ]}
+              />
             </>
           ),
         }}

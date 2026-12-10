@@ -10,7 +10,26 @@ import { adminDictionaries } from "@/lib/admin-i18n";
 import { couponErrorMessage } from "@/lib/csa-coupons";
 
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  function navigate(href: string) {
+    window.history.pushState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+  return {
+    useRouter: () => ({ replace: vi.fn(), push: navigate }),
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (listener) => {
+            window.addEventListener("popstate", listener);
+            return () => window.removeEventListener("popstate", listener);
+          },
+          () => window.location.search,
+        ),
+      ),
+  };
+});
 const saved = {
   id: "voucher",
   code: "WELCOME",
@@ -41,6 +60,7 @@ const saved = {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  window.history.replaceState(null, "", "/csa-coupons");
 });
 function editor(id?: string, item = saved) {
   vi.mocked(api).mockResolvedValue(item);
@@ -60,7 +80,7 @@ function fill() {
 }
 it("creates a CSA voucher with basic fields and unrestricted CSA conditions", async () => {
   editor();
-  await screen.findByLabelText("Application scope *");
+  await screen.findByRole("combobox", { name: "Application scope *" });
   fill();
   expect(screen.queryByText("CSA conditions")).toBeNull();
   expect(screen.queryByRole("heading", { name: "Voucher preview" })).toBeNull();
@@ -82,8 +102,8 @@ it("creates a CSA voucher with basic fields and unrestricted CSA conditions", as
 });
 it("offers no Store scope when creating a voucher", async () => {
   editor();
-  await screen.findByLabelText("Application scope *");
-  fireEvent.click(screen.getByLabelText("Application scope *"));
+  await screen.findByRole("combobox", { name: "Application scope *" });
+  fireEvent.click(screen.getByRole("combobox", { name: "Application scope *" }));
   expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
     "CSA packages",
   ]);
@@ -91,7 +111,7 @@ it("offers no Store scope when creating a voucher", async () => {
 it("does not infer editable economics from a zero current usage count", async () => {
   editor("voucher");
   await screen.findByDisplayValue("WELCOME");
-  expect(screen.getByLabelText("Application scope *")).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Application scope *" })).toBeDisabled();
   expect(screen.getByLabelText("Coupon code *")).toHaveAttribute("readonly");
   expect(screen.getByText(/does not expose whether this voucher has ever been used/)).toBeVisible();
   fireEvent.change(screen.getByLabelText("Maximum uses *"), { target: { value: "12" } });
@@ -122,7 +142,9 @@ it("renders all scopes, treats old responses as CSA and filters via backend", as
   expect(screen.getByRole("cell", { name: "Store orders (no longer applies)" })).toBeVisible();
   expect(screen.getAllByRole("cell", { name: /CSA packages/ }).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: "Filter" }));
-  selectOption(screen.getByLabelText("Filter application scope"), "both");
+  selectOption(screen.getByRole("combobox", { name: "Filter application scope" }), "both");
+  expect(apiEnvelope).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() =>
     expect(vi.mocked(apiEnvelope).mock.lastCall?.[0]).toContain("application_scope=both"),
   );

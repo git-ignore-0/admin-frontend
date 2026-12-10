@@ -27,9 +27,26 @@ vi.mock("@/components/admin-i18n-provider", () => ({
   useAdminI18n: () => ({ locale: "vi", t: adminDictionaries.vi }),
 }));
 vi.mock("@/components/toast-provider", () => ({ useToast: () => mocks.toast }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: mocks.replace, back: vi.fn() }),
-}));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  function navigate(href: string) {
+    window.history.pushState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+  return {
+    useRouter: () => ({ replace: mocks.replace, push: navigate, back: vi.fn() }),
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (listener) => {
+            window.addEventListener("popstate", listener);
+            return () => window.removeEventListener("popstate", listener);
+          },
+          () => window.location.search,
+        ),
+      ),
+  };
+});
 
 const category = (id: string, parent_id: string | null, depth: number) => ({
   id,
@@ -58,7 +75,10 @@ beforeEach(() => {
     category("child", "root", 2),
   ]);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/store-catalog/categories");
+});
 
 describe("store category administration", () => {
   it("renders an unordered response as a labelled three-level list", async () => {
@@ -82,11 +102,11 @@ describe("store category administration", () => {
     expect(scroller.closest("[data-list-paper]")).toBe(loadingList);
     expect(scroller.closest("[data-list-paper]")?.querySelector("footer")).toBeVisible();
     expect(scroller.querySelector("footer")).toBeNull();
-    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "root",
-      "child",
-      "leaf",
-    ]);
+    expect(
+      within(table)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["root", "child", "leaf"]);
   });
 
   it("loads the applied status without showing rows from the previous filter", async () => {
@@ -102,6 +122,9 @@ describe("store category administration", () => {
     expect(await screen.findByRole("link", { name: "active-only" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
     selectOption(screen.getByRole("combobox", { name: "Trạng thái" }), "false");
+    expect(screen.getByRole("link", { name: "active-only" })).toBeVisible();
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     expect(screen.queryByRole("link", { name: "active-only" })).not.toBeInTheDocument();
     const status = screen.getByRole("status");
     expect(status).toHaveTextContent("Đang tải dữ liệu");

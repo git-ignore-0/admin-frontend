@@ -1,9 +1,7 @@
 "use client";
-import { DataState } from "@/components/nfv-controls";
+import { DataState, FormField, FormInput, Section } from "@/components/nfv-controls";
 
-import { FormInput } from "@/components/nfv-controls";
-
-import { Button, Checkbox } from "@mantine/core";
+import { Button, Checkbox, Group, SimpleGrid, Stack } from "@mantine/core";
 
 import { useEffect, useRef, useState } from "react";
 
@@ -126,91 +124,87 @@ export function SiteSettingsForm() {
   }
   return (
     <form onSubmit={submit} noValidate>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>{t.settings.contact}</h2>
-        </div>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="email">{t.settings.email}</label>
-            <FormInput
-              id="email"
-              type="email"
-              value={data.email}
-              onChange={(e) => setData({ ...data, email: e.target.value })}
-            />
-            <Checkbox
-              checked={data.is_email_enabled}
-              onChange={(e) => setData({ ...data, is_email_enabled: e.target.checked })}
-              label={t.settings.showEmail}
-            />
-          </div>
-          <div className="field">
-            <PhoneInput
-              ref={phoneRef}
-              id="phone-display"
-              name="phone_display"
-              autoComplete="tel"
-              disabled={saving}
-              state={
-                phoneDraft ?? {
-                  value: formatVietnamPhone(data.phone_display) ?? "",
-                  entry: "ready",
-                  untouched: true,
+      <Stack gap="md" w="100%" maw={760} miw={0}>
+        <Section title={t.settings.contact}>
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+            <Stack gap="xs" miw={0}>
+              <FormField label={t.settings.email}>
+                <FormInput
+                  id="email"
+                  type="email"
+                  value={data.email}
+                  onChange={(e) => setData({ ...data, email: e.target.value })}
+                />
+              </FormField>
+              <Checkbox
+                checked={data.is_email_enabled}
+                onChange={(e) => setData({ ...data, is_email_enabled: e.target.checked })}
+                label={t.settings.showEmail}
+              />
+            </Stack>
+            <Stack gap="xs" miw={0}>
+              <PhoneInput
+                ref={phoneRef}
+                id="phone-display"
+                name="phone_display"
+                autoComplete="tel"
+                disabled={saving}
+                state={
+                  phoneDraft ?? {
+                    value: formatVietnamPhone(data.phone_display) ?? "",
+                    entry: "ready",
+                    untouched: true,
+                  }
                 }
-              }
-              onChange={(next) =>
-                setPhoneDraft(next.untouched && next.entry === "ready" ? null : next)
-              }
-            />
-            <Checkbox
-              checked={data.is_phone_enabled}
-              onChange={(e) => setData({ ...data, is_phone_enabled: e.target.checked })}
-              label={t.settings.showPhone}
-            />
-          </div>
-        </div>
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>{t.settings.links}</h2>
-        </div>
-        <div className="form-grid one">
-          {editableLinkKinds.map((kind) => {
-            const link = data.links.find((item) => item.kind === kind) ?? {
-              kind,
-              label: kindLabels[kind],
-              url: "",
-              position: editableLinkKinds.indexOf(kind),
-              is_enabled: false,
-            };
-            return (
-              <div className="link-row" key={kind}>
-                <div className="field">
-                  <label htmlFor={`link-${kind}`}>{kindLabels[kind]}</label>
-                  <FormInput
-                    id={`link-${kind}`}
-                    type="url"
-                    placeholder="https://"
-                    value={link.url}
-                    onChange={(e) => updateLink(kind, { url: e.target.value })}
+                onChange={(next) =>
+                  setPhoneDraft(next.untouched && next.entry === "ready" ? null : next)
+                }
+              />
+              <Checkbox
+                checked={data.is_phone_enabled}
+                onChange={(e) => setData({ ...data, is_phone_enabled: e.target.checked })}
+                label={t.settings.showPhone}
+              />
+            </Stack>
+          </SimpleGrid>
+        </Section>
+        <Section title={t.settings.links}>
+          <Stack gap="md">
+            {editableLinkKinds.map((kind) => {
+              const link = data.links.find((item) => item.kind === kind) ?? {
+                kind,
+                label: kindLabels[kind],
+                url: "",
+                position: editableLinkKinds.indexOf(kind),
+                is_enabled: false,
+              };
+              return (
+                <div className="link-row" key={kind}>
+                  <FormField label={kindLabels[kind]}>
+                    <FormInput
+                      id={`link-${kind}`}
+                      type="url"
+                      placeholder="https://"
+                      value={link.url}
+                      onChange={(e) => updateLink(kind, { url: e.target.value })}
+                    />
+                  </FormField>
+                  <Checkbox
+                    checked={link.is_enabled}
+                    onChange={(e) => updateLink(kind, { is_enabled: e.target.checked })}
+                    label={t.settings.showLink}
                   />
                 </div>
-                <Checkbox
-                  checked={link.is_enabled}
-                  onChange={(e) => updateLink(kind, { is_enabled: e.target.checked })}
-                  label={t.settings.showLink}
-                />
-              </div>
-            );
-          })}
-        </div>
-      </section>
-      <div className="form-actions">
-        <Button type="submit" disabled={saving || invalidPhone}>
-          {saving ? t.settings.saving : t.settings.save}
-        </Button>
-      </div>
+              );
+            })}
+          </Stack>
+        </Section>
+        <Group justify="flex-end">
+          <Button type="submit" loading={saving} disabled={saving || invalidPhone}>
+            {saving ? t.settings.saving : t.settings.save}
+          </Button>
+        </Group>
+      </Stack>
     </form>
   );
 }

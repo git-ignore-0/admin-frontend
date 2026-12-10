@@ -18,14 +18,41 @@ import { usePaginatedList } from "@/lib/use-paginated-list";
 const replace = vi.fn();
 
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace, refresh: vi.fn() }),
-  usePathname: () => "/rewards",
-}));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  function navigate(href: string, replaceHistory = false) {
+    if (replaceHistory) window.history.replaceState(null, "", href);
+    else window.history.pushState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+  return {
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (listener) => {
+            window.addEventListener("popstate", listener);
+            return () => window.removeEventListener("popstate", listener);
+          },
+          () => window.location.search,
+        ),
+      ),
+    useRouter: () => ({
+      replace: (href: string, options?: unknown) => {
+        if (options === undefined) replace(href);
+        else replace(href, options);
+        navigate(href, true);
+      },
+      push: (href: string) => navigate(href),
+      refresh: vi.fn(),
+    }),
+    usePathname: () => window.location.pathname,
+  };
+});
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/rewards");
 });
 
 function providers(children: React.ReactNode) {
@@ -389,6 +416,27 @@ describe("rewards", () => {
     expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
   });
 
+  it("does not announce an image upload when saving an existing reward without a new image", async () => {
+    let resolveSave!: (value: Reward) => void;
+    vi.mocked(api)
+      .mockResolvedValueOnce(reward)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+      );
+    providers(<RewardEditor rewardId={reward.id} />);
+    await screen.findAllByLabelText("Reward name *");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save reward" }));
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(screen.queryByText("Uploading image…")).not.toBeInTheDocument();
+    expect(vi.mocked(api).mock.calls.some(([path]) => path === "admin/rewards/media")).toBe(false);
+
+    await act(async () => resolveSave(reward));
+    expect(screen.getByRole("button", { name: "Save reward" })).toBeEnabled();
+  });
+
   it("optimistically reorders with the existing payload and locks every reorder control", async () => {
     let resolveReorder!: (value: { data: Reward[]; meta: PaginationMeta }) => void;
     vi.mocked(apiEnvelope).mockImplementation(async (path: string) => {
@@ -591,8 +639,10 @@ describe("redemptions", () => {
         expect.anything(),
       ),
     );
-    await waitFor(() => expect(screen.getByLabelText("Filter by status")).toBeEnabled());
-    selectOption(screen.getByLabelText("Filter by status"), "pending");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Filter" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    selectOption(screen.getByRole("combobox", { name: "Filter by status" }), "pending");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() =>
       expect(apiEnvelope).toHaveBeenLastCalledWith(
         "admin/redemptions?page=1&search=green%40example.com&status=pending",
@@ -601,7 +651,16 @@ describe("redemptions", () => {
     );
     expect(await screen.findByText("1 result")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filter (1)" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Clear filters" }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Filter" })).toBeEnabled());
+    expect(screen.getByRole("combobox", { name: "Filter by status" })).toHaveValue("All statuses");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Apply" }), { key: "Escape" });
+    fireEvent.click(
+      within(screen.getByRole("search")).getByRole("button", { name: "Clear filters" }),
+    );
     await waitFor(() =>
       expect(apiEnvelope).toHaveBeenLastCalledWith(
         "admin/redemptions?page=1&search=&status=",
@@ -609,7 +668,6 @@ describe("redemptions", () => {
       ),
     );
     expect(screen.getByRole("searchbox")).toHaveValue("");
-    expect(screen.getByLabelText("Filter by status")).toHaveValue("All statuses");
     expect(await screen.findByText("31 results")).toBeVisible();
   });
 
@@ -631,14 +689,15 @@ describe("redemptions", () => {
     const searchbox = screen.getByRole("searchbox", {
       name: "Search by email or phone number",
     });
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
     const statusFilter = screen.getByRole("combobox", { name: "Filter by status" });
     selectOption(statusFilter, "contacted");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-    await waitFor(() => expect(statusFilter).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Filter (1)" })).toBeDisabled());
     expect(detailLink).not.toBeInTheDocument();
     expect(searchbox).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Clear filters" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Search" })).toBeDisabled();
     expect(screen.queryByRole("navigation", { name: "Page 1/2" })).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Loading redemptions…");
     expect(screen.queryByText("31 results")).not.toBeInTheDocument();

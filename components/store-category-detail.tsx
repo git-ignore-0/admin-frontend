@@ -1,17 +1,18 @@
 "use client";
 import { DataState } from "@/components/nfv-controls";
-import { Group, Button } from "@mantine/core";
+import { Group, Button, SimpleGrid, Stack, Text } from "@mantine/core";
 
-import { Status } from "@/components/nfv-controls";
+import { Section, Status } from "@/components/nfv-controls";
 
-import Link from "next/link";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
-import { DetailPageHeading } from "@/components/detail-page-heading";
+import { PageHeading } from "@/components/page-heading";
+import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { useToast } from "@/components/toast-provider";
 import { deleteStoreCategory, getStoreCategory, saveStoreCategory } from "@/lib/commerce-api";
 import { isProtectedDataError, requestErrorMessage, type ClientApiError } from "@/lib/client-error";
@@ -126,44 +127,60 @@ function StoreCategoryRecord({ categoryId }: { categoryId: string }) {
     );
   if (!item) return <DataState kind="loading" title={copy.loading} />;
   return (
-    <>
-      <DetailPageHeading
-        backHref="/store-catalog/categories"
-        backLabel={copy.categories}
+    <Stack gap="md" miw={0}>
+      <PageHeading title={t.breadcrumb.categoryDetails} visuallyHiddenTitle />
+      <Section
         title={categoryName(item, locale)}
-        description={`/${item.slug}`}
-      />
-      <div className="panel">
-        <Group gap="xs" mb="sm">
-          <Status
-            domain="availability"
-            status={item.is_active ? "active" : "inactive"}
-            label={item.is_active ? copy.active : copy.inactive}
-          />
-        </Group>
-        <p>
-          {copy.level.replace("{level}", String(item.depth))} · {copy.order}: {item.sort_order}
-        </p>
-        <p>
-          {item.product_count} {copy.products}
-        </p>
+        actions={
+          <Group gap="sm">
+            <Button
+              component={AdminNavigationLink}
+              href={`/store-catalog/categories/${item.id}/edit`}
+            >
+              {copy.edit}
+            </Button>
+            <Button color="danger" variant="light" onClick={() => setDialog(true)} type="button">
+              {copy.delete}
+            </Button>
+          </Group>
+        }
+      >
+        <Stack gap="md">
+          <Group>
+            <Status
+              domain="availability"
+              status={item.is_active ? "active" : "inactive"}
+              label={item.is_active ? copy.active : copy.inactive}
+            />
+          </Group>
+          <RecordDetailFields>
+            <RecordDetailField label={copy.levelHeading}>{String(item.depth)}</RecordDetailField>
+            <RecordDetailField label={copy.order}>{String(item.sort_order)}</RecordDetailField>
+            <RecordDetailField label={copy.products}>
+              {String(item.product_count)}
+            </RecordDetailField>
+          </RecordDetailFields>
+        </Stack>
+      </Section>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
         {item.translations.map((translation) => (
-          <section key={translation.locale}>
-            <h2>
-              {translation.locale.toUpperCase()}: {translation.name}
-            </h2>
-            <p>{translation.description}</p>
-          </section>
+          <Section
+            key={translation.locale}
+            title={translation.locale === "vi" ? t.common.vietnamese : t.common.english}
+          >
+            <Stack gap="xs" style={{ overflowWrap: "anywhere" }}>
+              <Text fw={600} size="sm">
+                {translation.name}
+              </Text>
+              {translation.description && (
+                <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                  {translation.description}
+                </Text>
+              )}
+            </Stack>
+          </Section>
         ))}
-        <div className="catalog-editor-actions">
-          <Button component={Link} href={`/store-catalog/categories/${item.id}/edit`}>
-            {copy.edit}
-          </Button>
-          <Button color="red" onClick={() => setDialog(true)} type="button">
-            {copy.delete}
-          </Button>
-        </div>
-      </div>
+      </SimpleGrid>
       {dialog && (
         <ConfirmationDialog
           title={copy.delete}
@@ -181,9 +198,9 @@ function StoreCategoryRecord({ categoryId }: { categoryId: string }) {
           alternateLabel={item.is_active ? copy.deactivate : undefined}
           onAlternate={deactivate}
         >
-          <p>{copy.confirmDelete}</p>
+          <Text size="sm">{copy.confirmDelete}</Text>
         </ConfirmationDialog>
       )}
-    </>
+    </Stack>
   );
 }

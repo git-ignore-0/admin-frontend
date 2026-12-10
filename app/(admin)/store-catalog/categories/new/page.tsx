@@ -7,11 +7,7 @@ export default async function NewStoreCategoryPage() {
   const t = adminDictionaries[await getAdminLocale()].storeCatalog;
   return (
     <>
-      <PageHeading
-        title={t.addCategory}
-        backHref="/store-catalog/categories"
-        backLabel={t.categories}
-      />
+      <PageHeading title={t.addCategory} visuallyHiddenTitle />
       <StoreCategoryEditor />
     </>
   );

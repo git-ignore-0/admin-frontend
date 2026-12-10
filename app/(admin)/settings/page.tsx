@@ -12,7 +12,7 @@ export default async function SettingsPage() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading title={t.common.settings} description={t.page.settingsDescription} />
+      <PageHeading title={t.common.settings} visuallyHiddenTitle />
       <SiteSettingsForm />
     </>
   );

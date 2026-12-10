@@ -1,7 +1,7 @@
 "use client";
 
-import { Alert, Button, Checkbox, Select } from "@mantine/core";
-import { FormInput } from "@/components/nfv-controls";
+import { Alert, Button, Checkbox, Group, Paper, Stack } from "@mantine/core";
+import { DataState, FormField, FormInput, FormSelect } from "@/components/nfv-controls";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 
@@ -93,87 +93,70 @@ export function MembershipPaymentSettingsForm() {
 
   if (!data || !banks) {
     return (
-      <Alert
-        color={loadError ? "red" : "gray"}
-        variant={loadError ? "light" : "transparent"}
-        role={loadError ? "alert" : "status"}
-      >
-        {loadError || t.paymentSettings.loading}
-      </Alert>
+      <DataState
+        kind={loadError ? "error" : "loading"}
+        title={loadError || t.paymentSettings.loading}
+      />
     );
   }
 
   return (
-    <form className="payment-settings-form" noValidate onSubmit={submit}>
-      <Alert color="yellow" variant="light" role="note">
-        {t.paymentSettings.warning}
-      </Alert>
-      <section className="panel vertical-form-section">
-        <Select
-          id="payment-bank"
-          role="combobox"
-          className="field"
-          label={t.paymentSettings.bank}
-          error={errors.bank}
-          onChange={(selectedValue) => {
-            const bank = banks.find((item) => item.bin === (selectedValue ?? ""));
-            setData({ ...data, bank_bin: bank?.bin ?? "", bank_name: bank?.name ?? "" });
-            setErrors((current) => ({ ...current, bank: undefined }));
-          }}
-          value={data.bank_bin}
-          data={[
-            { value: "", label: t.paymentSettings.chooseBank },
-            ...banks.map((bank) => ({ value: bank.bin, label: bank.short_name + "—" + bank.name })),
-          ]}
-        />
-        <label className="field" htmlFor="payment-account-number">
-          <span>{t.paymentSettings.accountNumber}</span>
-          <FormInput
-            aria-describedby={errors.accountNumber ? "payment-account-number-error" : undefined}
-            aria-invalid={Boolean(errors.accountNumber)}
-
-            id="payment-account-number"
-            inputMode="numeric"
-            onChange={(event) => setData({ ...data, account_number: event.target.value })}
-            value={data.account_number}
-          />
-          {errors.accountNumber && (
-            <small className="field-error" id="payment-account-number-error">
-              {errors.accountNumber}
-            </small>
-          )}
-        </label>
-        <label className="field" htmlFor="payment-account-name">
-          <span>{t.paymentSettings.accountName}</span>
-          <FormInput
-            aria-describedby={errors.accountName ? "payment-account-name-error" : undefined}
-            aria-invalid={Boolean(errors.accountName)}
-
-            id="payment-account-name"
-            onChange={(event) => setData({ ...data, account_name: event.target.value })}
-            value={data.account_name}
-          />
-          {errors.accountName && (
-            <small className="field-error" id="payment-account-name-error">
-              {errors.accountName}
-            </small>
-          )}
-        </label>
-        <div>
-          <Checkbox
-            checked={data.direct_transfer_enabled}
-            onChange={(event) =>
-              setData({ ...data, direct_transfer_enabled: event.target.checked })
-            }
-            label={<>{t.paymentSettings.directTransfer}</>}
-          />
-        </div>
-      </section>
-      <div className="form-actions">
-        <Button disabled={saving} type="submit">
-          {saving ? t.paymentSettings.saving : t.paymentSettings.save}
-        </Button>
-      </div>
+    <form noValidate onSubmit={submit}>
+      <Stack gap="md" w="100%" maw={760} miw={0}>
+        <Alert color="warning" variant="light" role="note">
+          {t.paymentSettings.warning}
+        </Alert>
+        <Paper component="section" aria-label={t.paymentSettings.title} withBorder p="md">
+          <Stack gap="md">
+            <FormSelect
+              id="payment-bank"
+              role="combobox"
+              label={t.paymentSettings.bank}
+              error={errors.bank}
+              onChange={(selectedValue) => {
+                const bank = banks.find((item) => item.bin === (selectedValue ?? ""));
+                setData({ ...data, bank_bin: bank?.bin ?? "", bank_name: bank?.name ?? "" });
+                setErrors((current) => ({ ...current, bank: undefined }));
+              }}
+              value={data.bank_bin}
+              data={[
+                { value: "", label: t.paymentSettings.chooseBank },
+                ...banks.map((bank) => ({
+                  value: bank.bin,
+                  label: bank.short_name + "—" + bank.name,
+                })),
+              ]}
+            />
+            <FormField label={t.paymentSettings.accountNumber} error={errors.accountNumber}>
+              <FormInput
+                id="payment-account-number"
+                inputMode="numeric"
+                onChange={(event) => setData({ ...data, account_number: event.target.value })}
+                value={data.account_number}
+              />
+            </FormField>
+            <FormField label={t.paymentSettings.accountName} error={errors.accountName}>
+              <FormInput
+                id="payment-account-name"
+                onChange={(event) => setData({ ...data, account_name: event.target.value })}
+                value={data.account_name}
+              />
+            </FormField>
+            <Checkbox
+              checked={data.direct_transfer_enabled}
+              onChange={(event) =>
+                setData({ ...data, direct_transfer_enabled: event.target.checked })
+              }
+              label={t.paymentSettings.directTransfer}
+            />
+          </Stack>
+        </Paper>
+        <Group justify="flex-end">
+          <Button disabled={saving} loading={saving} type="submit">
+            {saving ? t.paymentSettings.saving : t.paymentSettings.save}
+          </Button>
+        </Group>
+      </Stack>
     </form>
   );
 }

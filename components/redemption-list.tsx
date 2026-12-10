@@ -1,17 +1,20 @@
 "use client";
 
-import { FormSelect, Status, FormField } from "@/components/nfv-controls";
-
-import { Table } from "@mantine/core";
-
-import Link from "next/link";
-import { FormEvent, useCallback, useState } from "react";
+import { Box, Divider, Stack, Table, Text } from "@mantine/core";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { adminListHref, readAdminListPage } from "@/lib/admin-list-navigation";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { FormSelect, Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
+import { openRecordFromRow } from "@/components/record-row-navigation";
+import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { formatAdminDateTime } from "@/lib/admin-date";
 import { apiEnvelope } from "@/lib/client-api";
 import { requestErrorMessage } from "@/lib/client-error";
@@ -20,11 +23,23 @@ import { requireRedemption } from "@/lib/rewards";
 import type { PaginationMeta, RedemptionListItem, RedemptionStatus } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
 
+const statuses: RedemptionStatus[] = ["pending", "contacted", "completed", "rejected"];
+
 export function RedemptionList() {
   const { locale, t } = useAdminI18n();
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<RedemptionStatus | "">("");
+  const router = useRouter();
+  const params = useSearchParams();
+  const search = params.get("search")?.trim() ?? "";
+  const status = statuses.find((value) => value === params.get("status")) ?? "";
+  const page = readAdminListPage(params);
+  const [query, setQuery] = useState(search);
+  const [draftStatus, setDraftStatus] = useState<RedemptionStatus | "">(status);
+  useEffect(() => setQuery(search), [search]);
+
+  function navigate(patch: Record<string, string>) {
+    router.push(adminListHref("/redemptions", params, patch), { scroll: false });
+  }
+
   const fetchPage = useCallback(
     (page: number, signal: AbortSignal) => {
       const params = new URLSearchParams({ page: String(page), search, status });
@@ -35,147 +50,197 @@ export function RedemptionList() {
     [search, status],
   );
   const getErrorMessage = useCallback((caught: unknown) => requestErrorMessage(caught, t), [t]);
-  const { error, items, loading, meta, page, reload, setPage } = usePaginatedList({
+  const { error, items, loading, meta, reload, setPage } = usePaginatedList({
     fetchPage,
     validateRecord: requireRedemption,
     getErrorMessage,
+    controlledPage: page,
+    onPage: (next) => navigate({ page: next > 1 ? String(next) : "" }),
+    requestKey: JSON.stringify([search, status]),
   });
+  useEffect(() => {
+    if (loading || !meta) return;
+    const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
+    if (page <= lastPage) return;
+    router.replace(
+      adminListHref("/redemptions", params, { page: lastPage > 1 ? String(lastPage) : "" }),
+      { scroll: false },
+    );
+  }, [loading, meta, page, params, router]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loading) return;
-    const nextSearch = query.trim();
-    setPage(1);
-    if (nextSearch === search && page === 1) reload();
-    else setSearch(nextSearch);
-  }
-
-  function changeQuery(value: string) {
-    setQuery(value);
-    if (!value.trim() && search) {
-      setPage(1);
-      setSearch("");
-    }
-  }
-
-  function clearFilters() {
-    setQuery("");
-    setSearch("");
-    setStatus("");
-    setPage(1);
-  }
-
-  const statusLabels: Record<RedemptionStatus, string> = t.redemptions.statuses;
-
-  return (
-    <section aria-busy={loading} className="admin-list-section">
-      <ListToolbar
-        busy={loading}
-        clearLabel={t.common.clearFilters}
-        filter={
-          <FormField className="field" label={t.redemptions.filterStatus}>
-            <FormSelect
-              disabled={loading}
-              value={status}
-              onChange={(value) => {
-                setStatus((value ?? "") as RedemptionStatus | "");
-                setPage(1);
-              }}
-              data={[
-                { value: "", label: t.redemptions.allStatuses },
-                ...(Object.keys(statusLabels) as RedemptionStatus[]).map((value) => ({
-                  value,
-                  label: statusLabels[value],
-                })),
-              ]}
-            />
-          </FormField>
-        }
-        hasFilters={Boolean(query || search || status)}
-        onClear={clearFilters}
-        onQueryChange={changeQuery}
-        onSubmit={submit}
-        placeholder={t.users.searchPlaceholder}
-        query={query}
-        resultCount={meta?.total}
-        resultCountLabel={t.common.resultCount}
-        resultCountSingularLabel={t.common.resultCountSingular}
-        searchLabel={t.redemptions.searchLabel}
-        searchSubmitLabel={loading ? t.users.searching : t.users.search}
-      />
-
-      <ListState
-        empty={t.redemptions.empty}
-        error={error}
-        hasData={items !== null}
-        isEmpty={items?.length === 0}
-        loading={loading}
-        loadingLabel={t.redemptions.loading}
-        onRetry={reload}
-        retryLabel={t.common.retry}
-      />
-      {items && items.length > 0 && (
-        <Table.ScrollContainer type="native" minWidth={0} className="table-wrap admin-list-wrap">
-          <Table role="table" className="admin-list-table redemption-list-table">
-            <Table.Thead role="rowgroup">
-              <Table.Tr role="row">
-                <Table.Th role="columnheader">{t.redemptions.member}</Table.Th>
-                <Table.Th role="columnheader">{t.redemptions.reward}</Table.Th>
-                <Table.Th role="columnheader">{t.redemptions.points}</Table.Th>
-                <Table.Th role="columnheader">{t.redemptions.requestedAt}</Table.Th>
-                <Table.Th role="columnheader">{t.redemptions.status}</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody role="rowgroup">
-              {items.map((item) => (
-                <Table.Tr role="row" key={item.id}>
-                  <Table.Td role="cell" data-label={t.redemptions.member}>
+  const initialLoading = loading && items === null;
+  const columns = [
+    t.redemptions.member,
+    t.redemptions.reward,
+    t.redemptions.points,
+    t.redemptions.requestedAt,
+    t.redemptions.status,
+  ];
+  const table = (
+    <Table.ScrollContainer
+      type="native"
+      minWidth={760}
+      role="region"
+      aria-label={t.common.redemptions}
+      aria-hidden={initialLoading || undefined}
+      tabIndex={initialLoading ? undefined : 0}
+    >
+      <Table aria-label={t.common.redemptions} aria-busy={loading || undefined} withRowBorders>
+        <Table.Thead>
+          <Table.Tr>
+            {columns.map((label) => (
+              <Table.Th key={label} scope="col">
+                {label}
+              </Table.Th>
+            ))}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {initialLoading ? (
+            <TableSkeletonRows columns={columns.length} height={48} />
+          ) : (
+            items?.map((item) => (
+              <Table.Tr key={item.id} onClick={openRecordFromRow} style={{ cursor: "pointer" }}>
+                <Table.Td>
+                  <Stack gap={4} miw={0} style={{ overflowWrap: "anywhere" }}>
                     <DataListRecordLink
-                      component={Link}
+                      component={AdminNavigationLink}
+                      data-record-link
                       aria-label={`${t.redemptions.view}: ${item.user.name}`}
                       href={`/redemptions/${item.id}`}
                     >
                       {item.user.name}
                     </DataListRecordLink>
-                    <small className="table-secondary">{item.user.email}</small>
-                    <small className="table-secondary">
+                    <Text size="sm" c="dimmed">
+                      {item.user.email}
+                    </Text>
+                    <Text size="sm" c="dimmed">
                       {formatVietnamPhone(item.user.phone) || "—"}
-                    </small>
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.redemptions.reward}>
-                    {locale === "en" ? item.reward_name_en_snapshot : item.reward_name_vi_snapshot}
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.redemptions.points}>
-                    {item.point_cost_snapshot}
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.redemptions.requestedAt}>
+                    </Text>
+                  </Stack>
+                </Table.Td>
+                <Table.Td style={{ overflowWrap: "anywhere" }}>
+                  {locale === "en" ? item.reward_name_en_snapshot : item.reward_name_vi_snapshot}
+                </Table.Td>
+                <Table.Td>{item.point_cost_snapshot}</Table.Td>
+                <Table.Td>
+                  <Text component="time" dateTime={item.created_at} size="sm">
                     {formatAdminDateTime(item.created_at)}
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.redemptions.status}>
-                    <Status
-                      domain="redemption"
-                      status={item.status}
-                      label={statusLabels[item.status]}
-                    />
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
-      )}
-      {meta && (
-        <Pagination
-          disabled={loading}
-          nextLabel={t.common.next}
-          onPage={setPage}
-          page={meta.page}
-          pageSize={meta.page_size}
-          previousLabel={t.common.previous}
-          summary={t.common.pagination}
-          total={meta.total}
-        />
-      )}
-    </section>
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Status
+                    domain="redemption"
+                    status={item.status}
+                    label={t.redemptions.statuses[item.status]}
+                  />
+                </Table.Td>
+              </Table.Tr>
+            ))
+          )}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+
+  return (
+    <Stack gap="md" miw={0} aria-busy={loading}>
+      <ListToolbar
+        busy={loading}
+        search={{
+          label: t.redemptions.searchLabel,
+          placeholder: t.users.searchPlaceholder,
+          value: query,
+          appliedValue: search,
+          formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
+          onChange: setQuery,
+          submitLabel: t.users.search,
+          onSubmit: (value) => {
+            const nextSearch = value.trim();
+            if (nextSearch === search && page === 1) reload();
+            else navigate({ search: nextSearch, page: "" });
+          },
+          clearLabel: t.common.clearFilters,
+          onClear: () => {
+            setQuery("");
+            navigate({ search: "", page: "" });
+          },
+        }}
+        filterPopover={{
+          label: t.users.filter,
+          activeCount: Number(Boolean(status)),
+          onOpen: () => setDraftStatus(status),
+          onDismiss: () => setDraftStatus(status),
+          clearLabel: t.common.clearFilters,
+          clearDisabled: !status && !draftStatus,
+          onClear: () => {
+            setDraftStatus("");
+            navigate({ status: "", page: "" });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: draftStatus === status,
+            onApply: () => navigate({ status: draftStatus, page: "" }),
+          },
+          children: (
+            <FormSelect
+              {...listFilterSelectProps}
+              label={t.redemptions.filterStatus}
+              value={draftStatus}
+              onChange={(value) =>
+                setDraftStatus(statuses.find((status) => status === value) ?? "")
+              }
+              data={[
+                { value: "", label: t.redemptions.allStatuses },
+                ...statuses.map((value) => ({ value, label: t.redemptions.statuses[value] })),
+              ]}
+            />
+          ),
+        }}
+        refresh={{
+          label: t.common.refreshList,
+          onRefresh: reload,
+          disabled: initialLoading,
+          loading: loading && items !== null,
+        }}
+      />
+      <DataListPaper>
+        {Boolean(items?.length) && table}
+        <Box p={error && !loading ? "md" : undefined}>
+          <ListState
+            embedded
+            empty={t.redemptions.empty}
+            noResults={search || status ? t.redemptions.empty : undefined}
+            error={error}
+            hasData={items !== null}
+            isEmpty={items?.length === 0}
+            loading={loading}
+            loadingLabel={t.redemptions.loading}
+            loadingPlaceholder={table}
+            onRetry={reload}
+            retryLabel={t.common.retry}
+          />
+        </Box>
+        {meta && (
+          <>
+            <Divider />
+            <Box component="footer" px="md" py="sm">
+              <Pagination
+                disabled={loading}
+                nextLabel={t.common.next}
+                onPage={setPage}
+                page={meta.page}
+                pageSize={meta.page_size}
+                previousLabel={t.common.previous}
+                summary={t.common.pagination}
+                total={meta.total}
+                resultCountLabel={t.common.resultCount}
+                resultCountSingularLabel={t.common.resultCountSingular}
+              />
+            </Box>
+          </>
+        )}
+      </DataListPaper>
+    </Stack>
   );
 }

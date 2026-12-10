@@ -1,27 +1,45 @@
 "use client";
 
-import { FormTextarea, Status } from "@/components/nfv-controls";
+import { DataState, FormField, FormTextarea, Section, Status } from "@/components/nfv-controls";
 
-import { Button, Alert, Badge, Group } from "@mantine/core";
+import {
+  Button,
+  Badge,
+  Divider,
+  Group,
+  Paper,
+  SimpleGrid,
+  Stack,
+  Text,
+  Title,
+} from "@mantine/core";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
-import { DetailPageHeading } from "@/components/detail-page-heading";
+import { PageHeading } from "@/components/page-heading";
+import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
+import { RecoveryAlert } from "@/components/recovery-alert";
 import { useToast } from "@/components/toast-provider";
 import { formatAdminDateTime } from "@/lib/admin-date";
 import { api } from "@/lib/client-api";
 import { isProtectedDataError, requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import { requireRedemptionDetail } from "@/lib/rewards";
-import type { RedemptionDetail, RedemptionStatus, RedemptionTransaction } from "@/lib/types";
+import type { RedemptionDetail, RedemptionTransaction } from "@/lib/types";
 
 type RedemptionAction = "mark-contacted" | "complete" | "reject";
 
 export function RedemptionDetailView({ redemptionId }: { redemptionId: string }) {
-  return <RedemptionDetailRecord key={redemptionId} redemptionId={redemptionId} />;
+  const { t } = useAdminI18n();
+  return (
+    <>
+      <PageHeading title={t.redemptions.detailTitle} visuallyHiddenTitle />
+      <RedemptionDetailRecord key={redemptionId} redemptionId={redemptionId} />
+    </>
+  );
 }
 
 function RedemptionDetailRecord({ redemptionId }: { redemptionId: string }) {
@@ -144,151 +162,157 @@ function RedemptionDetailRecord({ redemptionId }: { redemptionId: string }) {
 
   if (loadError && !item)
     return (
-      <div className="panel load-error-state">
-        <Alert color="red" role="alert">
-          {requestErrorMessage(loadError, t)}
-        </Alert>
-        <Button variant="default" disabled={loading} onClick={() => void load()}>
-          {t.common.retry}
-        </Button>
-      </div>
+      <RecoveryAlert
+        message={requestErrorMessage(loadError, t)}
+        retryLabel={t.common.retry}
+        onRetry={() => void load()}
+        loading={loading}
+      />
     );
-  if (!item) return <div className="panel">{t.redemptions.loadingDetail}</div>;
+  if (!item) return <DataState kind="loading" title={t.redemptions.loadingDetail} />;
 
-  const statusLabels: Record<RedemptionStatus, string> = t.redemptions.statuses;
   const rewardName = locale === "en" ? item.reward_name_en_snapshot : item.reward_name_vi_snapshot;
   const open = item.status === "pending" || item.status === "contacted";
 
   return (
-    <>
-      <DetailPageHeading
-        backHref="/redemptions"
-        backLabel={t.redemptions.backLabel}
-        description={`${item.user.name} · ${rewardName}`}
-        title={t.redemptions.detailTitle}
-      />
-      {loadError && (
-        <Alert color="red" className="retry-error" role="alert">
-          <Group gap="sm">
-            <span>{requestErrorMessage(loadError, t)}</span>
-            <Button variant="default" disabled={loading} onClick={() => void load()}>
-              {loading ? t.redemptions.refreshing : t.common.retry}
-            </Button>
-          </Group>
-        </Alert>
+    <Stack gap="md" miw={0}>
+      {Boolean(loadError) && (
+        <RecoveryAlert
+          message={requestErrorMessage(loadError, t)}
+          retryLabel={t.common.retry}
+          onRetry={() => void load()}
+          loading={loading}
+        />
       )}
-
-      <section className="redemption-hero" aria-labelledby="redemption-summary-title">
-        <div>
-          <Status domain="redemption" status={item.status} label={statusLabels[item.status]} />
-          <h2 id="redemption-summary-title" ref={summaryFocusRef} tabIndex={-1}>
-            {rewardName}
-          </h2>
-          <p>
-            <strong>{item.point_cost_snapshot}</strong> {t.redemptions.pointsUnit}
-          </p>
-        </div>
-        {open && (
-          <div className="redemption-actions" aria-label={t.redemptions.actions}>
-            {item.status === "pending" && (
+      <Paper component="section" withBorder p="md" aria-labelledby="redemption-summary-title">
+        <Group justify="space-between" align="flex-start" gap="md">
+          <Stack gap="xs" miw={0}>
+            <Status
+              domain="redemption"
+              status={item.status}
+              label={t.redemptions.statuses[item.status]}
+            />
+            <Title
+              order={2}
+              size="h4"
+              id="redemption-summary-title"
+              ref={summaryFocusRef}
+              tabIndex={-1}
+              style={{ overflowWrap: "anywhere" }}
+            >
+              {rewardName}
+            </Title>
+            <Text size="sm" c="dimmed">
+              {item.point_cost_snapshot} {t.redemptions.pointsUnit}
+            </Text>
+          </Stack>
+          {open && (
+            <Group gap="sm" aria-label={t.redemptions.actions}>
+              {item.status === "pending" && (
+                <Button
+                  variant="default"
+                  disabled={saving || loading || actionsLocked}
+                  onClick={() => openAction("mark-contacted")}
+                  type="button"
+                >
+                  {t.redemptions.markContacted}
+                </Button>
+              )}
               <Button
-                variant="default"
                 disabled={saving || loading || actionsLocked}
-                onClick={() => openAction("mark-contacted")}
+                onClick={() => openAction("complete")}
                 type="button"
               >
-                {t.redemptions.markContacted}
+                {t.redemptions.complete}
               </Button>
-            )}
-            <Button
-              disabled={saving || loading || actionsLocked}
-              onClick={() => openAction("complete")}
-              type="button"
-            >
-              {t.redemptions.complete}
-            </Button>
-            <Button
-              color="red"
-              disabled={saving || loading || actionsLocked}
-              onClick={() => openAction("reject")}
-              type="button"
-            >
-              {t.redemptions.reject}
-            </Button>
-          </div>
-        )}
-      </section>
-
-      <div className="redemption-detail-grid">
-        <section className="panel">
-          <div className="panel-head">
-            <h2>{t.redemptions.member}</h2>
-          </div>
-          <dl className="detail-list">
-            <DetailRow label={t.users.name} value={item.user.name} />
-            <DetailRow label={t.users.email} value={item.user.email} />
-            <DetailRow label={t.users.phone} value={formatVietnamPhone(item.user.phone) || "—"} />
-            <DetailRow label={t.users.balance} value={String(item.points_balance)} />
-          </dl>
-        </section>
-
-        <section className="panel">
-          <div className="panel-head">
-            <h2>{t.redemptions.timeline}</h2>
-          </div>
-          <dl className="detail-list">
-            <DetailRow
-              label={t.redemptions.requestedAt}
-              value={formatAdminDateTime(item.created_at)}
+              <Button
+                color="danger"
+                variant="light"
+                disabled={saving || loading || actionsLocked}
+                onClick={() => openAction("reject")}
+                type="button"
+              >
+                {t.redemptions.reject}
+              </Button>
+            </Group>
+          )}
+        </Group>
+      </Paper>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+        <Section title={t.redemptions.member}>
+          <RecordDetailFields>
+            <RecordDetailField label={t.users.name}>{item.user.name}</RecordDetailField>
+            <RecordDetailField label={t.users.email}>{item.user.email}</RecordDetailField>
+            <RecordDetailField label={t.users.phone}>
+              {formatVietnamPhone(item.user.phone) || "—"}
+            </RecordDetailField>
+            <RecordDetailField label={t.users.balance}>
+              {String(item.points_balance)}
+            </RecordDetailField>
+          </RecordDetailFields>
+        </Section>
+        <Section title={t.redemptions.timeline}>
+          <RecordDetailFields>
+            <RecordDetailField label={t.redemptions.requestedAt}>
+              {formatAdminDateTime(item.created_at)}
+            </RecordDetailField>
+            <RecordDetailField label={t.redemptions.contactedAt}>
+              {formatAdminDateTime(item.contacted_at)}
+            </RecordDetailField>
+            <RecordDetailField label={t.redemptions.completedAt}>
+              {formatAdminDateTime(item.completed_at)}
+            </RecordDetailField>
+            <RecordDetailField label={t.redemptions.rejectedAt}>
+              {formatAdminDateTime(item.rejected_at)}
+            </RecordDetailField>
+            <RecordDetailField label={t.redemptions.contactedBy}>
+              {item.contacted_by?.name || "—"}
+            </RecordDetailField>
+            <RecordDetailField label={t.redemptions.processedBy}>
+              {item.processed_by?.name || "—"}
+            </RecordDetailField>
+          </RecordDetailFields>
+        </Section>
+        <Section title={t.redemptions.transactions}>
+          <Stack gap="md">
+            <TransactionCard
+              emptyLabel={t.redemptions.noDebit}
+              item={item.debit_transaction}
+              label={t.redemptions.debitTransaction}
             />
-            <DetailRow
-              label={t.redemptions.contactedAt}
-              value={formatAdminDateTime(item.contacted_at)}
+            <Divider />
+            <TransactionCard
+              emptyLabel={t.redemptions.noRefund}
+              item={item.refund_transaction}
+              label={t.redemptions.refundTransaction}
             />
-            <DetailRow
-              label={t.redemptions.completedAt}
-              value={formatAdminDateTime(item.completed_at)}
-            />
-            <DetailRow
-              label={t.redemptions.rejectedAt}
-              value={formatAdminDateTime(item.rejected_at)}
-            />
-            <DetailRow label={t.redemptions.contactedBy} value={item.contacted_by?.name || "—"} />
-            <DetailRow label={t.redemptions.processedBy} value={item.processed_by?.name || "—"} />
-          </dl>
-        </section>
-
-        <section className="panel redemption-transactions">
-          <div className="panel-head">
-            <h2>{t.redemptions.transactions}</h2>
-          </div>
-          <TransactionCard
-            emptyLabel={t.redemptions.noDebit}
-            item={item.debit_transaction}
-            label={t.redemptions.debitTransaction}
-          />
-          <TransactionCard
-            emptyLabel={t.redemptions.noRefund}
-            item={item.refund_transaction}
-            label={t.redemptions.refundTransaction}
-          />
-        </section>
-
-        <section className="panel redemption-notes">
-          <div className="panel-head">
-            <h2>{t.redemptions.notes}</h2>
-          </div>
-          <div className="note-block">
-            <strong>{t.redemptions.rejectionMessage}</strong>
-            <p>{item.rejection_message || "—"}</p>
-          </div>
-          <div className="note-block private-note">
-            <strong>{t.redemptions.internalNote}</strong>
-            <Badge color="gray">{t.redemptions.private}</Badge>
-            <p>{item.internal_note || "—"}</p>
-          </div>
-        </section>
-      </div>
+          </Stack>
+        </Section>
+        <Section title={t.redemptions.notes}>
+          <Stack gap="md">
+            <Stack gap={4}>
+              <Text size="sm" fw={600}>
+                {t.redemptions.rejectionMessage}
+              </Text>
+              <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {item.rejection_message || "—"}
+              </Text>
+            </Stack>
+            <Divider />
+            <Stack gap={4}>
+              <Group gap="xs">
+                <Text size="sm" fw={600}>
+                  {t.redemptions.internalNote}
+                </Text>
+                <Badge color="neutral">{t.redemptions.private}</Badge>
+              </Group>
+              <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {item.internal_note || "—"}
+              </Text>
+            </Stack>
+          </Stack>
+        </Section>
+      </SimpleGrid>
 
       {action && (
         <ConfirmationDialog
@@ -304,45 +328,37 @@ function RedemptionDetailRecord({ redemptionId }: { redemptionId: string }) {
           onConfirm={confirmAction}
           title={t.redemptions.actionTitle[action]}
         >
-          <p>
-            {t.redemptions.actionBody[action]
-              .replace("{points}", String(item.point_cost_snapshot))
-              .replace("{user}", item.user.name)}
-          </p>
-          {action === "reject" && (
-            <label className="field">
-              <span>{t.redemptions.rejectionMessage} *</span>
+          <Stack gap="md">
+            <Text size="sm">
+              {t.redemptions.actionBody[action]
+                .replace("{points}", String(item.point_cost_snapshot))
+                .replace("{user}", item.user.name)}
+            </Text>
+            {action === "reject" && (
+              <FormField
+                label={`${t.redemptions.rejectionMessage} *`}
+                hint={t.redemptions.rejectionVisibleHelp}
+              >
+                <FormTextarea
+                  autoFocus
+                  disabled={saving}
+                  maxLength={800}
+                  onChange={(event) => setRejectionMessage(event.target.value)}
+                  value={rejectionMessage}
+                />
+              </FormField>
+            )}
+            <FormField label={t.redemptions.internalNote} hint={t.redemptions.internalNoteHelp}>
               <FormTextarea
-                autoFocus
                 disabled={saving}
-                maxLength={800}
-                onChange={(event) => setRejectionMessage(event.target.value)}
-                value={rejectionMessage}
+                onChange={(event) => setInternalNote(event.target.value)}
+                value={internalNote}
               />
-              <small className="muted-copy">{t.redemptions.rejectionVisibleHelp}</small>
-            </label>
-          )}
-          <label className="field redemption-dialog-note">
-            <span>{t.redemptions.internalNote}</span>
-            <FormTextarea
-              disabled={saving}
-              onChange={(event) => setInternalNote(event.target.value)}
-              value={internalNote}
-            />
-            <small className="muted-copy">{t.redemptions.internalNoteHelp}</small>
-          </label>
+            </FormField>
+          </Stack>
         </ConfirmationDialog>
       )}
-    </>
-  );
-}
-
-function DetailRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
+    </Stack>
   );
 }
 
@@ -357,24 +373,34 @@ function TransactionCard({
 }) {
   if (!item)
     return (
-      <div className="transaction-card empty-transaction">
-        <strong>{label}</strong>
-        <span>{emptyLabel}</span>
-      </div>
+      <Stack gap={4}>
+        <Text size="sm" fw={600}>
+          {label}
+        </Text>
+        <Text size="sm" c="dimmed">
+          {emptyLabel}
+        </Text>
+      </Stack>
     );
   return (
-    <div className="transaction-card">
-      <div>
-        <strong>{label}</strong>
-        <span>{item.message}</span>
-      </div>
-      <div>
-        <strong className={item.direction === "credit" ? "credit-value" : "debit-value"}>
+    <Group justify="space-between" align="flex-start" gap="md">
+      <Stack gap={4} miw={0} flex={1} style={{ overflowWrap: "anywhere" }}>
+        <Text size="sm" fw={600}>
+          {label}
+        </Text>
+        <Text size="sm" c="dimmed">
+          {item.message}
+        </Text>
+      </Stack>
+      <Stack gap={4} align="flex-end">
+        <Text size="sm" fw={600} c={item.direction === "credit" ? "success" : "danger"}>
           {item.direction === "credit" ? "+" : "−"}
           {item.amount}
-        </strong>
-        <time>{formatAdminDateTime(item.created_at)}</time>
-      </div>
-    </div>
+        </Text>
+        <Text component="time" dateTime={item.created_at} size="sm" c="dimmed">
+          {formatAdminDateTime(item.created_at)}
+        </Text>
+      </Stack>
+    </Group>
   );
 }

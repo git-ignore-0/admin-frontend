@@ -2,17 +2,35 @@
 
 import { Status } from "@/components/nfv-controls";
 
-import { Button, Table, Alert } from "@mantine/core";
+import {
+  ActionIcon,
+  Alert,
+  Box,
+  Button,
+  Divider,
+  Group,
+  Image,
+  Stack,
+  Table,
+  Text,
+  Tooltip,
+} from "@mantine/core";
+import { IconArrowDown, IconArrowUp, IconGripVertical, IconPlus } from "@tabler/icons-react";
 
-import Image from "next/image";
-import Link from "next/link";
-import { DragEvent, useCallback, useState } from "react";
+import NextImage from "next/image";
+import { useRouter, useSearchParams } from "next/navigation";
+import { DragEvent, useCallback, useEffect, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { adminListHref, readAdminListPage } from "@/lib/admin-list-navigation";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { requirePaginatedList } from "@/lib/api-response";
 import { ListState } from "@/components/list-state";
-import { ListResultSummary } from "@/components/list-toolbar";
+import { ListToolbar } from "@/components/list-toolbar";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { DataListPaper } from "@/components/data-list-paper";
+import { openRecordFromRow } from "@/components/record-row-navigation";
+import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { Pagination } from "@/components/pagination";
 import { apiEnvelope } from "@/lib/client-api";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
@@ -23,6 +41,14 @@ import { usePaginatedList } from "@/lib/use-paginated-list";
 
 export function RewardList() {
   const { locale, t } = useAdminI18n();
+  const router = useRouter();
+  const params = useSearchParams();
+  const page = readAdminListPage(params);
+  function navigatePage(nextPage: number) {
+    router.push(adminListHref("/rewards", params, { page: nextPage > 1 ? String(nextPage) : "" }), {
+      scroll: false,
+    });
+  }
   const [reorderError, setReorderError] = useState("");
   const [reordering, setReordering] = useState(false);
   const [draggedId, setDraggedId] = useState("");
@@ -32,13 +58,23 @@ export function RewardList() {
     [],
   );
   const getErrorMessage = useCallback((caught: unknown) => requestErrorMessage(caught, t), [t]);
-  const { error, items, loading, meta, page, reload, replaceData, retire, setPage } =
-    usePaginatedList({
-      fetchPage,
-      validateRecord: requireReward,
-      getErrorMessage,
-    });
+  const { error, items, loading, meta, reload, replaceData, retire, setPage } = usePaginatedList({
+    fetchPage,
+    validateRecord: requireReward,
+    getErrorMessage,
+    controlledPage: page,
+    onPage: (next) => navigatePage(next),
+  });
   const busy = loading || reordering;
+  useEffect(() => {
+    if (loading || !meta) return;
+    const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
+    if (page <= lastPage) return;
+    router.replace(
+      adminListHref("/rewards", params, { page: lastPage > 1 ? String(lastPage) : "" }),
+      { scroll: false },
+    );
+  }, [loading, meta, page, params, router]);
 
   async function moveReward(sourceId: string, targetId?: string) {
     if (!items || !targetId || busy || sourceId === targetId) return;
@@ -99,165 +135,205 @@ export function RewardList() {
     reload();
   }
 
-  return (
-    <section aria-busy={busy} className="admin-list-section">
-      {meta && (
-        <div className="list-toolbar-row list-toolbar-summary-only">
-          <ListResultSummary
-            count={meta.total}
-            label={t.common.resultCount}
-            singularLabel={t.common.resultCountSingular}
-          />
-        </div>
-      )}
-      <ListState
-        empty={t.rewards.empty}
-        error={error}
-        hasData={items !== null}
-        isEmpty={items?.length === 0}
-        loading={loading}
-        loadingLabel={t.rewards.loading}
-        onRetry={retry}
-        retryLabel={t.common.retry}
-      />
-      {items && items.length > 0 && (
-        <>
-          <div className="reward-order-note">
-            <p className="muted-copy">{t.rewards.reorderHelp}</p>
-            {reordering && (
-              <span aria-live="polite" className="reward-order-saving" role="status">
-                {t.rewards.reordering}
-              </span>
-            )}
-          </div>
-          {reorderError && (
-            <Alert color="red" role="alert">
-              {reorderError}
-            </Alert>
-          )}
-          <Table.ScrollContainer type="native" minWidth={0} className="table-wrap admin-list-wrap">
-            <Table role="table" className="admin-list-table reward-list-table">
-              <Table.Thead role="rowgroup">
-                <Table.Tr role="row">
-                  <Table.Th role="columnheader" aria-label={t.rewards.order} />
-                  <Table.Th role="columnheader">{t.rewards.reward}</Table.Th>
-                  <Table.Th role="columnheader">{t.rewards.pointCost}</Table.Th>
-                  <Table.Th role="columnheader">{t.rewards.statusLabel}</Table.Th>
+  const initialLoading = loading && items === null;
+  const columns = [t.rewards.order, t.rewards.reward, t.rewards.pointCost, t.rewards.statusLabel];
+  const table = (
+    <Table.ScrollContainer
+      type="native"
+      minWidth={680}
+      role="region"
+      aria-label={t.common.rewards}
+      aria-hidden={initialLoading || undefined}
+      tabIndex={initialLoading ? undefined : 0}
+    >
+      <Table aria-label={t.common.rewards} aria-busy={busy || undefined} withRowBorders>
+        <Table.Thead>
+          <Table.Tr>
+            {columns.map((label) => (
+              <Table.Th key={label} scope="col">
+                {label}
+              </Table.Th>
+            ))}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {initialLoading ? (
+            <TableSkeletonRows columns={columns.length} height={48} />
+          ) : (
+            items?.map((reward, index) => {
+              const translation =
+                reward.translations.find((item) => item.locale === locale) ??
+                reward.translations[0];
+              const name = translation?.name || t.rewards.untitled;
+              return (
+                <Table.Tr
+                  key={reward.id}
+                  onClick={openRecordFromRow}
+                  bg={draggedId === reward.id ? "var(--primary-soft)" : undefined}
+                  style={{ cursor: "pointer", opacity: draggedId === reward.id ? 0.62 : undefined }}
+                  onDragOver={(event) => {
+                    if (!busy && draggedId && draggedId !== reward.id) {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const sourceId = draggedId || event.dataTransfer.getData("text/plain");
+                    void moveReward(sourceId, reward.id);
+                  }}
+                >
+                  <Table.Td>
+                    <Group gap={4} wrap="nowrap">
+                      <Tooltip label={t.rewards.drag.replace("{name}", name)}>
+                        <ActionIcon
+                          variant="subtle"
+                          color="gray"
+                          aria-label={t.rewards.drag.replace("{name}", name)}
+                          disabled={busy}
+                          draggable={!busy}
+                          style={{ cursor: busy ? "not-allowed" : "grab" }}
+                          onDragEnd={() => setDraggedId("")}
+                          onDragStart={(event) => startDragging(event, reward.id)}
+                          type="button"
+                        >
+                          <IconGripVertical size={16} aria-hidden />
+                        </ActionIcon>
+                      </Tooltip>
+                      <Tooltip label={t.rewards.moveUp.replace("{name}", name)}>
+                        <ActionIcon
+                          variant="subtle"
+                          color="gray"
+                          aria-label={t.rewards.moveUp.replace("{name}", name)}
+                          disabled={busy || index === 0}
+                          onClick={() => void moveReward(reward.id, items?.[index - 1]?.id)}
+                          type="button"
+                        >
+                          <IconArrowUp size={16} aria-hidden />
+                        </ActionIcon>
+                      </Tooltip>
+                      <Tooltip label={t.rewards.moveDown.replace("{name}", name)}>
+                        <ActionIcon
+                          variant="subtle"
+                          color="gray"
+                          aria-label={t.rewards.moveDown.replace("{name}", name)}
+                          disabled={busy || index === (items?.length ?? 0) - 1}
+                          onClick={() => void moveReward(reward.id, items?.[index + 1]?.id)}
+                          type="button"
+                        >
+                          <IconArrowDown size={16} aria-hidden />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Group>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap="sm" wrap="nowrap" miw={0}>
+                      <Image
+                        component={NextImage}
+                        alt=""
+                        h={48}
+                        w={64}
+                        radius="sm"
+                        height={48}
+                        width={64}
+                        src={mediaUrlForWidth(reward.image, 144)}
+                        unoptimized
+                      />
+                      <Stack gap={4} miw={0} style={{ overflowWrap: "anywhere" }}>
+                        <DataListRecordLink
+                          component={AdminNavigationLink}
+                          data-record-link
+                          aria-label={`${t.rewards.edit}: ${name}`}
+                          href={`/rewards/${reward.id}`}
+                        >
+                          {name}
+                        </DataListRecordLink>
+                        {translation?.short_description && (
+                          <Text size="sm" c="dimmed">
+                            {translation.short_description}
+                          </Text>
+                        )}
+                      </Stack>
+                    </Group>
+                  </Table.Td>
+                  <Table.Td>{reward.point_cost}</Table.Td>
+                  <Table.Td>
+                    <Status
+                      domain="availability"
+                      status={reward.is_active ? "active" : "inactive"}
+                      label={reward.is_active ? t.rewards.active : t.rewards.inactive}
+                    />
+                  </Table.Td>
                 </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody role="rowgroup">
-                {items.map((reward, index) => {
-                  const translation =
-                    reward.translations.find((item) => item.locale === locale) ??
-                    reward.translations[0];
-                  const name = translation?.name || t.rewards.untitled;
-                  return (
-                    <Table.Tr
-                      role="row"
-                      className={draggedId === reward.id ? "is-dragging" : undefined}
-                      key={reward.id}
-                      onDragOver={(event) => {
-                        if (!busy && draggedId && draggedId !== reward.id) {
-                          event.preventDefault();
-                          event.dataTransfer.dropEffect = "move";
-                        }
-                      }}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        const sourceId = draggedId || event.dataTransfer.getData("text/plain");
-                        void moveReward(sourceId, reward.id);
-                      }}
-                    >
-                      <Table.Td role="cell" data-label={t.rewards.order}>
-                        <div className="reward-order-controls">
-                          <Button
-                            variant="default"
-                            aria-label={t.rewards.drag.replace("{name}", name)}
-                            className="reward-drag-handle"
-                            disabled={busy}
-                            draggable={!busy}
-                            onDragEnd={() => setDraggedId("")}
-                            onDragStart={(event) => startDragging(event, reward.id)}
-                            type="button"
-                          >
-                            <span aria-hidden="true">⠿</span>
-                          </Button>
-                          <div className="reward-order-buttons">
-                            <Button
-                              variant="default"
-                              aria-label={t.rewards.moveUp.replace("{name}", name)}
-                              disabled={busy || index === 0}
-                              onClick={() => void moveReward(reward.id, items[index - 1]?.id)}
-                              type="button"
-                            >
-                              <span aria-hidden="true">↑</span>
-                            </Button>
-                            <Button
-                              variant="default"
-                              aria-label={t.rewards.moveDown.replace("{name}", name)}
-                              disabled={busy || index === items.length - 1}
-                              onClick={() => void moveReward(reward.id, items[index + 1]?.id)}
-                              type="button"
-                            >
-                              <span aria-hidden="true">↓</span>
-                            </Button>
-                          </div>
-                        </div>
-                      </Table.Td>
-                      <Table.Td role="cell" data-label={t.rewards.reward}>
-                        <div className="reward-cell">
-                          <Image
-                            alt=""
-                            className="reward-thumbnail"
-                            height={56}
-                            src={mediaUrlForWidth(reward.image, 144)}
-                            unoptimized
-                            width={72}
-                          />
-                          <div>
-                            <DataListRecordLink
-                              component={Link}
-                              aria-label={`${t.rewards.edit}: ${name}`}
-                              href={`/rewards/${reward.id}`}
-                            >
-                              {name}
-                            </DataListRecordLink>
-                            <small className="table-secondary">
-                              {translation?.short_description || t.rewards.noDescription}
-                            </small>
-                          </div>
-                        </div>
-                      </Table.Td>
-                      <Table.Td role="cell" data-label={t.rewards.pointCost}>
-                        <strong>{reward.point_cost}</strong>
-                      </Table.Td>
-                      <Table.Td role="cell" data-label={t.rewards.statusLabel}>
-                        <Status
-                          domain="availability"
-                          status={reward.is_active ? "active" : "inactive"}
-                          label={reward.is_active ? t.rewards.active : t.rewards.inactive}
-                        />
-                      </Table.Td>
-                    </Table.Tr>
-                  );
-                })}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
-        </>
+              );
+            })
+          )}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+
+  return (
+    <Stack gap="md" miw={0} aria-busy={busy}>
+      <ListToolbar
+        busy={busy}
+        refresh={{ label: t.common.refreshList, onRefresh: retry }}
+        primaryAction={
+          <Button
+            component={AdminNavigationLink}
+            href="/rewards/new"
+            leftSection={<IconPlus size={16} aria-hidden />}
+          >
+            {t.rewards.create}
+          </Button>
+        }
+      />
+      {reordering && (
+        <Text size="sm" c="dimmed" role="status" aria-live="polite">
+          {t.rewards.reordering}
+        </Text>
       )}
-      {meta && (
-        <Pagination
-          disabled={busy}
-          nextLabel={t.common.next}
-          onPage={changePage}
-          page={meta.page}
-          pageSize={meta.page_size}
-          previousLabel={t.common.previous}
-          summary={t.common.pagination}
-          total={meta.total}
-        />
+      {reorderError && (
+        <Alert color="danger" role="alert">
+          {reorderError}
+        </Alert>
       )}
-    </section>
+      <DataListPaper>
+        {Boolean(items?.length) && table}
+        <Box p={error && !loading ? "md" : undefined}>
+          <ListState
+            embedded
+            empty={t.rewards.empty}
+            error={error}
+            hasData={items !== null}
+            isEmpty={items?.length === 0}
+            loading={loading}
+            loadingLabel={t.rewards.loading}
+            loadingPlaceholder={table}
+            onRetry={retry}
+            retryLabel={t.common.retry}
+          />
+        </Box>
+        {meta && (
+          <>
+            <Divider />
+            <Box component="footer" px="md" py="sm">
+              <Pagination
+                disabled={busy}
+                nextLabel={t.common.next}
+                onPage={changePage}
+                page={meta.page}
+                pageSize={meta.page_size}
+                previousLabel={t.common.previous}
+                summary={t.common.pagination}
+                total={meta.total}
+                resultCountLabel={t.common.resultCount}
+                resultCountSingularLabel={t.common.resultCountSingular}
+              />
+            </Box>
+          </>
+        )}
+      </DataListPaper>
+    </Stack>
   );
 }

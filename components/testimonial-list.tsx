@@ -1,18 +1,21 @@
 "use client";
 
-import { FormSelect, Status, FormField } from "@/components/nfv-controls";
-
-import { Table } from "@mantine/core";
-
-import Image from "next/image";
-import Link from "next/link";
-import { FormEvent, useCallback, useState } from "react";
+import { Avatar, Box, Button, Divider, Group, Stack, Table, Text } from "@mantine/core";
+import { IconPlus } from "@tabler/icons-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { adminListHref, readAdminListPage } from "@/lib/admin-list-navigation";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { FormSelect, Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
+import { openRecordFromRow } from "@/components/record-row-navigation";
+import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { requireResponseEntity } from "@/lib/api-response";
 import { formatAdminDateTime } from "@/lib/admin-date";
 import { apiEnvelope } from "@/lib/client-api";
@@ -21,6 +24,9 @@ import { mediaUrlForWidth } from "@/lib/media";
 import type { PaginationMeta, Testimonial, TestimonialStatus, TestimonialType } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
 
+const statuses: TestimonialStatus[] = ["draft", "published", "hidden"];
+const types: TestimonialType[] = ["customer", "farmer"];
+
 function validateTestimonialRecord(item: Testimonial) {
   requireResponseEntity(item);
   if (typeof item.display_name !== "string") throw invalidApiResponse();
@@ -28,10 +34,23 @@ function validateTestimonialRecord(item: Testimonial) {
 
 export function TestimonialList() {
   const { t } = useAdminI18n();
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<TestimonialStatus | "">("");
-  const [type, setType] = useState<TestimonialType | "">("");
+  const router = useRouter();
+  const params = useSearchParams();
+  const search = params.get("search")?.trim() ?? "";
+  const status = statuses.find((value) => value === params.get("status")) ?? "";
+  const type = types.find((value) => value === params.get("type")) ?? "";
+  const page = readAdminListPage(params);
+  const [query, setQuery] = useState(search);
+  const [draftStatus, setDraftStatus] = useState<TestimonialStatus | "">(status);
+  const [draftType, setDraftType] = useState<TestimonialType | "">(type);
+  const activeFilterCount = Number(Boolean(status)) + Number(Boolean(type));
+
+  useEffect(() => setQuery(search), [search]);
+
+  function navigate(patch: Record<string, string>) {
+    router.push(adminListHref("/testimonials", params, patch), { scroll: false });
+  }
+
   const fetchPage = useCallback(
     (page: number, signal: AbortSignal) => {
       const params = new URLSearchParams({
@@ -46,184 +65,237 @@ export function TestimonialList() {
     [search, status, type],
   );
   const getErrorMessage = useCallback((caught: unknown) => requestErrorMessage(caught, t), [t]);
-  const { error, items, loading, meta, page, reload, setPage } = usePaginatedList({
+  const { error, items, loading, meta, reload, setPage } = usePaginatedList({
     fetchPage,
     validateRecord: validateTestimonialRecord,
     getErrorMessage,
+    controlledPage: page,
+    onPage: (next) => navigate({ page: next > 1 ? String(next) : "" }),
+    requestKey: JSON.stringify([search, status, type]),
   });
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loading) return;
-    const nextSearch = query.trim();
-    setPage(1);
-    if (nextSearch === search && page === 1) reload();
-    else setSearch(nextSearch);
+  useEffect(() => {
+    if (loading || !meta) return;
+    const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
+    if (page <= lastPage) return;
+    router.replace(
+      adminListHref("/testimonials", params, { page: lastPage > 1 ? String(lastPage) : "" }),
+      { scroll: false },
+    );
+  }, [loading, meta, page, params, router]);
+
+  function resetFilterDrafts() {
+    setDraftStatus(status);
+    setDraftType(type);
   }
 
-  function changeQuery(value: string) {
-    setQuery(value);
-    if (!value.trim() && search) {
-      setPage(1);
-      setSearch("");
-    }
-  }
-
-  function clearFilters() {
-    setQuery("");
-    setSearch("");
-    setStatus("");
-    setType("");
-    setPage(1);
-  }
+  const initialLoading = loading && items === null;
+  const columns = [
+    t.testimonials.testimonial,
+    t.testimonials.typeLabel,
+    t.testimonials.statusLabel,
+    t.testimonials.featured,
+    t.testimonials.updatedAt,
+  ];
+  const table = (
+    <Table.ScrollContainer
+      type="native"
+      minWidth={760}
+      role="region"
+      aria-label={t.common.testimonials}
+      aria-hidden={initialLoading || undefined}
+      tabIndex={initialLoading ? undefined : 0}
+    >
+      <Table aria-label={t.common.testimonials} aria-busy={loading || undefined} withRowBorders>
+        <Table.Thead>
+          <Table.Tr>
+            {columns.map((label) => (
+              <Table.Th key={label} scope="col">
+                {label}
+              </Table.Th>
+            ))}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {initialLoading ? (
+            <TableSkeletonRows columns={columns.length} height={40} />
+          ) : (
+            items?.map((item) => (
+              <Table.Tr key={item.id} onClick={openRecordFromRow} style={{ cursor: "pointer" }}>
+                <Table.Td>
+                  <Group gap="sm" wrap="nowrap" miw={0}>
+                    <Avatar
+                      src={item.image ? mediaUrlForWidth(item.image, 80) : null}
+                      alt=""
+                      size={40}
+                      radius="xl"
+                      color="forest"
+                      aria-hidden
+                    >
+                      {item.display_name.slice(0, 1).toUpperCase()}
+                    </Avatar>
+                    <DataListRecordLink
+                      component={AdminNavigationLink}
+                      aria-label={`${t.testimonials.view}: ${item.display_name}`}
+                      href={`/testimonials/${item.id}`}
+                      data-record-link
+                      style={{ overflowWrap: "anywhere" }}
+                    >
+                      {item.display_name}
+                    </DataListRecordLink>
+                  </Group>
+                </Table.Td>
+                <Table.Td>{t.testimonials.types[item.type]}</Table.Td>
+                <Table.Td>
+                  <Status
+                    domain="testimonial"
+                    status={item.status}
+                    label={t.testimonials.statuses[item.status]}
+                  />
+                </Table.Td>
+                <Table.Td>
+                  {item.featured ? t.testimonials.featured : t.testimonials.notFeatured}
+                </Table.Td>
+                <Table.Td>
+                  <Stack gap={4}>
+                    <Text component="time" dateTime={item.updated_at} size="sm">
+                      {formatAdminDateTime(item.updated_at)}
+                    </Text>
+                    {item.published_at && (
+                      <Text size="xs" c="dimmed">
+                        {t.testimonials.publishedAt}: {formatAdminDateTime(item.published_at)}
+                      </Text>
+                    )}
+                  </Stack>
+                </Table.Td>
+              </Table.Tr>
+            ))
+          )}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
 
   return (
-    <section aria-busy={loading} className="admin-list-section testimonial-list-section">
+    <Stack component="section" aria-busy={loading} gap="md" miw={0}>
       <ListToolbar
         busy={loading}
-        clearLabel={t.common.clearFilters}
-        filter={
-          <div className="list-toolbar-filters">
-            <FormField className="field" label={t.testimonials.filterStatus}>
+        search={{
+          label: t.testimonials.searchLabel,
+          placeholder: t.testimonials.searchPlaceholder,
+          value: query,
+          appliedValue: search,
+          formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
+          onChange: setQuery,
+          onSubmit: (value) => {
+            const nextSearch = value.trim();
+            if (nextSearch === search && page === 1) reload();
+            else navigate({ search: nextSearch, page: "" });
+          },
+          submitLabel: t.testimonials.search,
+          clearLabel: t.common.clearFilters,
+          onClear: () => {
+            setQuery("");
+            navigate({ search: "", page: "" });
+          },
+        }}
+        filterPopover={{
+          label: t.users.filter,
+          activeCount: activeFilterCount,
+          onOpen: resetFilterDrafts,
+          onDismiss: resetFilterDrafts,
+          clearLabel: t.common.clearFilters,
+          clearDisabled: !status && !type && !draftStatus && !draftType,
+          onClear: () => {
+            setDraftStatus("");
+            setDraftType("");
+            navigate({ status: "", type: "", page: "" });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: draftStatus === status && draftType === type,
+            onApply: () => navigate({ status: draftStatus, type: draftType, page: "" }),
+          },
+          children: (
+            <>
               <FormSelect
-                disabled={loading}
-                value={status}
-                onChange={(value) => {
-                  setStatus((value ?? "") as TestimonialStatus | "");
-                  setPage(1);
-                }}
+                {...listFilterSelectProps}
+                label={t.testimonials.filterStatus}
+                value={draftStatus}
+                onChange={(value) =>
+                  setDraftStatus(statuses.find((status) => status === value) ?? "")
+                }
                 data={[
                   { value: "", label: t.testimonials.allStatuses },
-                  ...(Object.keys(t.testimonials.statuses) as TestimonialStatus[]).map((value) => ({
-                    value,
-                    label: t.testimonials.statuses[value],
-                  })),
+                  ...statuses.map((value) => ({ value, label: t.testimonials.statuses[value] })),
                 ]}
               />
-            </FormField>
-            <FormField className="field" label={t.testimonials.filterType}>
               <FormSelect
-                disabled={loading}
-                value={type}
-                onChange={(value) => {
-                  setType((value ?? "") as TestimonialType | "");
-                  setPage(1);
-                }}
+                {...listFilterSelectProps}
+                label={t.testimonials.filterType}
+                value={draftType}
+                onChange={(value) => setDraftType(types.find((type) => type === value) ?? "")}
                 data={[
                   { value: "", label: t.testimonials.allTypes },
-                  ...(Object.keys(t.testimonials.types) as TestimonialType[]).map((value) => ({
-                    value,
-                    label: t.testimonials.types[value],
-                  })),
+                  ...types.map((value) => ({ value, label: t.testimonials.types[value] })),
                 ]}
               />
-            </FormField>
-          </div>
+            </>
+          ),
+        }}
+        refresh={{
+          label: t.common.refreshList,
+          onRefresh: reload,
+          loading: loading && items !== null,
+          disabled: initialLoading,
+        }}
+        primaryAction={
+          <Button
+            component={AdminNavigationLink}
+            href="/testimonials/new"
+            leftSection={<IconPlus size={16} aria-hidden />}
+          >
+            {t.testimonials.create}
+          </Button>
         }
-        hasFilters={Boolean(query || search || status || type)}
-        onClear={clearFilters}
-        onQueryChange={changeQuery}
-        onSubmit={submit}
-        placeholder={t.testimonials.searchPlaceholder}
-        query={query}
-        resultCount={meta?.total}
-        resultCountLabel={t.common.resultCount}
-        resultCountSingularLabel={t.common.resultCountSingular}
-        searchLabel={t.testimonials.searchLabel}
-        searchSubmitLabel={loading ? t.testimonials.searching : t.testimonials.search}
       />
-
-      <ListState
-        empty={t.testimonials.empty}
-        error={error}
-        hasData={items !== null}
-        isEmpty={items?.length === 0}
-        loading={loading}
-        loadingLabel={t.testimonials.loading}
-        onRetry={reload}
-        retryLabel={t.common.retry}
-      />
-
-      {items && items.length > 0 && (
-        <Table.ScrollContainer type="native" minWidth={0} className="table-wrap admin-list-wrap">
-          <Table role="table" className="admin-list-table testimonial-list-table">
-            <Table.Thead role="rowgroup">
-              <Table.Tr role="row">
-                <Table.Th role="columnheader">{t.testimonials.testimonial}</Table.Th>
-                <Table.Th role="columnheader">{t.testimonials.typeLabel}</Table.Th>
-                <Table.Th role="columnheader">{t.testimonials.statusLabel}</Table.Th>
-                <Table.Th role="columnheader">{t.testimonials.featured}</Table.Th>
-                <Table.Th role="columnheader">{t.testimonials.updatedAt}</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody role="rowgroup">
-              {items.map((item) => (
-                <Table.Tr role="row" key={item.id}>
-                  <Table.Td role="cell" data-label={t.testimonials.testimonial}>
-                    <div className="testimonial-list-identity">
-                      {item.image ? (
-                        <Image
-                          alt=""
-                          className="testimonial-thumbnail"
-                          height={56}
-                          src={mediaUrlForWidth(item.image, 112)}
-                          unoptimized
-                          width={56}
-                        />
-                      ) : (
-                        <span aria-hidden="true" className="testimonial-thumbnail placeholder">
-                          {item.display_name.slice(0, 1).toUpperCase()}
-                        </span>
-                      )}
-                      <DataListRecordLink
-                        component={Link}
-                        aria-label={`${t.testimonials.view}: ${item.display_name}`}
-                        href={`/testimonials/${item.id}`}
-                      >
-                        {item.display_name}
-                      </DataListRecordLink>
-                    </div>
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.testimonials.typeLabel}>
-                    {t.testimonials.types[item.type]}
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.testimonials.statusLabel}>
-                    <Status
-                      domain="testimonial"
-                      status={item.status}
-                      label={t.testimonials.statuses[item.status]}
-                    />
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.testimonials.featured}>
-                    {item.featured ? t.testimonials.featured : t.testimonials.notFeatured}
-                  </Table.Td>
-                  <Table.Td role="cell" data-label={t.testimonials.updatedAt}>
-                    {formatAdminDateTime(item.updated_at)}
-                    <small className="table-secondary">
-                      {item.published_at
-                        ? `${t.testimonials.publishedAt}: ${formatAdminDateTime(item.published_at)}`
-                        : t.testimonials.notPublished}
-                    </small>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
-      )}
-
-      {meta && (
-        <Pagination
-          disabled={loading}
-          nextLabel={t.common.next}
-          onPage={setPage}
-          page={meta.page}
-          pageSize={meta.page_size}
-          previousLabel={t.common.previous}
-          summary={t.common.pagination}
-          total={meta.total}
-        />
-      )}
-    </section>
+      <DataListPaper>
+        {Boolean(items?.length) && table}
+        <Box p={error && !loading ? "md" : undefined}>
+          <ListState
+            embedded
+            empty={t.testimonials.empty}
+            noResults={search || status || type ? t.testimonials.empty : undefined}
+            error={error}
+            hasData={items !== null}
+            isEmpty={items?.length === 0}
+            loading={loading}
+            loadingLabel={t.testimonials.loading}
+            loadingPlaceholder={table}
+            onRetry={reload}
+            retryLabel={t.common.retry}
+          />
+        </Box>
+        {meta && (
+          <>
+            <Divider />
+            <Box component="footer" px="md" py="sm">
+              <Pagination
+                disabled={loading}
+                nextLabel={t.common.next}
+                onPage={setPage}
+                page={meta.page}
+                pageSize={meta.page_size}
+                previousLabel={t.common.previous}
+                summary={t.common.pagination}
+                total={meta.total}
+                resultCountLabel={t.common.resultCount}
+                resultCountSingularLabel={t.common.resultCountSingular}
+              />
+            </Box>
+          </>
+        )}
+      </DataListPaper>
+    </Stack>
   );
 }

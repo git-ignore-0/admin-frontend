@@ -17,10 +17,27 @@ import {
 
 const navigation = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: navigation.replace, push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => "/csa-coupons",
-}));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  function navigate(href: string) {
+    window.history.pushState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+  return {
+    useRouter: () => ({ replace: navigation.replace, push: navigate, refresh: vi.fn() }),
+    usePathname: () => "/csa-coupons",
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (listener) => {
+            window.addEventListener("popstate", listener);
+            return () => window.removeEventListener("popstate", listener);
+          },
+          () => window.location.search,
+        ),
+      ),
+  };
+});
 
 const packageId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
 const priceOptionId = "a0c0313a-85df-4c29-930a-f19a05f3d8c4";
@@ -82,6 +99,7 @@ function chooseCouponDateTime(label: string, value: string) {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/csa-coupons");
 });
 
 describe("CSA coupon administration", () => {
@@ -102,7 +120,7 @@ describe("CSA coupon administration", () => {
     );
     const loadingWidth = loadingScroll?.style.getPropertyValue("--table-min-width");
     expect(loadingWidth).toBe("calc(52.5rem * var(--mantine-scale))");
-    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(7);
+    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(6);
     expect(loadingScroll?.querySelector("a, button, input, [tabindex]")).toBeNull();
     expect(screen.queryByRole("table", { name: "Vouchers" })).toBeNull();
     expect(await screen.findByText(coupon.code)).toBeVisible();
@@ -112,15 +130,26 @@ describe("CSA coupon administration", () => {
     expect(scroll).toContainElement(table);
     expect(scroll.style.getPropertyValue("--table-min-width")).toBe(loadingWidth);
     expect(scroll.closest("[data-list-paper]")).toBe(loadingList);
-    expect(within(table).getAllByRole("columnheader")).toHaveLength(7);
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(6);
     const footer = scroll.closest("[data-list-paper]")?.querySelector("footer") ?? null;
     expect(footer).toHaveTextContent("1 result");
     expect(scroll).not.toContainElement(footer);
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
-    expect(screen.getByLabelText("Filter status")).toHaveClass("mantine-Input-input");
-    expect(screen.getByRole("link", { name: "Edit" })).toHaveClass("mantine-Button-root");
+    expect(screen.getByRole("combobox", { name: "Filter status" })).toHaveClass(
+      "mantine-Input-input",
+    );
+    expect(screen.getByRole("link", { name: coupon.code })).toHaveAttribute(
+      "href",
+      `/csa-coupons/${coupon.id}`,
+    );
+    expect(screen.getByRole("link", { name: "Create coupon" })).toHaveAttribute(
+      "href",
+      "/csa-coupons/new",
+    );
     expect(screen.getByText("01/09/2026 – 30/09/2026")).toBeVisible();
-    selectOption(screen.getByLabelText("Filter status"), "inactive");
+    selectOption(screen.getByRole("combobox", { name: "Filter status" }), "inactive");
+    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() =>
       expect(vi.mocked(apiEnvelope).mock.lastCall?.[0]).toContain("status=inactive"),
     );
@@ -134,9 +163,9 @@ describe("CSA coupon administration", () => {
   it("renders the basic create form without conditions or preview", async () => {
     mockEditorApi();
     showEditor();
-    expect(await screen.findByRole("heading", { name: "Create discount code" })).toBeVisible();
-    expect(document.querySelectorAll(".csa-coupon-form-row")).toHaveLength(7);
-    expect(document.querySelector("section.csa-coupon-section")).toBeNull();
+    expect(
+      await screen.findByRole("heading", { name: "Create discount code" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Codes are saved in uppercase.")).toBeNull();
     expect(
       screen.queryByText("Changing the discount type clears this value to avoid mixing units."),
@@ -158,7 +187,7 @@ describe("CSA coupon administration", () => {
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByLabelText("Choose CSA packages *")).toBeNull();
     expect(screen.queryByText("Price preview")).toBeNull();
-    expect(document.querySelectorAll("form.csa-coupon-form")).toHaveLength(1);
+    expect(document.querySelectorAll("form")).toHaveLength(1);
     expect(screen.queryByText("CSA conditions")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Voucher preview" })).toBeNull();
     expect(api).not.toHaveBeenCalled();
@@ -220,7 +249,7 @@ describe("CSA coupon administration", () => {
     selectOption(type, "fixed");
     const value = screen.getByLabelText<HTMLInputElement>("Discount value *");
     expect(value).toHaveValue("");
-    expect(value.closest(".csa-coupon-number-wrap")).toHaveTextContent("₫");
+    expect(value.closest(".mantine-TextInput-root")).toHaveTextContent("₫");
     expect(screen.queryByLabelText("Maximum discount")).toBeNull();
     fireEvent.focus(value);
     fireEvent.change(value, { target: { value: "1000000" } });
@@ -346,7 +375,7 @@ describe("CSA coupon administration", () => {
     showEditor();
     await screen.findByLabelText("Coupon code *");
     fireEvent.change(screen.getByLabelText("Coupon code *"), { target: { value: "  autumn  " } });
-    selectOption(screen.getByLabelText("Discount type *"), "fixed");
+    selectOption(screen.getByRole("combobox", { name: "Discount type *" }), "fixed");
     const value = screen.getByLabelText("Discount value *");
     fireEvent.change(value, { target: { value: "1000000" } });
     fireEvent.change(screen.getByLabelText("Minimum order amount"), {

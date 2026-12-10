@@ -12,10 +12,7 @@ export default async function Page() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading
-        title={t.paymentSettings.title}
-        description={t.page.membershipPaymentSettingsDescription}
-      />
+      <PageHeading title={t.paymentSettings.title} visuallyHiddenTitle />
       <MembershipPaymentSettingsForm />
     </>
   );

@@ -25,10 +25,27 @@ import { usePaginatedList } from "@/lib/use-paginated-list";
 const navigation = vi.hoisted(() => ({ replace: vi.fn() }));
 
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/testimonials",
-  useRouter: () => ({ replace: navigation.replace, refresh: vi.fn() }),
-}));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  function navigate(href: string) {
+    window.history.pushState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+  return {
+    usePathname: () => "/testimonials",
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (listener) => {
+            window.addEventListener("popstate", listener);
+            return () => window.removeEventListener("popstate", listener);
+          },
+          () => window.location.search,
+        ),
+      ),
+    useRouter: () => ({ push: navigate, replace: navigation.replace, refresh: vi.fn() }),
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -93,11 +110,15 @@ function deferred<T>() {
 }
 
 describe("testimonial list", () => {
-  it("supports loading, search, both filters, pagination, and mobile-safe table markup", async () => {
-    vi.mocked(apiEnvelope).mockResolvedValue({
+  it("supports draft filters, search, URL pagination, and the shared data list", async () => {
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => ({
       data: [sampleTestimonial()],
-      meta: { page: 1, page_size: 20, total: 21 },
-    });
+      meta: {
+        page: Number(new URL(String(path), "https://admin.test").searchParams.get("page")),
+        page_size: 20,
+        total: 21,
+      },
+    }));
 
     render(
       <Providers>
@@ -108,24 +129,30 @@ describe("testimonial list", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Đang tải testimonials");
     expect(await screen.findByText("Nguyễn Văn An")).toBeInTheDocument();
     const table = screen.getByRole("table");
-    expect(table).toHaveClass("admin-list-table", "testimonial-list-table");
+    expect(table.closest("[data-list-paper]")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Testimonials" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("link", { name: "Tạo testimonial" })).toHaveAttribute(
+      "href",
+      "/testimonials/new",
+    );
     expect(screen.getByRole("link", { name: /Xem chi tiết: Nguyễn Văn An/ })).toHaveAttribute(
       "href",
       "/testimonials/11111111-1111-4111-8111-111111111111",
     );
-    expect(screen.getAllByRole("cell")[0]).toHaveAttribute("data-label", "Testimonial");
-
-    const statusFilter = screen.getByLabelText("Lọc trạng thái");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    const statusFilter = screen.getByRole("combobox", { name: "Lọc trạng thái" });
     await waitFor(() => expect(statusFilter).toBeEnabled());
     selectOption(statusFilter, "published");
-    await waitFor(() => expect(vi.mocked(apiEnvelope)).toHaveBeenCalledTimes(2));
-
-    const typeFilter = screen.getByLabelText("Lọc loại");
+    const typeFilter = screen.getByRole("combobox", { name: "Lọc loại" });
     await waitFor(() => expect(typeFilter).toBeEnabled());
     selectOption(typeFilter, "farmer");
-    await waitFor(() => expect(vi.mocked(apiEnvelope)).toHaveBeenCalledTimes(3));
+    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
+    expect(window.location.search).toContain("status=published");
+    expect(window.location.search).toContain("type=farmer");
 
-    const searchInput = screen.getByLabelText("Tìm testimonial");
+    const searchInput = screen.getByRole("searchbox", { name: "Tìm testimonial" });
     await waitFor(() => expect(searchInput).toBeEnabled());
     fireEvent.change(searchInput, {
       target: { value: "Đồng Nai" },
@@ -145,6 +172,84 @@ describe("testimonial list", () => {
     await waitFor(() => expect(nextPage).toBeEnabled());
     fireEvent.click(nextPage);
     await waitFor(() => expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("page=2"));
+    expect(window.location.search).toContain("page=2");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("table").closest("[data-list-paper]")?.querySelector("footer"),
+      ).not.toBeNull(),
+    );
+  });
+
+  it("restores the applied query from the URL and discards dismissed filter drafts", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/testimonials?search=An&status=published&type=farmer&page=2",
+    );
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => ({
+      data: [sampleTestimonial()],
+      meta: {
+        page: Number(new URL(String(path), "https://admin.test").searchParams.get("page")),
+        page_size: 20,
+        total: 21,
+      },
+    }));
+    render(
+      <Providers>
+        <TestimonialList />
+      </Providers>,
+    );
+    expect(await screen.findByText("Nguyễn Văn An")).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Tìm testimonial" })).toHaveValue("An");
+    expect(apiEnvelope).toHaveBeenLastCalledWith(
+      expect.stringContaining("page=2&page_size=20&search=An&status=published&type=farmer"),
+      { signal: expect.any(AbortSignal) },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+    selectOption(screen.getByRole("combobox", { name: "Lọc trạng thái" }), "hidden");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Áp dụng" }), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+    expect(screen.getByRole("combobox", { name: "Lọc trạng thái" })).toHaveValue("Đã xuất bản");
+    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Áp dụng" }), { key: "Escape" });
+
+    act(() => {
+      window.history.replaceState(null, "", "/testimonials?search=Binh&status=draft");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("searchbox", { name: "Tìm testimonial" })).toHaveValue("Binh");
+    expect(apiEnvelope).toHaveBeenLastCalledWith(
+      expect.stringContaining("page=1&page_size=20&search=Binh&status=draft&type="),
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it("clears only the filters and refreshes the current search", async () => {
+    window.history.replaceState(null, "", "/testimonials?search=An&status=published&type=farmer");
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [sampleTestimonial()],
+      meta: { page: 1, page_size: 20, total: 1 },
+    });
+    render(
+      <Providers>
+        <TestimonialList />
+      </Providers>,
+    );
+    expect(await screen.findByText("Nguyễn Văn An")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Xóa bộ lọc" }));
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
+    expect(window.location.search).toBe("?search=An");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Áp dụng" }), { key: "Escape" });
+    const refresh = screen.getByRole("button", { name: adminDictionaries.vi.common.refreshList });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    fireEvent.click(refresh);
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(3));
+    expect(apiEnvelope).toHaveBeenLastCalledWith(
+      expect.stringContaining("search=An&status=&type="),
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it("shows an error and retries through the common list framework", async () => {

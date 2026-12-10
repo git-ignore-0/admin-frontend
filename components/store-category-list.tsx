@@ -1,16 +1,20 @@
 "use client";
-import { Box, Button, Divider, Stack, Table, Text } from "@mantine/core";
+import { Box, Button, Divider, Stack, Table } from "@mantine/core";
 import { FormSelect, Status } from "@/components/nfv-controls";
 
-import Link from "next/link";
+import { IconPlus } from "@tabler/icons-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { openRecordFromRow } from "@/components/record-row-navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { adminListHref } from "@/lib/admin-list-navigation";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { ListResultSummary } from "@/components/pagination";
 import { listStoreCategories } from "@/lib/commerce-api";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
@@ -20,9 +24,18 @@ import type { StoreCategory } from "@/lib/types";
 export function StoreCategoryList() {
   const { locale, t } = useAdminI18n();
   const copy = t.storeCatalog;
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [active, setActive] = useState("");
+  const router = useRouter();
+  const params = useSearchParams();
+  const search = params.get("search")?.trim() ?? "";
+  const active = ["true", "false"].includes(params.get("is_active") ?? "")
+    ? params.get("is_active")!
+    : "";
+  const [query, setQuery] = useState(search);
+  const [draftActive, setDraftActive] = useState(active);
+  useEffect(() => setQuery(search), [search]);
+  function navigate(patch: Record<string, string>) {
+    router.push(adminListHref("/store-catalog/categories", params, patch), { scroll: false });
+  }
   const [snapshot, setSnapshot] = useState<{ key: string; rows: StoreCategory[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -54,13 +67,13 @@ export function StoreCategoryList() {
   function submit(input: string) {
     const value = input.trim();
     if (value === search) reload();
-    else setSearch(value);
+    else navigate({ search: value });
   }
 
   function clearFilters() {
     setQuery("");
-    setSearch("");
-    setActive("");
+    setDraftActive("");
+    navigate({ search: "", is_active: "" });
   }
 
   const initialLoading = loading && items === null;
@@ -89,18 +102,16 @@ export function StoreCategoryList() {
             <TableSkeletonRows columns={4} height={30} />
           ) : (
             rows.map(({ category, depth }) => (
-              <Table.Tr key={category.id}>
+              <Table.Tr key={category.id} onClick={openRecordFromRow} style={{ cursor: "pointer" }}>
                 <Table.Td>
                   <Stack gap={4} ms={`${Math.min(depth - 1, 2) * 1.25}rem`}>
                     <DataListRecordLink
-                      component={Link}
+                      component={AdminNavigationLink}
                       href={`/store-catalog/categories/${category.id}`}
+                      data-record-link
                     >
                       {categoryName(category, locale)}
                     </DataListRecordLink>
-                    <Text size="sm" c="dimmed">
-                      /{category.slug}
-                    </Text>
                   </Stack>
                 </Table.Td>
                 <Table.Td>{copy.level.replace("{level}", String(depth))}</Table.Td>
@@ -139,21 +150,43 @@ export function StoreCategoryList() {
           onChange: setQuery,
           onSubmit: submit,
           clearLabel: t.common.clearFilters,
-          onClear: clearFilters,
+          onClear: () => {
+            setQuery("");
+            navigate({ search: "" });
+          },
         }}
+        primaryAction={
+          <Button
+            component={AdminNavigationLink}
+            href="/store-catalog/categories/new"
+            leftSection={<IconPlus size={16} aria-hidden />}
+          >
+            {copy.addCategory}
+          </Button>
+        }
         filterPopover={{
           label: t.users.filter,
           activeCount: active ? 1 : 0,
           clearLabel: t.common.clearFilters,
-          clearDisabled: !filtered && !query,
-          onClear: clearFilters,
+          clearDisabled: !active && !draftActive,
+          onOpen: () => setDraftActive(active),
+          onDismiss: () => setDraftActive(active),
+          onClear: () => {
+            setDraftActive("");
+            navigate({ is_active: "" });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: draftActive === active,
+            onApply: () => navigate({ is_active: draftActive }),
+          },
           children: (
             <FormSelect
               label={copy.status}
               disabled={loading}
-              comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
-              value={active}
-              onChange={(selection) => setActive(selection ?? "")}
+              {...listFilterSelectProps}
+              value={draftActive}
+              onChange={(selection) => setDraftActive(selection ?? "")}
               data={[
                 { value: "", label: copy.all },
                 { value: "true", label: copy.active },

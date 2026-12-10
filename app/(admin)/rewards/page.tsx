@@ -1,6 +1,3 @@
-import { Button } from "@mantine/core";
-import Link from "next/link";
-
 import { PageHeading } from "@/components/page-heading";
 import { RewardList } from "@/components/reward-list";
 import { adminDictionaries } from "@/lib/admin-i18n";
@@ -15,15 +12,7 @@ export default async function RewardsPage() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading
-        action={
-          <Button component={Link} href="/rewards/new">
-            {t.rewards.create}
-          </Button>
-        }
-        description={t.page.rewardsDescription}
-        title={t.common.rewards}
-      />
+      <PageHeading title={t.common.rewards} visuallyHiddenTitle />
       <RewardList />
     </>
   );

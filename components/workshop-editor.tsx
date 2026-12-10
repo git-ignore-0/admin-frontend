@@ -1,13 +1,20 @@
 "use client";
 
-import { Alert, Button, Stack, Tabs, Text } from "@mantine/core";
+import { Button, Group, SimpleGrid, Stack, Tabs, Text } from "@mantine/core";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { LazyRichTextEditor } from "@/components/lazy-rich-text-editor";
-import { DataState, FormInput, FormTextarea, Status } from "@/components/nfv-controls";
+import {
+  DataState,
+  FormField,
+  FormInput,
+  FormTextarea,
+  Section,
+  Status,
+} from "@/components/nfv-controls";
 import { useToast } from "@/components/toast-provider";
 import { requireResponseEntity } from "@/lib/api-response";
 import { api } from "@/lib/client-api";
@@ -111,7 +118,7 @@ export function WorkshopEditor({ workshopId }: { workshopId?: string }) {
   const removalAction = data.has_published_revision ? "archive" : "delete";
   const translationStates = workshopLocales.map((locale) => {
     const item = data.translations.find((entry) => entry.locale === locale);
-    return { locale, added: Boolean(item), state: item ? completeness(item) : "empty" } as const;
+    return { locale, state: item ? completeness(item) : "empty" } as const;
   });
   const readyLanguages = translationStates
     .filter(({ state }) => state === "ready")
@@ -293,60 +300,46 @@ export function WorkshopEditor({ workshopId }: { workshopId?: string }) {
   }
 
   if (loading) return <DataState kind="loading" title={t.editor.loading} />;
-  if (loadError) return <Alert color="red">{loadError}</Alert>;
+  if (loadError) return <DataState kind="error" title={loadError} />;
 
   return (
-    <>
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <p className="eyebrow editor-step">{t.editor.step1}</p>
-            <h2>{t.editor.localizedContent}</h2>
-          </div>
-          {data.has_published_revision && (
-            <Status domain="publication" status="published" label={t.editor.publicBadge} />
-          )}
-        </div>
-
-        <div className="workshop-language-picker">
-          <p className="label">{t.editor.contentLanguage}</p>
-          <Tabs
-            value={activeLocale}
-            onChange={(locale) => {
-              if (locale) selectLocale(locale as Locale);
-            }}
-            keepMounted={false}
-          >
-            <Tabs.List aria-label={t.editor.contentLanguage}>
-              {translationStates.map(({ locale, added, state }) => {
-                const stateLabel =
-                  state === "ready"
-                    ? t.editor.ready
-                    : state === "partial"
-                      ? t.editor.partial
-                      : t.editor.empty;
-                return (
-                  <Tabs.Tab value={locale} key={locale}>
-                    <span className="locale-code" aria-hidden="true">
-                      {locale.toUpperCase()}
-                    </span>
-                    <span className="locale-copy">
-                      <strong>{localeNames[locale]}</strong>
-                      <small className={`locale-status ${state}`}>{stateLabel}</small>
-                    </span>
-                    {locale === "en" && !added && (
-                      <span className="locale-add" aria-hidden="true">
-                        +
-                      </span>
-                    )}
-                  </Tabs.Tab>
-                );
-              })}
-            </Tabs.List>
-
-            <Tabs.Panel value={activeLocale} className="form-grid">
-              <div className="field full">
-                <label htmlFor={`workshop-title-${activeLocale}`}>{t.editor.title}</label>
+    <Stack gap="md" miw={0}>
+      <Section
+        title={copy.localizedContent}
+        actions={
+          data.has_published_revision && (
+            <Status domain="publication" status="published" label={copy.publicBadge} />
+          )
+        }
+      >
+        <Tabs
+          value={activeLocale}
+          onChange={(locale) => {
+            if (locale) selectLocale(locale as Locale);
+          }}
+          keepMounted={false}
+        >
+          <Tabs.List aria-label={copy.contentLanguage}>
+            {translationStates.map(({ locale, state }) => {
+              const stateLabel =
+                state === "ready" ? copy.ready : state === "partial" ? copy.partial : copy.empty;
+              return (
+                <Tabs.Tab value={locale} key={locale}>
+                  <Group gap="xs" wrap="nowrap">
+                    <span>{localeNames[locale]}</span>
+                    <Status
+                      domain="completion"
+                      status={state === "ready" ? "complete" : state}
+                      label={stateLabel}
+                    />
+                  </Group>
+                </Tabs.Tab>
+              );
+            })}
+          </Tabs.List>
+          <Tabs.Panel value={activeLocale} pt="md">
+            <Stack gap="md">
+              <FormField label={copy.title}>
                 <FormInput
                   id={`workshop-title-${activeLocale}`}
                   type="text"
@@ -354,65 +347,60 @@ export function WorkshopEditor({ workshopId }: { workshopId?: string }) {
                   value={translation.title}
                   onChange={(event) => updateTranslation({ title: event.target.value })}
                 />
-              </div>
-              <div className="field full">
-                <label htmlFor={`workshop-summary-${activeLocale}`}>{t.editor.summary}</label>
+              </FormField>
+              <FormField label={copy.summary}>
                 <FormTextarea
                   id={`workshop-summary-${activeLocale}`}
                   maxLength={800}
                   value={translation.summary}
                   onChange={(event) => updateTranslation({ summary: event.target.value })}
                 />
-              </div>
-              <div className="field full">
-                <label>{t.editor.body}</label>
+              </FormField>
+              <Stack gap="xs">
+                <Text size="sm" fw={500}>
+                  {copy.body}
+                </Text>
                 <LazyRichTextEditor
                   value={translation.body}
                   imageAlt={translation.title}
                   onChange={(body) => updateTranslation({ body })}
                 />
-              </div>
-            </Tabs.Panel>
-          </Tabs>
-        </div>
-      </section>
-
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <p className="eyebrow editor-step">{t.editor.step2}</p>
-            <h2>{t.editor.scheduleAndRegistration}</h2>
-          </div>
-        </div>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="workshop-start">{t.editor.start}</label>
-            <FormInput
-              id="workshop-start"
-              type="datetime-local"
-              required
-              value={formatZonedDateTimeInput(data.start_at, data.event_timezone)}
-              onChange={(event) =>
-                update({
-                  start_at: zonedDateTimeInputToIso(event.target.value, data.event_timezone),
-                })
-              }
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="workshop-end">{t.editor.end}</label>
-            <FormInput
-              id="workshop-end"
-              type="datetime-local"
-              required
-              value={formatZonedDateTimeInput(data.end_at, data.event_timezone)}
-              onChange={(event) =>
-                update({ end_at: zonedDateTimeInputToIso(event.target.value, data.event_timezone) })
-              }
-            />
-          </div>
-          <div className="field full">
-            <label htmlFor="workshop-registration-url">{t.editor.registrationUrl}</label>
+              </Stack>
+            </Stack>
+          </Tabs.Panel>
+        </Tabs>
+      </Section>
+      <Section title={copy.scheduleAndRegistration}>
+        <Stack gap="md">
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+            <FormField label={copy.start}>
+              <FormInput
+                id="workshop-start"
+                type="datetime-local"
+                required
+                value={formatZonedDateTimeInput(data.start_at, data.event_timezone)}
+                onChange={(event) =>
+                  update({
+                    start_at: zonedDateTimeInputToIso(event.target.value, data.event_timezone),
+                  })
+                }
+              />
+            </FormField>
+            <FormField label={copy.end}>
+              <FormInput
+                id="workshop-end"
+                type="datetime-local"
+                required
+                value={formatZonedDateTimeInput(data.end_at, data.event_timezone)}
+                onChange={(event) =>
+                  update({
+                    end_at: zonedDateTimeInputToIso(event.target.value, data.event_timezone),
+                  })
+                }
+              />
+            </FormField>
+          </SimpleGrid>
+          <FormField label={copy.registrationUrl}>
             <FormInput
               id="workshop-registration-url"
               type="url"
@@ -422,51 +410,56 @@ export function WorkshopEditor({ workshopId }: { workshopId?: string }) {
               value={data.registration_url}
               onChange={(event) => update({ registration_url: event.target.value })}
             />
-          </div>
-        </div>
-      </section>
-
-      <div className="form-actions">
-        {workshopId && (
+          </FormField>
+        </Stack>
+      </Section>
+      <Group justify="space-between" gap="sm">
+        <Group gap="sm">
+          {workshopId && (
+            <Button
+              type="button"
+              color="danger"
+              variant="light"
+              disabled={busy}
+              onClick={(event) => openDialog(removalAction, event.currentTarget)}
+            >
+              {confirmationCopy[removalAction].label}
+            </Button>
+          )}
+          {data.has_published_revision && (
+            <Button
+              type="button"
+              color="danger"
+              variant="light"
+              disabled={busy}
+              onClick={(event) => openDialog("unpublish", event.currentTarget)}
+            >
+              {copy.unpublish}
+            </Button>
+          )}
+        </Group>
+        <Group gap="sm" ml="auto">
           <Button
             type="button"
-            className="destructive-action"
-            color="red"
+            variant="default"
             disabled={busy}
-            onClick={(event) => openDialog(removalAction, event.currentTarget)}
+            loading={pendingAction === "save"}
+            ref={saveButton}
+            onClick={() => void mutate("save")}
           >
-            {confirmationCopy[removalAction].label}
+            {pendingAction === "save" ? copy.saving : copy.saveDraft}
           </Button>
-        )}
-        {data.has_published_revision && (
-          <Button
-            type="button"
-            color="red"
-            disabled={busy}
-            onClick={(event) => openDialog("unpublish", event.currentTarget)}
-          >
-            {copy.unpublish}
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="default"
-          disabled={busy}
-          ref={saveButton}
-          onClick={() => void mutate("save")}
-        >
-          {pendingAction === "save" ? copy.saving : copy.saveDraft}
-        </Button>
-        {workshopId && (
-          <Button
-            type="button"
-            disabled={busy}
-            onClick={(event) => openDialog("publish", event.currentTarget)}
-          >
-            {copy.publish}
-          </Button>
-        )}
-      </div>
+          {workshopId && (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={(event) => openDialog("publish", event.currentTarget)}
+            >
+              {copy.publish}
+            </Button>
+          )}
+        </Group>
+      </Group>
       {dialog && (
         <ConfirmationDialog
           title={confirmationCopy[dialog].label}
@@ -505,6 +498,6 @@ export function WorkshopEditor({ workshopId }: { workshopId?: string }) {
           )}
         </ConfirmationDialog>
       )}
-    </>
+    </Stack>
   );
 }

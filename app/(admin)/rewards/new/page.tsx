@@ -1,4 +1,4 @@
-import { DetailPageHeading } from "@/components/detail-page-heading";
+import { PageHeading } from "@/components/page-heading";
 import { RewardEditor } from "@/components/reward-editor";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { getAdminLocale } from "@/lib/admin-locale";
@@ -12,12 +12,7 @@ export default async function NewRewardPage() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <DetailPageHeading
-        backHref="/rewards"
-        backLabel={t.common.rewards}
-        description={t.rewards.newDescription}
-        title={t.rewards.newTitle}
-      />
+      <PageHeading title={t.rewards.newTitle} visuallyHiddenTitle />
       <RewardEditor />
     </>
   );

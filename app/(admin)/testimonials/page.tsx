@@ -1,6 +1,3 @@
-import { Button } from "@mantine/core";
-import Link from "next/link";
-
 import { PageHeading } from "@/components/page-heading";
 import { TestimonialList } from "@/components/testimonial-list";
 import { adminDictionaries } from "@/lib/admin-i18n";
@@ -15,15 +12,7 @@ export default async function TestimonialsPage() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading
-        action={
-          <Button component={Link} href="/testimonials/new">
-            {t.testimonials.create}
-          </Button>
-        }
-        description={t.page.testimonialsDescription}
-        title={t.common.testimonials}
-      />
+      <PageHeading title={t.common.testimonials} visuallyHiddenTitle />
       <TestimonialList />
     </>
   );
