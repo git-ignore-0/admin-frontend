@@ -1125,7 +1125,9 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
                           </Text>
                           {item.expired_reason === "request_expiry_elapsed"
                             ? copy.expiryElapsed
-                            : item.expired_reason}
+                            : item.expired_reason === "customer_cancelled"
+                              ? copy.customerCancelled
+                              : item.expired_reason}
                         </Text>
                       )}
                     </Group>

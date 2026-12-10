@@ -1183,6 +1183,21 @@ describe("CSA purchase request admin", () => {
     ).toBe(false);
   });
 
+  it("explains a request the customer cancelled", async () => {
+    const cancelled: CSAPurchaseRequest = {
+      ...request,
+      status: "expired",
+      expired_at: "2026-09-18T03:00:00Z",
+      expired_reason: "customer_cancelled",
+      payment_confirmed_at: null,
+    };
+    mockDetailApi(cancelled);
+    renderWithProviders(<CSAPurchaseRequestDetail requestId={cancelled.id} />);
+
+    expect(await screen.findByText("Khách hàng đã hủy yêu cầu.")).toBeVisible();
+    expect(screen.queryByText("customer_cancelled")).not.toBeInTheDocument();
+  });
+
   it("localizes an expiry race and reloads the terminal request", async () => {
     const expiredRequest: CSAPurchaseRequest = {
       ...request,
