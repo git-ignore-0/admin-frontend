@@ -9,7 +9,7 @@ import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { SelectionDialog } from "@/components/selection-dialog";
 import { FarmProductLinkRecovery } from "@/components/farm-product-link-recovery";
 import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ProductPickerToolbar } from "@/components/product-picker-toolbar";
 import { ProductIdentity } from "@/components/product-identity";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
@@ -385,16 +385,13 @@ export function FarmProductPicker({
               </Button>
             </Box>
           ) : (
-            <ListToolbar
+            <ProductPickerToolbar
               busy={locked}
-              growSearch
               search={{
-                label: c.productSearch,
-                placeholder: c.productPlaceholder,
                 value: draft,
+                appliedValue: search,
                 onChange: setDraft,
                 onSubmit: applySearch,
-                submitLabel: c.searchButton,
               }}
               filterPopover={{
                 label: t.users.filter,
@@ -432,11 +429,8 @@ export function FarmProductPicker({
                   />
                 ),
               }}
-              refresh={{
-                label: c.refreshAvailable,
-                onRefresh: refetch,
-                loading: query.isFetching && Boolean(data),
-              }}
+              onRefresh={refetch}
+              refreshing={query.isFetching && Boolean(data)}
             />
           )
         ) : undefined

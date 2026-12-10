@@ -1,5 +1,6 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
 import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
+import { productPickerCopy } from "@/lib/product-picker-copy";
 import type { FarmSupplyShortfall } from "@/lib/types";
 
 const copy = {
@@ -124,7 +125,6 @@ const copy = {
     searchLinked: "Tìm sản phẩm theo tên hoặc SKU",
     productColumn: "Sản phẩm",
     noLinkedMatch: "Không tìm thấy sản phẩm đã gắn.",
-    refreshAvailable: "Làm mới",
     availableProductsEmpty: "Không có sản phẩm để thêm.",
     selectedProducts: "Đã chọn {count} sản phẩm",
     selectedOneProduct: "Đã chọn 1 sản phẩm",
@@ -151,8 +151,7 @@ const copy = {
       "Mã giao dịch đã gắn với nội dung khác. Kiểm tra lại dữ liệu trước khi tiếp tục.",
     acknowledgeLinkConflict: "Đã kiểm tra, tiếp tục",
     noCatalogMatch: "Không có sản phẩm phù hợp.",
-    productSearch: "Tìm kiếm theo tên hoặc mã sản phẩm",
-    productPlaceholder: "Tên hoặc mã sản phẩm",
+    productPlaceholder: productPickerCopy.vi.placeholder,
     addProduct: "Thêm sản phẩm",
     linkedEmpty: "Trang trại chưa có sản phẩm nào.",
     removeLink: "Gỡ sản phẩm",
@@ -350,7 +349,6 @@ const copy = {
     searchLinked: "Search products by name or SKU",
     productColumn: "Product",
     noLinkedMatch: "No linked product matches your search.",
-    refreshAvailable: "Refresh",
     availableProductsEmpty: "There are no products to add.",
     selectedProducts: "{count} products selected",
     selectedOneProduct: "1 product selected",
@@ -377,8 +375,7 @@ const copy = {
       "This key belongs to a different request. Review the latest data before continuing.",
     acknowledgeLinkConflict: "Reviewed, continue",
     noCatalogMatch: "No matching product.",
-    productSearch: "Search by product name or code",
-    productPlaceholder: "Name or product code",
+    productPlaceholder: productPickerCopy.en.placeholder,
     addProduct: "Add products",
     linkedEmpty: "This farm has no products yet.",
     removeLink: "Remove product",

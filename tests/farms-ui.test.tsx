@@ -2440,6 +2440,37 @@ it("keeps chosen products and removed revisions when the category hides them", a
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
+it("clears only picker search while preserving the category and selected products", async () => {
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = await openAdd();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Rau muống/ }));
+  selectOption(await openProductCategoryFilter(), greensCategoryId);
+  fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+  const input = dialog.getByRole("searchbox");
+  fireEvent.change(input, { target: { value: "rau" } });
+  fireEvent.submit(input.closest("form")!);
+  await waitFor(() =>
+    expect(mocks.available).toHaveBeenLastCalledWith(
+      farm.id,
+      { page: 1, search: "rau", category_id: greensCategoryId },
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.change(input, { target: { value: "draft" } });
+  expect(dialog.getByText("Tìm kiếm đang áp dụng: rau")).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "Xóa tìm kiếm" }));
+  await waitFor(() =>
+    expect(mocks.available).toHaveBeenLastCalledWith(
+      farm.id,
+      { page: 1, search: "", category_id: greensCategoryId },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(input).toHaveValue("");
+  expect(input).toHaveFocus();
+  expect(dialog.getByRole("button", { name: "Đã chọn 1 sản phẩm" })).toBeVisible();
+});
+
 it("resets category changes to page one and clears only the category while preserving search", async () => {
   mocks.available.mockImplementation((_id, { page, category_id }) =>
     Promise.resolve({

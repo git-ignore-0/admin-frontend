@@ -53,6 +53,54 @@ beforeEach(() => {
   vi.mocked(listStoreCategories).mockResolvedValue([]);
 });
 
+it("refreshes the applied catalog while preserving page, status, selection and the search draft", async () => {
+  const list = vi.mocked(listStoreProducts);
+  list.mockResolvedValue({ data: [active], meta: { page: 1, page_size: 1, total: 2 } });
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="preparing"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
+  const input = screen.getByRole("searchbox");
+  expect(input).toHaveAttribute("placeholder", "Name or product code");
+  fireEvent.change(input, { target: { value: "basil" } });
+  fireEvent.submit(input.closest("form")!);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith(
+      { page: 2, search: "basil", order_kind: "historical", status: "active" },
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.change(input, { target: { value: "unsent draft" } });
+  expect(screen.getByText("Applied search: basil")).toBeVisible();
+  const calls = list.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(calls + 1));
+  expect(list).toHaveBeenLastCalledWith(
+    { page: 2, search: "basil", order_kind: "historical", status: "active" },
+    expect.any(AbortSignal),
+  );
+  expect(input).toHaveValue("unsent draft");
+  expect(screen.getByRole("checkbox", { name: /Select Basil/ })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  await waitFor(() =>
+    expect(list).toHaveBeenLastCalledWith(
+      { page: 1, search: "", order_kind: "historical", status: "active" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(input).toHaveValue("");
+  expect(screen.getByRole("button", { name: "1 selected" })).toBeVisible();
+});
+
 it("shows catalog thumbnails beside the product identity in browse and selection review", async () => {
   const imageProduct = {
     ...active,
@@ -172,7 +220,7 @@ it("keeps selections across delivered-order pages and searches", async () => {
     expect.any(AbortSignal),
   );
 
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search name, SKU, or slug" }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search by product name or code" }), {
     target: { value: "Carrot" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -347,6 +395,8 @@ it("discards a late verification after the modal closes", async () => {
   fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
   fireEvent.click(screen.getByRole("button", { name: "Add products" }));
   const signal = list.mock.calls[1]?.[1];
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
   view.rerender(<StoreOrderProductPicker {...props} opened={false} />);
   expect(signal?.aborted).toBe(true);
   await act(async () => finish());

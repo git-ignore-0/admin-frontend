@@ -14,7 +14,8 @@ import {
 } from "@/components/admin-query-provider";
 import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { ProductIdentity } from "@/components/product-identity";
-import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { ProductPickerToolbar } from "@/components/product-picker-toolbar";
+import { listFilterSelectProps } from "@/components/list-toolbar";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { SelectionDialog } from "@/components/selection-dialog";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
@@ -170,12 +171,14 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
     }
   }, [checking, denied, reviewing, unavailable]);
 
+  const refetch = () => query.refetch({ cancelRefetch: false }).then(() => undefined);
+
   function applySearch(value: string) {
     const normalized = value.trim();
     setInput(normalized);
     setSearch(normalized);
     setPage(1);
-    if (page === 1 && search === normalized) void query.refetch({ cancelRefetch: false });
+    if (page === 1 && search === normalized) void refetch();
   }
 
   function applyFilter(change: { category: string; status: typeof productStatus }) {
@@ -382,19 +385,13 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
             </Button>
           </Box>
         ) : (
-          <ListToolbar
+          <ProductPickerToolbar
             busy={checking || denied}
-            growSearch
             search={{
-              label: catalog.searchProduct,
               value: input,
               onChange: (value) => setInput(Array.from(value).slice(0, 200).join("")),
               onSubmit: applySearch,
-              submitLabel: catalog.search,
               appliedValue: search,
-              formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
-              clearLabel: t.common.clearSearch,
-              onClear: () => applySearch(""),
             }}
             filterPopover={{
               label: t.users.filter,
@@ -464,6 +461,8 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
                 </>
               ),
             }}
+            onRefresh={refetch}
+            refreshing={query.isFetching && Boolean(data)}
           />
         )
       }
@@ -488,7 +487,7 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
           loadingPlaceholder: table(true),
           loadingLabel: catalog.loading,
           retryLabel: t.common.retry,
-          onRetry: () => void query.refetch({ cancelRefetch: false }),
+          onRetry: () => void refetch(),
         },
         pagination:
           !reviewing && data && page <= lastPage

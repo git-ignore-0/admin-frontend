@@ -87,3 +87,16 @@ The user confirmed the Farm picker as the standard and requested continuing the 
 - [x] Finish read-only review and the full-suite verification for the final diff: no actionable findings; all 128 test files / 2,980 tests passed.
 
 The typecheck rerun reports the same four existing CSA showcase diagnostics and no errors in the changed files. No new CSS, copy strings, API calls or selection state were introduced for this follow-up. Browser visual acceptance remains with the user.
+
+## Follow-up: Shared product picker toolbar
+
+The user flagged inconsistent Refresh and search controls between the pickers. Give both dialogs the same UI while leaving search normalization, applied state, filters, pagination, selection and requests with their existing callers.
+
+- [x] Observe regression failures for Order's missing placeholder and Farm's missing applied-query feedback.
+- [x] Add `ProductPickerToolbar` with the Farm search label/placeholder, shared submit/clear controls, applied-query feedback and Refresh; delegate every operation to caller handlers.
+- [x] Move common picker text to `product-picker-copy.ts`, remove unused Farm-only keys and reuse the existing placeholder source in other Farm screens.
+- [x] Verify Farm clear preserves category/selection and restores input focus; verify Order refresh preserves applied page/status/search, unsent draft and selection, and clear resets only search/page.
+- [x] Run both picker test files: 161 tests passed, plus changed-file ESLint and diff checks passed. Typecheck still reports only the four existing CSA showcase errors.
+- [x] Complete read-only review: no actionable findings. Full-suite verification, including Refresh disabled during Order verification: all 128 files / 2,982 tests passed.
+
+No backend, dependencies, CSS or selection improvements are part of this follow-up. Leave browser acceptance to the user and leave the new changes uncommitted.
