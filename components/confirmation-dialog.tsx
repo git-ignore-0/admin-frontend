@@ -1,8 +1,8 @@
 "use client";
 
-import { Alert, Button, Group, Modal, Stack, type ModalProps } from "@mantine/core";
-import { ReactNode, RefObject, useCallback, useEffect, useRef } from "react";
-import layout from "./overlay-layout.module.css";
+import { Alert, Button, Stack, type ModalProps } from "@mantine/core";
+import { ReactNode, RefObject, useEffect, useRef } from "react";
+import { DialogFrame } from "@/components/dialog-frame";
 
 type Props = {
   title: string;
@@ -51,63 +51,23 @@ export function ConfirmationDialog({
   formId,
 }: Props) {
   const closeButton = useRef<HTMLButtonElement>(null);
-  const originalFocus = useRef<HTMLElement | null>(
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null),
-  );
-  const restoreFocus = useCallback(() => {
-    const active = document.activeElement as HTMLElement | null;
-    // A consumer can deliberately focus a validation field as it closes. Do not
-    // replace that decision with a generic return target.
-    if (active?.isConnected && active !== document.body) return;
-    for (const target of [
-      returnFocusRef?.current,
-      originalFocus.current,
-      fallbackFocusRef?.current,
-    ]) {
-      if (!target?.isConnected || target === document.body || target.closest("[inert]")) continue;
-      target.focus({ preventScroll: true });
-      if (document.activeElement === target) return;
-    }
-  }, [fallbackFocusRef, returnFocusRef]);
-  useEffect(() => {
-    // Existing consumers mount/unmount rather than toggling `opened`. Resolve refs
-    // after portal removal; Mantine owns the focus trap inside the open dialog.
-    return () => queueMicrotask(restoreFocus);
-  }, [restoreFocus]);
   useEffect(() => {
     if (!confirmLabel && !busy && document.activeElement === document.body)
       closeButton.current?.focus({ preventScroll: true });
   }, [busy, confirmLabel]);
 
   return (
-    <Modal.Root
-      opened
-      onClose={() => {
-        if (!busy) onCancel();
-      }}
-      centered
-      closeOnEscape={!busy && closeOnEscape}
-      closeOnClickOutside={!busy}
-      returnFocus={false}
+    <DialogFrame
+      title={title}
       size={size}
-      classNames={{ content: layout.content, body: layout.body }}
-    >
-      <Modal.Overlay />
-      <Modal.Content aria-busy={busy}>
-        <Modal.Header>
-          <Modal.Title>{title}</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <Stack gap="md">
-            {children}
-            {error && (
-              <Alert color="danger" role="alert">
-                {error}
-              </Alert>
-            )}
-          </Stack>
-        </Modal.Body>
-        <Group component="footer" className={layout.footer} justify="flex-end" gap="xs" p="md">
+      busy={busy}
+      dismissDisabled={busy}
+      onClose={onCancel}
+      closeOnEscape={closeOnEscape}
+      returnFocusRef={returnFocusRef}
+      fallbackFocusRef={fallbackFocusRef}
+      footer={
+        <>
           {footerSummary}
           <Button
             ref={closeButton}
@@ -136,8 +96,17 @@ export function ConfirmationDialog({
               {busy ? busyLabel : confirmLabel}
             </Button>
           )}
-        </Group>
-      </Modal.Content>
-    </Modal.Root>
+        </>
+      }
+    >
+      <Stack gap="md">
+        {children}
+        {error && (
+          <Alert color="danger" role="alert">
+            {error}
+          </Alert>
+        )}
+      </Stack>
+    </DialogFrame>
   );
 }

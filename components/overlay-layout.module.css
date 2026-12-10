@@ -1,4 +1,7 @@
-.content {
+/* Modal content must outrank Mantine's Paper display and native overflow rules,
+   including when a route stylesheet is loaded before the shared Mantine CSS. */
+.content,
+.content[data-modal-content] {
   display: flex;
   flex-direction: column;
   overflow: hidden;

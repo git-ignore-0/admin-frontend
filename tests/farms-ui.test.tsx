@@ -2333,6 +2333,20 @@ async function openProductCategoryFilter() {
   return control;
 }
 
+it("keeps Farm picker summary and actions in the shared footer outside the scrolling body", async () => {
+  view(<FarmProducts farm={farm} />);
+  const dialog = await openAdd();
+  const action = dialog.getByRole("button", { name: "Thêm sản phẩm" });
+  const footer = action.closest("footer");
+  expect(footer).not.toBeNull();
+  expect(footer).toContainElement(dialog.getByText("Đã chọn 0 sản phẩm"));
+  expect(screen.getByRole("dialog").querySelector(".mantine-Modal-body")).not.toContainElement(
+    action,
+  );
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Rau muống/ }));
+  expect(footer).toContainElement(dialog.getByRole("button", { name: "Đã chọn 1 sản phẩm" }));
+});
+
 it("shows product thumbnails in the Farm catalog and selection review without fetching Product details", async () => {
   const primaryImage: MediaAsset = {
     id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",

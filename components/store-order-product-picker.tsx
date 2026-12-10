@@ -3,19 +3,7 @@
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 
-import {
-  Alert,
-  Box,
-  Button,
-  Checkbox,
-  Divider,
-  Group,
-  Modal,
-  Select,
-  Stack,
-  Table,
-  Text,
-} from "@mantine/core";
+import { Alert, Box, Button, Checkbox, Select, Table, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
@@ -24,12 +12,11 @@ import {
   useAdminRecordScope,
   useIsAdminQueryScopeCurrent,
 } from "@/components/admin-query-provider";
-import { DataListPaper } from "@/components/data-list-paper";
-import { ListState } from "@/components/list-state";
 import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
+import { ProductIdentity } from "@/components/product-identity";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
-import { Pagination } from "@/components/pagination";
 import { RecoveryAlert } from "@/components/recovery-alert";
+import { SelectionDialog } from "@/components/selection-dialog";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { storeOrderProductKind, type StoreOrderInitialStatus } from "@/lib/admin-store-order-api";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
@@ -83,30 +70,8 @@ type PickerProps = {
 
 type Selection = { product: StoreProduct; unavailable?: boolean };
 
-export function StoreOrderProductPicker({ opened, status, selected, onClose, onAdd }: PickerProps) {
-  const { locale, t } = useAdminI18n();
-  const [filterOpened, setFilterOpened] = useState(false);
-  return (
-    <Modal
-      opened={opened}
-      onClose={onClose}
-      closeOnEscape={!filterOpened}
-      title={pickerCopy[locale].add}
-      size="xl"
-      closeButtonProps={{ "aria-label": t.common.close }}
-    >
-      {opened && (
-        <ProductSelection
-          key={status}
-          status={status}
-          selected={selected}
-          onFilterOpenedChange={setFilterOpened}
-          onClose={onClose}
-          onAdd={onAdd}
-        />
-      )}
-    </Modal>
-  );
+export function StoreOrderProductPicker({ opened, ...props }: PickerProps) {
+  return opened ? <ProductSelection key={props.status} {...props} /> : null;
 }
 
 /** A discontinued product can only join an order that is already delivered. */
@@ -114,14 +79,7 @@ function lockedForStatus(status: StoreOrderInitialStatus, product: Pick<StorePro
   return status !== "delivered" && product.status !== "active";
 }
 
-function ProductSelection({
-  status,
-  selected,
-  onClose,
-  onAdd,
-  onFilterOpenedChange,
-}: Omit<PickerProps, "opened"> & { onFilterOpenedChange: (opened: boolean) => void }) {
-  useEffect(() => () => onFilterOpenedChange(false), [onFilterOpenedChange]);
+function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps, "opened">) {
   const { locale, t } = useAdminI18n();
   const copy = pickerCopy[locale];
   const catalog = t.storeCatalog;
@@ -144,6 +102,7 @@ function ProductSelection({
   const filters = useListFilterDraft({ category: categoryId, status: productStatus });
   const [selection, setSelection] = useState(() => new Map<string, Selection>());
   const [reviewing, setReviewing] = useState(false);
+  const [filterOpened, setFilterOpened] = useState(false);
   const [checking, setChecking] = useState(false);
   const [verificationError, setVerificationError] = useState<unknown>(null);
   const queryKey = ["store-products", "order-picker", search, categoryId, productStatus, page];
@@ -264,7 +223,7 @@ function ProductSelection({
       const items = [...latest.values()];
       if (items.some((item) => item.unavailable)) {
         setSelection(latest);
-        onFilterOpenedChange(false);
+        setFilterOpened(false);
         setReviewing(true);
         return;
       }
@@ -312,7 +271,7 @@ function ProductSelection({
         </Table.Thead>
         <Table.Tbody>
           {skeleton ? (
-            <TableSkeletonRows columns={4} height={36} />
+            <TableSkeletonRows columns={4} height={48} />
           ) : (
             (reviewing ? [...selection.values()].map(({ product }) => product) : rows).map(
               (product) => {
@@ -360,8 +319,7 @@ function ProductSelection({
                       />
                     </Table.Td>
                     <Table.Td>
-                      <Stack gap={4} style={{ overflowWrap: "anywhere" }}>
-                        <Text fw={600}>{name}</Text>
+                      <ProductIdentity name={name} image={product.primary_image}>
                         <Text c="dimmed" size="sm">
                           {product.sku}
                         </Text>
@@ -380,7 +338,7 @@ function ProductSelection({
                             {storeOrderCreateCopy(locale).productUnavailable}
                           </Text>
                         )}
-                      </Stack>
+                      </ProductIdentity>
                     </Table.Td>
                     <Table.Td style={{ overflowWrap: "anywhere" }}>
                       {product.sale_mode === "weight"
@@ -401,7 +359,199 @@ function ProductSelection({
   );
 
   return (
-    <Stack gap="md">
+    <SelectionDialog
+      opened
+      title={copy.add}
+      onClose={onClose}
+      closeButtonLabel={t.common.close}
+      busy={checking}
+      closeOnEscape={!filterOpened}
+      toolbar={
+        reviewing && !denied ? (
+          <Box>
+            <Button
+              ref={browseButton}
+              variant="default"
+              type="button"
+              onClick={() => {
+                setReviewing(false);
+                (reviewButton.current ?? cancelButton.current)?.focus();
+              }}
+            >
+              {copy.browseProducts}
+            </Button>
+          </Box>
+        ) : (
+          <ListToolbar
+            busy={checking || denied}
+            growSearch
+            search={{
+              label: catalog.searchProduct,
+              value: input,
+              onChange: (value) => setInput(Array.from(value).slice(0, 200).join("")),
+              onSubmit: applySearch,
+              submitLabel: catalog.search,
+              appliedValue: search,
+              formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
+              clearLabel: t.common.clearSearch,
+              onClear: () => applySearch(""),
+            }}
+            filterPopover={{
+              label: t.users.filter,
+              activeCount:
+                (categoryId ? 1 : 0) +
+                (productStatus !== (status === "delivered" ? "all" : "active") ? 1 : 0),
+              clearLabel: t.common.clearFilters,
+              onOpen: () => {
+                filters.reset();
+                setFilterOpened(true);
+              },
+              onDismiss: () => {
+                filters.reset();
+                setFilterOpened(false);
+              },
+              clearDisabled:
+                !categoryId &&
+                productStatus === (status === "delivered" ? "all" : "active") &&
+                !filters.changed,
+              onClear: () => {
+                const next = {
+                  category: "",
+                  status: status === "delivered" ? ("all" as const) : ("active" as const),
+                };
+                filters.setDraft(next);
+                if (categoryId || productStatus !== next.status) applyFilter(next);
+              },
+              apply: {
+                label: t.users.applyFilters,
+                disabled: !filters.changed,
+                onApply: () => {
+                  applyFilter(filters.draft);
+                  setFilterOpened(false);
+                },
+              },
+              children: (
+                <>
+                  <FarmProductCategoryFilter
+                    categories={categoriesQuery.data ?? []}
+                    pending={categoriesQuery.isPending}
+                    fetching={categoriesQuery.isFetching}
+                    disabled={checking || denied || !categoriesQuery.isSuccess}
+                    value={filters.draft.category}
+                    onChange={(value) =>
+                      filters.setDraft((current) => ({ ...current, category: value ?? "" }))
+                    }
+                  />
+                  <Select
+                    {...listFilterSelectProps}
+                    role="combobox"
+                    label={catalog.status}
+                    allowDeselect={false}
+                    disabled={checking || denied}
+                    value={filters.draft.status}
+                    onChange={(value) =>
+                      filters.setDraft((current) => ({
+                        ...current,
+                        status: (value as typeof productStatus | null) ?? "all",
+                      }))
+                    }
+                    data={[
+                      { value: "all", label: catalog.all },
+                      { value: "active", label: catalog.selling },
+                      { value: "discontinued", label: catalog.discontinued },
+                    ]}
+                  />
+                </>
+              ),
+            }}
+          />
+        )
+      }
+      list={{
+        id: tableId,
+        ref: tableContainer,
+        content:
+          !denied && (reviewing ? selection.size > 0 : rows.length > 0) ? table(false) : undefined,
+        state: {
+          empty: reviewing ? copy.noSelection : catalog.noProducts,
+          noResults:
+            !reviewing && (search || categoryId || productStatus !== "all")
+              ? catalog.noMatchingProducts
+              : undefined,
+          error: reviewing && !denied ? "" : error,
+          hasData: (reviewing && !denied) || (Boolean(data) && page <= lastPage),
+          isEmpty:
+            reviewing && !denied
+              ? !selection.size
+              : Boolean(data) && page <= lastPage && rows.length === 0,
+          loading: !reviewing && showLoading,
+          loadingPlaceholder: table(true),
+          loadingLabel: catalog.loading,
+          retryLabel: t.common.retry,
+          onRetry: () => void query.refetch({ cancelRefetch: false }),
+        },
+        pagination:
+          !reviewing && data && page <= lastPage
+            ? {
+                page,
+                pageSize: data.meta.page_size,
+                total: data.meta.total,
+                onPage: setPage,
+                disabled: !addable,
+                previousLabel: t.common.previous,
+                nextLabel: t.common.next,
+                summary: t.common.pagination,
+                resultCountLabel: t.common.resultCount,
+                resultCountSingularLabel: t.common.resultCountSingular,
+              }
+            : undefined,
+      }}
+      afterList={
+        !denied && (selection.size >= remaining || (!reviewing && !pageFits)) ? (
+          <Text c="dimmed" size="sm" role="status">
+            {copy.limit.replace("{limit}", String(MAX_ORDER_LINES))}
+          </Text>
+        ) : undefined
+      }
+      summary={
+        <>
+          {selection.size && !denied ? (
+            <Button
+              ref={reviewButton}
+              type="button"
+              variant="subtle"
+              size="compact-sm"
+              aria-pressed={reviewing}
+              aria-controls={tableId}
+              onClick={() => {
+                setFilterOpened(false);
+                setReviewing(!reviewing);
+              }}
+            >
+              {copy.selection.replace("{count}", String(selection.size))}
+            </Button>
+          ) : (
+            <Text size="sm">{copy.selection.replace("{count}", "0")}</Text>
+          )}
+        </>
+      }
+      actions={
+        <>
+          <Button ref={cancelButton} type="button" variant="default" onClick={onClose}>
+            {catalog.cancel}
+          </Button>
+          <Button
+            type="button"
+            loading={checking}
+            aria-label={checking ? copy.checking : undefined}
+            disabled={!canAdd}
+            onClick={() => void verifySelection()}
+          >
+            {copy.add}
+          </Button>
+        </>
+      }
+    >
       {verificationError != null &&
         (denied ? (
           <Alert color="danger" role="alert">
@@ -420,189 +570,6 @@ function ProductSelection({
           {copy.removeUnavailable}
         </Alert>
       )}
-      {reviewing && !denied ? (
-        <Box>
-          <Button
-            ref={browseButton}
-            variant="default"
-            type="button"
-            onClick={() => {
-              setReviewing(false);
-              (reviewButton.current ?? cancelButton.current)?.focus();
-            }}
-          >
-            {copy.browseProducts}
-          </Button>
-        </Box>
-      ) : (
-        <ListToolbar
-          busy={checking || denied}
-          growSearch
-          search={{
-            label: catalog.searchProduct,
-            value: input,
-            onChange: (value) => setInput(Array.from(value).slice(0, 200).join("")),
-            onSubmit: applySearch,
-            submitLabel: catalog.search,
-            appliedValue: search,
-            formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
-            clearLabel: t.common.clearSearch,
-            onClear: () => applySearch(""),
-          }}
-          filterPopover={{
-            label: t.users.filter,
-            activeCount:
-              (categoryId ? 1 : 0) +
-              (productStatus !== (status === "delivered" ? "all" : "active") ? 1 : 0),
-            clearLabel: t.common.clearFilters,
-            onOpen: () => {
-              filters.reset();
-              onFilterOpenedChange(true);
-            },
-            onDismiss: () => {
-              filters.reset();
-              onFilterOpenedChange(false);
-            },
-            clearDisabled:
-              !categoryId &&
-              productStatus === (status === "delivered" ? "all" : "active") &&
-              !filters.changed,
-            onClear: () => {
-              const next = {
-                category: "",
-                status: status === "delivered" ? ("all" as const) : ("active" as const),
-              };
-              filters.setDraft(next);
-              if (categoryId || productStatus !== next.status) applyFilter(next);
-            },
-            apply: {
-              label: t.users.applyFilters,
-              disabled: !filters.changed,
-              onApply: () => {
-                applyFilter(filters.draft);
-                onFilterOpenedChange(false);
-              },
-            },
-            children: (
-              <>
-                <FarmProductCategoryFilter
-                  categories={categoriesQuery.data ?? []}
-                  pending={categoriesQuery.isPending}
-                  fetching={categoriesQuery.isFetching}
-                  disabled={checking || denied || !categoriesQuery.isSuccess}
-                  value={filters.draft.category}
-                  onChange={(value) =>
-                    filters.setDraft((current) => ({ ...current, category: value ?? "" }))
-                  }
-                />
-                <Select
-                  {...listFilterSelectProps}
-                  role="combobox"
-                  label={catalog.status}
-                  allowDeselect={false}
-                  disabled={checking || denied}
-                  value={filters.draft.status}
-                  onChange={(value) =>
-                    filters.setDraft((current) => ({
-                      ...current,
-                      status: (value as typeof productStatus | null) ?? "all",
-                    }))
-                  }
-                  data={[
-                    { value: "all", label: catalog.all },
-                    { value: "active", label: catalog.selling },
-                    { value: "discontinued", label: catalog.discontinued },
-                  ]}
-                />
-              </>
-            ),
-          }}
-        />
-      )}
-      <DataListPaper id={tableId} ref={tableContainer}>
-        {!denied && (reviewing ? selection.size > 0 : rows.length > 0) && table(false)}
-        <ListState
-          embedded
-          empty={reviewing ? copy.noSelection : catalog.noProducts}
-          noResults={
-            !reviewing && (search || categoryId || productStatus !== "all")
-              ? catalog.noMatchingProducts
-              : undefined
-          }
-          error={reviewing && !denied ? "" : error}
-          hasData={(reviewing && !denied) || (Boolean(data) && page <= lastPage)}
-          isEmpty={
-            reviewing && !denied
-              ? !selection.size
-              : Boolean(data) && page <= lastPage && rows.length === 0
-          }
-          loading={!reviewing && showLoading}
-          loadingPlaceholder={table(true)}
-          loadingLabel={catalog.loading}
-          retryLabel={t.common.retry}
-          onRetry={() => void query.refetch({ cancelRefetch: false })}
-        />
-        {!reviewing && data && page <= lastPage && (
-          <>
-            <Divider />
-            <Box px="md" py="sm">
-              <Pagination
-                page={page}
-                pageSize={data.meta.page_size}
-                total={data.meta.total}
-                onPage={setPage}
-                disabled={!addable}
-                previousLabel={t.common.previous}
-                nextLabel={t.common.next}
-                summary={t.common.pagination}
-                resultCountLabel={t.common.resultCount}
-                resultCountSingularLabel={t.common.resultCountSingular}
-              />
-            </Box>
-          </>
-        )}
-      </DataListPaper>
-      {!denied && (selection.size >= remaining || (!reviewing && !pageFits)) && (
-        <Text c="dimmed" size="sm" role="status">
-          {copy.limit.replace("{limit}", String(MAX_ORDER_LINES))}
-        </Text>
-      )}
-      <Group justify="space-between">
-        <Box role="status">
-          {selection.size && !denied ? (
-            <Button
-              ref={reviewButton}
-              type="button"
-              variant="subtle"
-              size="compact-sm"
-              aria-pressed={reviewing}
-              aria-controls={tableId}
-              onClick={() => {
-                onFilterOpenedChange(false);
-                setReviewing(!reviewing);
-              }}
-            >
-              {copy.selection.replace("{count}", String(selection.size))}
-            </Button>
-          ) : (
-            <Text size="sm">{copy.selection.replace("{count}", "0")}</Text>
-          )}
-        </Box>
-        <Group gap="xs">
-          <Button ref={cancelButton} type="button" variant="default" onClick={onClose}>
-            {catalog.cancel}
-          </Button>
-          <Button
-            type="button"
-            loading={checking}
-            aria-label={checking ? copy.checking : undefined}
-            disabled={!canAdd}
-            onClick={() => void verifySelection()}
-          >
-            {copy.add}
-          </Button>
-        </Group>
-      </Group>
-    </Stack>
+    </SelectionDialog>
   );
 }

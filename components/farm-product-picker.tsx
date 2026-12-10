@@ -1,19 +1,16 @@
 "use client";
 
-import { Alert, Box, Button, Checkbox, Divider, Group, Stack, Table, Text } from "@mantine/core";
+import { Alert, Box, Button, Checkbox, Table, Text } from "@mantine/core";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
-import { ConfirmationDialog } from "@/components/confirmation-dialog";
-import { DataListPaper } from "@/components/data-list-paper";
+import { SelectionDialog } from "@/components/selection-dialog";
 import { FarmProductLinkRecovery } from "@/components/farm-product-link-recovery";
 import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
-import { ListState } from "@/components/list-state";
 import { ListToolbar } from "@/components/list-toolbar";
-import { Pagination } from "@/components/pagination";
-import { ProductThumbnail } from "@/components/product-thumbnail";
+import { ProductIdentity } from "@/components/product-identity";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { useToast } from "@/components/toast-provider";
@@ -32,7 +29,6 @@ import { farmsCopy } from "@/lib/farms-copy";
 import { formatDecimalInput } from "@/lib/numeric-input";
 import type { AvailableFarmProduct, LinkableFarmProduct, StoreCategory } from "@/lib/types";
 import type { FarmProductLinkWrite } from "@/lib/use-farm-product-link-write";
-import styles from "./farm-product-picker.module.css";
 
 type Selection = {
   row: LinkableFarmProduct;
@@ -279,21 +275,17 @@ export function FarmProductPicker({
                     />
                   </Table.Td>
                   <Table.Td>
-                    <Group gap="sm" wrap="nowrap" miw={0}>
-                      <ProductThumbnail image={row.primary_image} />
-                      <Stack gap={4} miw={0} style={{ overflowWrap: "anywhere" }}>
-                        <Text fw={600}>{name}</Text>
-                        <Text c="dimmed" size="sm">
-                          {row.sku}
-                          {row.link_state === "removed" && ` · ${c.previouslySupplied}`}
+                    <ProductIdentity name={name} image={row.primary_image}>
+                      <Text c="dimmed" size="sm">
+                        {row.sku}
+                        {row.link_state === "removed" && ` · ${c.previouslySupplied}`}
+                      </Text>
+                      {issue && (
+                        <Text id={describedBy} c="danger" size="sm">
+                          {reviewMessage(issue)}
                         </Text>
-                        {issue && (
-                          <Text id={describedBy} c="danger" size="sm">
-                            {reviewMessage(issue)}
-                          </Text>
-                        )}
-                      </Stack>
-                    </Group>
+                      )}
+                    </ProductIdentity>
                   </Table.Td>
                   <Table.Td style={{ overflowWrap: "anywhere" }}>
                     {formatDecimalInput(row.unit_size)}{" "}
@@ -319,19 +311,37 @@ export function FarmProductPicker({
   const count = write.unresolved ? submittedRows.length : selection.size;
   const summary = c.selectedProducts.replace("{count}", String(count));
 
+  function cancel() {
+    if (!write.unresolved) write.clearFailure();
+    onClose();
+  }
+
+  function confirm() {
+    const cached = client.getQueryState(key);
+    if (
+      canSubmit &&
+      cached?.status === "success" &&
+      cached.fetchStatus === "idle" &&
+      !cached.isInvalidated
+    ) {
+      void write.submit(
+        [...selection.values()].map(({ row }) => row),
+        saved,
+      );
+    }
+  }
+
   return (
-    <ConfirmationDialog
+    <SelectionDialog
+      opened
       title={c.addProduct}
-      size="xl"
       busy={write.pending}
+      dismissDisabled={write.pending}
       closeOnEscape={!filterOpened}
-      busyLabel={c.saving}
-      cancelLabel={c.cancel}
-      confirmLabel={c.addProduct}
-      confirmDisabled={!canSubmit}
       returnFocusRef={returnFocusRef}
-      footerSummary={
-        <Box className={styles.summary} me="auto" role="status">
+      onClose={cancel}
+      summary={
+        <>
           {write.unresolved || (!count && !reviewing) ? (
             <Text size="sm">{summary}</Text>
           ) : (
@@ -347,36 +357,21 @@ export function FarmProductPicker({
               {summary}
             </Button>
           )}
-        </Box>
+        </>
       }
-      onCancel={() => {
-        if (!write.unresolved) write.clearFailure();
-        onClose();
-      }}
-      onConfirm={() => {
-        const cached = client.getQueryState(key);
-        if (
-          canSubmit &&
-          cached?.status === "success" &&
-          cached.fetchStatus === "idle" &&
-          !cached.isInvalidated
-        ) {
-          void write.submit(
-            [...selection.values()].map(({ row }) => row),
-            saved,
-          );
-        }
-      }}
-    >
-      <FarmProductLinkRecovery write={write} onSuccess={saved} />
-      {error && !write.unresolved && (
-        <Alert color="danger" role="alert">
-          {error}
-        </Alert>
-      )}
-      {!write.unresolved && (
+      actions={
         <>
-          {reviewing ? (
+          <Button variant="default" disabled={write.pending} onClick={cancel} type="button">
+            {c.cancel}
+          </Button>
+          <Button disabled={!canSubmit} loading={write.pending} onClick={confirm} type="button">
+            {write.pending ? c.saving : c.addProduct}
+          </Button>
+        </>
+      }
+      toolbar={
+        !write.unresolved ? (
+          reviewing ? (
             <Box>
               <Button
                 variant="default"
@@ -443,59 +438,66 @@ export function FarmProductPicker({
                 loading: query.isFetching && Boolean(data),
               }}
             />
-          )}
-          {!reviewing && categoriesQuery.error && (
-            <RecoveryAlert
-              message={`${t.storeCatalog.category}: ${requestErrorMessage(categoriesQuery.error, t)}`}
-              retryLabel={t.common.retry}
-              onRetry={() => void categoriesQuery.refetch({ cancelRefetch: false })}
-              loading={categoriesQuery.isFetching}
-            />
-          )}
-          <DataListPaper id={pickerId}>
-            {displayedRows.length > 0 && table}
-            <Box p={!reviewing && query.error ? "md" : undefined}>
-              <ListState
-                embedded
-                empty={reviewing ? c.noSelectedProducts : c.availableProductsEmpty}
-                noResults={!reviewing && (search || categoryId) ? c.noCatalogMatch : undefined}
-                hasData={reviewing || Boolean(data)}
-                isEmpty={(reviewing || Boolean(data)) && !displayedRows.length}
-                loading={loading}
-                loadingPlaceholder={table}
-                loadingLabel={c.loadingSupply}
-                error={!reviewing && query.error ? requestErrorMessage(query.error, t) : ""}
-                onRetry={() => void refetch()}
-                retryLabel={t.common.retry}
-              />
-            </Box>
-            {!reviewing && data && (
-              <>
-                <Divider />
-                <Box px="md" py="sm">
-                  <Pagination
-                    page={page}
-                    pageSize={data.meta.page_size}
-                    total={data.meta.total}
-                    disabled={query.isFetching || page > lastPage}
-                    onPage={setPage}
-                    previousLabel={t.common.previous}
-                    nextLabel={t.common.next}
-                    summary={t.common.pagination}
-                    resultCountLabel={t.common.resultCount}
-                    resultCountSingularLabel={t.common.resultCountSingular}
-                  />
-                </Box>
-              </>
-            )}
-          </DataListPaper>
-          {!reviewing && (atLimit || !fitsPage) && (
-            <Text size="sm" c="dimmed" role="status">
-              {c.productLinkLimit.replace("{limit}", String(MAX_FARM_PRODUCT_LINKS))}
-            </Text>
-          )}
-        </>
+          )
+        ) : undefined
+      }
+      list={
+        !write.unresolved
+          ? {
+              id: pickerId,
+              content: displayedRows.length > 0 ? table : undefined,
+              state: {
+                empty: reviewing ? c.noSelectedProducts : c.availableProductsEmpty,
+                noResults: !reviewing && (search || categoryId) ? c.noCatalogMatch : undefined,
+                hasData: reviewing || Boolean(data),
+                isEmpty: (reviewing || Boolean(data)) && !displayedRows.length,
+                loading,
+                loadingPlaceholder: table,
+                loadingLabel: c.loadingSupply,
+                error: !reviewing && query.error ? requestErrorMessage(query.error, t) : "",
+                onRetry: () => void refetch(),
+                retryLabel: t.common.retry,
+              },
+              pagination:
+                !reviewing && data
+                  ? {
+                      page,
+                      pageSize: data.meta.page_size,
+                      total: data.meta.total,
+                      disabled: query.isFetching || page > lastPage,
+                      onPage: setPage,
+                      previousLabel: t.common.previous,
+                      nextLabel: t.common.next,
+                      summary: t.common.pagination,
+                      resultCountLabel: t.common.resultCount,
+                      resultCountSingularLabel: t.common.resultCountSingular,
+                    }
+                  : undefined,
+            }
+          : undefined
+      }
+      afterList={
+        !write.unresolved && !reviewing && (atLimit || !fitsPage) ? (
+          <Text size="sm" c="dimmed" role="status">
+            {c.productLinkLimit.replace("{limit}", String(MAX_FARM_PRODUCT_LINKS))}
+          </Text>
+        ) : undefined
+      }
+    >
+      <FarmProductLinkRecovery write={write} onSuccess={saved} />
+      {error && !write.unresolved && (
+        <Alert color="danger" role="alert">
+          {error}
+        </Alert>
       )}
-    </ConfirmationDialog>
+      {!write.unresolved && !reviewing && categoriesQuery.error && (
+        <RecoveryAlert
+          message={`${t.storeCatalog.category}: ${requestErrorMessage(categoriesQuery.error, t)}`}
+          retryLabel={t.common.retry}
+          onRetry={() => void categoriesQuery.refetch({ cancelRefetch: false })}
+          loading={categoriesQuery.isFetching}
+        />
+      )}
+    </SelectionDialog>
   );
 }

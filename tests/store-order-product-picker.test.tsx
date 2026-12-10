@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -51,6 +51,74 @@ function wrapper({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
   vi.mocked(listStoreCategories).mockResolvedValue([]);
+});
+
+it("shows catalog thumbnails beside the product identity in browse and selection review", async () => {
+  const imageProduct = {
+    ...active,
+    primary_image: {
+      id: "product-image",
+      url: "http://localhost:3000/media/basil.webp",
+      width: 600,
+      height: 400,
+      variants: [{ url: "http://localhost:3000/media/basil-small.webp", width: 120, height: 80 }],
+    },
+  };
+  vi.mocked(listStoreProducts).mockResolvedValue({
+    data: [imageProduct, discontinued],
+    meta: { page: 1, page_size: 30, total: 2 },
+  });
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  const checkbox = await screen.findByRole("checkbox", { name: /Select Basil/ });
+  const row = within(checkbox.closest("tr")!);
+  expect(row.getByRole("presentation")).toHaveAttribute(
+    "src",
+    "http://localhost:3000/media/basil-small.webp",
+  );
+  expect(
+    within(screen.getByRole("row", { name: /Select Carrot/ })).queryByRole("presentation"),
+  ).not.toBeInTheDocument();
+  fireEvent.click(checkbox);
+  fireEvent.click(screen.getByRole("button", { name: "1 selected" }));
+  expect(screen.getByRole("presentation")).toHaveAttribute(
+    "src",
+    "http://localhost:3000/media/basil-small.webp",
+  );
+  expect(screen.getByText(imageProduct.sku)).toBeVisible();
+  expect(listStoreProducts).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the selection summary and actions outside the dialog's scrolling body", async () => {
+  vi.mocked(listStoreProducts).mockResolvedValue({
+    data: [active],
+    meta: { page: 1, page_size: 30, total: 1 },
+  });
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  await screen.findByRole("checkbox", { name: /Select Basil/ });
+  const dialog = screen.getByRole("dialog", { name: "Add products" });
+  const action = within(dialog).getByRole("button", { name: "Add products" });
+  const footer = action.closest("footer");
+  expect(footer).not.toBeNull();
+  expect(footer).toContainElement(screen.getByText("0 selected"));
+  expect(dialog.querySelector(".mantine-Modal-body")).not.toContainElement(action);
 });
 
 afterEach(() => {
