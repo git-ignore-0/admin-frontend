@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { FarmerSupply } from "@/components/farmer-supply";
 import { selectOption } from "@/tests/select-option";
+import { deferred } from "@/tests/deferred";
 import {
   farmerCategories,
   farmerFarm,
@@ -93,6 +94,7 @@ beforeEach(() => {
     farm(token === farmA ? "Farm A" : "Farm B"),
   );
   vi.mocked(farmerProducts).mockResolvedValue(productPage([first]));
+  vi.mocked(farmerCategories).mockResolvedValue([]);
   vi.mocked(farmerRequests).mockResolvedValue({
     data: [],
     meta: { page_size: 20, page: 1, total: 0 },
@@ -204,7 +206,7 @@ describe("Farmer entry and history", () => {
       },
     ]);
     renderFarmer();
-    await quantity(1);
+    fireEvent.change(await quantity(1), { target: { value: "7" } });
     // Categories are read only once the filter opens.
     expect(farmerCategories).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /^Filter/u }));
@@ -212,6 +214,13 @@ describe("Farmer entry and history", () => {
     await waitFor(() => expect(control).toBeEnabled());
     expect(farmerCategories).toHaveBeenCalledWith(farmA, "en", expect.any(AbortSignal));
     selectOption(control, greens);
+    expect(farmerProducts).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Apply" }), { key: "Escape" });
+    expect(await quantity(1)).toHaveValue("7");
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/u }));
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("All");
+    selectOption(screen.getByRole("combobox", { name: "Category" }), greens);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() =>
       expect(farmerProducts).toHaveBeenLastCalledWith(
         farmA,
@@ -219,6 +228,40 @@ describe("Farmer entry and history", () => {
         expect.any(AbortSignal),
       ),
     );
+    expect(await quantity(1)).toHaveValue("7");
+    expect(submitFarmerRequest).not.toHaveBeenCalled();
+  });
+
+  it("closes the entry filter when switching tabs and keeps unsent quantities", async () => {
+    renderFarmer();
+    fireEvent.change(await quantity(1), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/u }));
+    await screen.findByRole("combobox", { name: "Category" });
+    fireEvent.click(screen.getByRole("tab", { name: "Request history" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Enter products" }));
+    expect(await quantity(1)).toHaveValue("7");
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/u }));
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("ignores an old category denial after the Farmer token changes", async () => {
+    const old = deferred<Awaited<ReturnType<typeof farmerCategories>>>();
+    vi.mocked(farmerCategories).mockReturnValueOnce(old.promise);
+    renderFarmer();
+    fireEvent.change(await quantity(1), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/u }));
+    await waitFor(() => expect(farmerCategories).toHaveBeenCalledTimes(1));
+    const signal = vi.mocked(farmerCategories).mock.calls[0][2];
+    switchFarm(farmB);
+    expect(signal?.aborted).toBe(true);
+    expect(await quantity(1)).toHaveValue("");
+    await act(async () => old.reject(apiError("forbidden", 403)));
+    expect(screen.getByRole("heading", { name: "Farm B" })).toBeVisible();
+    expect(await quantity(1)).toBeEnabled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/u }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Category" })).toBeEnabled());
   });
 
   it("keeps draft through search, tabs and language switches and sends the Farmer contract", async () => {

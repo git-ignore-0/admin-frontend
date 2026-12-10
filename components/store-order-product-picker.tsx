@@ -1,5 +1,6 @@
 "use client";
 
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 
 import {
@@ -84,10 +85,12 @@ type Selection = { product: StoreProduct; unavailable?: boolean };
 
 export function StoreOrderProductPicker({ opened, status, selected, onClose, onAdd }: PickerProps) {
   const { locale, t } = useAdminI18n();
+  const [filterOpened, setFilterOpened] = useState(false);
   return (
     <Modal
       opened={opened}
       onClose={onClose}
+      closeOnEscape={!filterOpened}
       title={pickerCopy[locale].add}
       size="xl"
       closeButtonProps={{ "aria-label": t.common.close }}
@@ -97,6 +100,7 @@ export function StoreOrderProductPicker({ opened, status, selected, onClose, onA
           key={status}
           status={status}
           selected={selected}
+          onFilterOpenedChange={setFilterOpened}
           onClose={onClose}
           onAdd={onAdd}
         />
@@ -110,7 +114,14 @@ function lockedForStatus(status: StoreOrderInitialStatus, product: Pick<StorePro
   return status !== "delivered" && product.status !== "active";
 }
 
-function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps, "opened">) {
+function ProductSelection({
+  status,
+  selected,
+  onClose,
+  onAdd,
+  onFilterOpenedChange,
+}: Omit<PickerProps, "opened"> & { onFilterOpenedChange: (opened: boolean) => void }) {
+  useEffect(() => () => onFilterOpenedChange(false), [onFilterOpenedChange]);
   const { locale, t } = useAdminI18n();
   const copy = pickerCopy[locale];
   const catalog = t.storeCatalog;
@@ -130,6 +141,7 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
     status === "delivered" ? "all" : "active",
   );
   const [categoryId, setCategoryId] = useState("");
+  const filters = useListFilterDraft({ category: categoryId, status: productStatus });
   const [selection, setSelection] = useState(() => new Map<string, Selection>());
   const [reviewing, setReviewing] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -207,9 +219,9 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
     if (page === 1 && search === normalized) void query.refetch({ cancelRefetch: false });
   }
 
-  function applyFilter(change: { category?: string; status?: typeof productStatus }) {
-    if (change.category !== undefined) setCategoryId(change.category);
-    if (change.status !== undefined) setProductStatus(change.status);
+  function applyFilter(change: { category: string; status: typeof productStatus }) {
+    setCategoryId(change.category);
+    setProductStatus(change.status);
     setPage(1);
   }
 
@@ -252,6 +264,7 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
       const items = [...latest.values()];
       if (items.some((item) => item.unavailable)) {
         setSelection(latest);
+        onFilterOpenedChange(false);
         setReviewing(true);
         return;
       }
@@ -433,7 +446,7 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
             submitLabel: catalog.search,
             appliedValue: search,
             formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
-            clearLabel: t.common.clearFilters,
+            clearLabel: t.common.clearSearch,
             onClear: () => applySearch(""),
           }}
           filterPopover={{
@@ -442,10 +455,34 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
               (categoryId ? 1 : 0) +
               (productStatus !== (status === "delivered" ? "all" : "active") ? 1 : 0),
             clearLabel: t.common.clearFilters,
+            onOpen: () => {
+              filters.reset();
+              onFilterOpenedChange(true);
+            },
+            onDismiss: () => {
+              filters.reset();
+              onFilterOpenedChange(false);
+            },
             clearDisabled:
-              !categoryId && productStatus === (status === "delivered" ? "all" : "active"),
-            onClear: () =>
-              applyFilter({ category: "", status: status === "delivered" ? "all" : "active" }),
+              !categoryId &&
+              productStatus === (status === "delivered" ? "all" : "active") &&
+              !filters.changed,
+            onClear: () => {
+              const next = {
+                category: "",
+                status: status === "delivered" ? ("all" as const) : ("active" as const),
+              };
+              filters.setDraft(next);
+              if (categoryId || productStatus !== next.status) applyFilter(next);
+            },
+            apply: {
+              label: t.users.applyFilters,
+              disabled: !filters.changed,
+              onApply: () => {
+                applyFilter(filters.draft);
+                onFilterOpenedChange(false);
+              },
+            },
             children: (
               <>
                 <FarmProductCategoryFilter
@@ -453,8 +490,10 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
                   pending={categoriesQuery.isPending}
                   fetching={categoriesQuery.isFetching}
                   disabled={checking || denied || !categoriesQuery.isSuccess}
-                  value={categoryId}
-                  onChange={(value) => applyFilter({ category: value ?? "" })}
+                  value={filters.draft.category}
+                  onChange={(value) =>
+                    filters.setDraft((current) => ({ ...current, category: value ?? "" }))
+                  }
                 />
                 <Select
                   {...listFilterSelectProps}
@@ -462,9 +501,12 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
                   label={catalog.status}
                   allowDeselect={false}
                   disabled={checking || denied}
-                  value={productStatus}
+                  value={filters.draft.status}
                   onChange={(value) =>
-                    applyFilter({ status: (value as typeof productStatus | null) ?? "all" })
+                    filters.setDraft((current) => ({
+                      ...current,
+                      status: (value as typeof productStatus | null) ?? "all",
+                    }))
                   }
                   data={[
                     { value: "all", label: catalog.all },
@@ -535,7 +577,10 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
               size="compact-sm"
               aria-pressed={reviewing}
               aria-controls={tableId}
-              onClick={() => setReviewing(!reviewing)}
+              onClick={() => {
+                onFilterOpenedChange(false);
+                setReviewing(!reviewing);
+              }}
             >
               {copy.selection.replace("{count}", String(selection.size))}
             </Button>

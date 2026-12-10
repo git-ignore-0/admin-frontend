@@ -462,6 +462,27 @@ describe("Store order User filter", () => {
 });
 
 describe("Store order list", () => {
+  it("discards a compact status draft when the desktop status tabs replace it", async () => {
+    contentWidth = 360;
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [storeOrderFixture()],
+      meta: { page: 1, page_size: 20, total: 1 },
+    });
+    const { rerender } = view();
+    await screen.findByText("NFV-STORE-001");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    selectOption(screen.getByRole("combobox", { name: "Trạng thái" }), "cancelled");
+    selectOption(screen.getByRole("combobox", { name: "Trạng thái tiền" }), "unconfirmed");
+    contentWidth = 1024;
+    rerender(scene());
+    expect(screen.queryByRole("combobox", { name: "Trạng thái" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Áp dụng" })).toBeEnabled();
+    expect(screen.getByRole("combobox", { name: "Trạng thái tiền" })).toHaveValue("Chưa thu tiền");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    expect(window.location.search).toContain("payment_status=unconfirmed");
+    expect(new URLSearchParams(window.location.search).get("status")).toBeNull();
+  });
+
   it.each([
     ["vi", "Đơn hàng", "Tạo đơn hàng"],
     ["en", "Orders", "Create order"],
@@ -501,6 +522,7 @@ describe("Store order list", () => {
     expect(screen.queryByRole("radiogroup", { name: "Trạng thái" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
     selectOption(screen.getByRole("combobox", { name: "Trạng thái" }), "cancelled");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     await waitFor(() =>
       expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain(
         "page=1&page_size=20&status=cancelled",
@@ -640,9 +662,13 @@ describe("Store order list", () => {
     expect(screen.getByRole("option", { name: "Đã thu tiền" })).toBeVisible();
     fireEvent.keyDown(money, { key: "Escape" });
     selectOption(money, "unconfirmed");
+    expect(screen.getByText("PAID")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     expect(screen.getByText("UNPAID")).toBeVisible();
     expect(screen.queryByText("PAID")).not.toBeInTheDocument();
-    selectOption(money, "received");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+    selectOption(screen.getByRole("combobox", { name: "Trạng thái tiền" }), "received");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     expect(screen.getByText("PAID")).toBeVisible();
     expect(screen.queryByText("UNPAID")).not.toBeInTheDocument();
     expect(apiEnvelope).toHaveBeenCalledTimes(1);
@@ -932,6 +958,7 @@ describe("Store order list", () => {
     selectOption(screen.getByRole("combobox", { name: "Trạng thái tiền" }), "unconfirmed");
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Sắp xếp" })).toBeEnabled());
     selectOption(screen.getByRole("combobox", { name: "Sắp xếp" }), "total_desc");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
 
     await waitFor(() => {
       const path = vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0] as string;
@@ -945,9 +972,11 @@ describe("Store order list", () => {
     await waitFor(() => expect(nextPage).toBeEnabled());
     fireEvent.click(nextPage);
     await waitFor(() => expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("page=2"));
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
     const paymentStatus = screen.getByRole("combobox", { name: "Trạng thái tiền" });
     await waitFor(() => expect(paymentStatus).toBeEnabled());
     selectOption(paymentStatus, "");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     fireEvent.click(
       within(screen.getByRole("radiogroup", { name: "Trạng thái" })).getByRole("radio", {
         name: "Đã hủy",
@@ -979,6 +1008,7 @@ describe("Store order list", () => {
     await waitFor(() => expect(filters).toBeEnabled());
     fireEvent.click(filters);
     selectOption(screen.getByRole("combobox", { name: "Nguồn đơn" }), "admin");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     // The complete first page is already cached, so the filter narrows it without a new request.
     await waitFor(() =>
       expect(within(screen.getByRole("table")).queryByText("Đơn khách")).toBeNull(),
@@ -999,6 +1029,7 @@ describe("Store order list", () => {
     await waitFor(() => expect(filters).toBeEnabled());
     fireEvent.click(filters);
     selectOption(screen.getByRole("combobox", { name: "Ngày giao" }), "overdue");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     await waitFor(() => expect(window.location.search).toContain("overdue=true"));
     await waitFor(() =>
       expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("overdue=true"),

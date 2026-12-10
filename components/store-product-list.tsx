@@ -25,6 +25,7 @@ import { Pagination } from "@/components/pagination";
 import { ProductLifecycleStatus } from "@/components/product-lifecycle-status";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { RecoveryAlert } from "@/components/recovery-alert";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { formatAdminDate } from "@/lib/admin-date";
 import { listStoreCategories, listStoreProducts } from "@/lib/commerce-api";
 import { formatCommercePrice } from "@/lib/commerce-quantity";
@@ -54,6 +55,7 @@ export function StoreProductList() {
   ).length;
   const hasAppliedFilters = Boolean(search || activeFilterCount);
   const [query, setQuery] = useState(search);
+  const filters = useListFilterDraft({ categoryId, status, csa });
   const [categoryRows, setCategories] = useState<StoreCategory[] | null>(null);
   const [categoryError, setCategoryError] = useState<unknown>(null);
   const [categoryRetry, setCategoryRetry] = useState(0);
@@ -284,8 +286,26 @@ export function StoreProductList() {
           label: t.users.filter,
           activeCount: activeFilterCount,
           clearLabel: t.common.clearFilters,
-          clearDisabled: !query && !hasAppliedFilters,
-          onClear: clearFilters,
+          onOpen: filters.reset,
+          onDismiss: filters.reset,
+          clearDisabled: !activeFilterCount && !filters.changed,
+          onClear: () => {
+            filters.setDraft({ categoryId: "", status: DEFAULT_PRODUCT_LIST_STATUS, csa: "" });
+            if (activeFilterCount)
+              navigate({ category_id: "", status: "", csa_eligible: "", page: "" });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: !filters.changed,
+            onApply: () =>
+              navigate({
+                category_id: filters.draft.categoryId,
+                status:
+                  filters.draft.status === DEFAULT_PRODUCT_LIST_STATUS ? "" : filters.draft.status,
+                csa_eligible: filters.draft.csa,
+                page: "",
+              }),
+          },
           children: (
             <>
               <Select
@@ -293,8 +313,10 @@ export function StoreProductList() {
                 role="combobox"
                 label={copy.category}
                 disabled={loading}
-                value={categoryId}
-                onChange={(selection) => navigate({ category_id: selection ?? "", page: "" })}
+                value={filters.draft.categoryId}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({ ...current, categoryId: value ?? "" }))
+                }
                 data={categoryOptions}
               />
               <Select
@@ -302,12 +324,15 @@ export function StoreProductList() {
                 role="combobox"
                 label={copy.status}
                 disabled={loading}
-                value={status}
-                onChange={(selection) =>
-                  navigate({
-                    status: selection === DEFAULT_PRODUCT_LIST_STATUS ? "" : (selection ?? ""),
-                    page: "",
-                  })
+                value={filters.draft.status}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({
+                    ...current,
+                    status:
+                      value === "draft" || value === "active" || value === "discontinued"
+                        ? value
+                        : DEFAULT_PRODUCT_LIST_STATUS,
+                  }))
                 }
                 data={[
                   { value: "all", label: copy.all },
@@ -321,8 +346,13 @@ export function StoreProductList() {
                 role="combobox"
                 label={copy.saleType}
                 disabled={loading}
-                value={csa}
-                onChange={(selection) => navigate({ csa_eligible: selection ?? "", page: "" })}
+                value={filters.draft.csa}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({
+                    ...current,
+                    csa: value === "true" || value === "false" ? value : "",
+                  }))
+                }
                 data={[
                   { value: "", label: copy.all },
                   { value: "true", label: copy.csaSaleOption },

@@ -28,6 +28,7 @@ import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { requestErrorMessage } from "@/lib/client-error";
 import { farmHref, readFarmListContext } from "@/lib/farm-navigation";
 import {
@@ -51,6 +52,7 @@ export function FarmList() {
   const client = useQueryClient();
   const { search, status, page } = readFarmListContext(params);
   const [query, setQuery] = useState(search);
+  const filters = useListFilterDraft({ status });
   const { error: accessError } = useFarmAccess();
   useEffect(() => setQuery(search), [search]);
 
@@ -246,17 +248,28 @@ export function FarmList() {
           label: t.users.filter,
           activeCount: status ? 1 : 0,
           clearLabel: t.common.clearFilters,
-          clearDisabled: !search && !query && !status,
-          onClear: clearFilters,
+          onOpen: filters.reset,
+          onDismiss: filters.reset,
+          clearDisabled: !status && !filters.draft.status,
+          onClear: () => {
+            filters.setDraft({ status: "" });
+            if (status) router.push(href({ is_active: "", page: "" }), { scroll: false });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: !filters.changed,
+            onApply: () =>
+              router.push(href({ is_active: filters.draft.status, page: "" }), { scroll: false }),
+          },
           children: (
             <Select
               {...listFilterSelectProps}
               label={c.status}
               role="combobox"
               disabled={loading}
-              value={status}
+              value={filters.draft.status}
               onChange={(value) =>
-                router.push(href({ is_active: value ?? "", page: "" }), { scroll: false })
+                filters.setDraft({ status: value === "true" || value === "false" ? value : "" })
               }
               data={[
                 { value: "", label: c.all },

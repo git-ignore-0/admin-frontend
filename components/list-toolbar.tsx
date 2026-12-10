@@ -58,7 +58,7 @@ export type FilterOptions = {
   onOpen?: () => void;
   /** Discard uncommitted changes after interactive dismissal. */
   onDismiss?: () => void;
-  apply?: { label: string; onApply: () => void; disabled?: boolean };
+  apply: { label: string; onApply: () => void; disabled?: boolean };
   /** Compound or custom controls must also respect the caller's busy state. */
   children: ReactNode;
 };
@@ -294,38 +294,49 @@ function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean 
       </Tooltip>
       <Popover.Dropdown className={styles.filterPanel} onKeyDownCapture={dismissOnEscape}>
         {title && <Text fw={600}>{title}</Text>}
-        <Fieldset unstyled disabled={busy} className={styles.filterFields}>
+        <Fieldset
+          unstyled
+          disabled={busy}
+          className={styles.filterFields}
+          // Compound controls can keep non-native options open while the list refreshes.
+          onClickCapture={(event) => {
+            if (busy) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onKeyDownCapture={(event) => {
+            if (busy && event.key !== "Escape" && event.key !== "Tab") {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+        >
           <Stack gap="sm">{children}</Stack>
         </Fieldset>
-        {(clear || apply) && (
-          <Group gap="xs" justify="flex-end">
-            {clear && (
-              <Button
-                disabled={
-                  busy || (clearDisabled ?? (activeCount !== undefined && !hasActiveFilters))
-                }
-                onClick={onClear}
-                type="button"
-                variant="default"
-              >
-                {clearLabel}
-              </Button>
-            )}
-            {apply && (
-              <Button
-                disabled={busy || apply.disabled}
-                onClick={() => {
-                  apply.onApply();
-                  setOpened(false);
-                  trigger.current?.focus();
-                }}
-                type="button"
-              >
-                {apply.label}
-              </Button>
-            )}
-          </Group>
-        )}
+        <Group gap="xs" justify="flex-end">
+          {clear && (
+            <Button
+              disabled={busy || (clearDisabled ?? (activeCount !== undefined && !hasActiveFilters))}
+              onClick={onClear}
+              type="button"
+              variant="default"
+            >
+              {clearLabel}
+            </Button>
+          )}
+          <Button
+            disabled={busy || apply.disabled}
+            onClick={() => {
+              apply.onApply();
+              setOpened(false);
+              trigger.current?.focus();
+            }}
+            type="button"
+          >
+            {apply.label}
+          </Button>
+        </Group>
       </Popover.Dropdown>
     </Popover>
   );

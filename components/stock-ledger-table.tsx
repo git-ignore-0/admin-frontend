@@ -27,6 +27,7 @@ import { listFilterSelectProps, ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import {
@@ -64,7 +65,7 @@ type Props = {
   searchable?: boolean;
   onChange: (change: StockLedgerChange) => void;
   /** Farm picker for the filter popover; the screen chooses which Farms it offers. */
-  farmFilter?: ReactNode;
+  farmFilter?: (value: string | null, onChange: (value: string | null) => void) => ReactNode;
   primaryAction?: ReactNode;
   /** History of some movement types, for one row or (without a row) for the whole table. */
   historyHref?: (types: readonly StockHistoryType[], row?: StockLedgerRow) => string;
@@ -134,6 +135,7 @@ export function StockLedgerPanel({
 }: Props) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
+  const filters = useListFilterDraft({ farmId: farmId ?? null, sort: view.sort });
   const [searchDraft, setSearchDraft] = useState(view.search);
   const result = useQuery({
     ...stockLedgerQuery({ ...view, group, farmId, productId }),
@@ -445,20 +447,52 @@ export function StockLedgerPanel({
                   activeCount:
                     Number(Boolean(farmFilter && farmId)) + Number(view.sort !== "waste"),
                   clearLabel: t.common.clearFilters,
-                  onClear: () =>
-                    onChange({ sort: "waste", page: 1, ...(farmFilter ? { farmId: null } : {}) }),
+                  onOpen: filters.reset,
+                  onDismiss: filters.reset,
+                  clearDisabled:
+                    !filters.changed && !(farmFilter && farmId) && view.sort === "waste",
+                  onClear: () => {
+                    filters.setDraft({
+                      farmId: farmFilter ? null : (farmId ?? null),
+                      sort: "waste",
+                    });
+                    if (view.sort !== "waste" || (farmFilter && farmId))
+                      onChange({
+                        sort: "waste",
+                        page: 1,
+                        ...(farmFilter && farmId ? { farmId: null } : {}),
+                      });
+                  },
+                  apply: {
+                    label: t.users.applyFilters,
+                    disabled: !filters.changed,
+                    onApply: () =>
+                      onChange({
+                        sort: filters.draft.sort,
+                        page: 1,
+                        ...(farmFilter && filters.draft.farmId !== (farmId ?? null)
+                          ? { farmId: filters.draft.farmId }
+                          : {}),
+                      }),
+                  },
                   children: (
                     <>
-                      {farmFilter}
+                      {farmFilter?.(filters.draft.farmId, (value) =>
+                        filters.setDraft((current) => ({ ...current, farmId: value })),
+                      )}
                       <Select
                         {...listFilterSelectProps}
                         role="combobox"
                         label={s.sort}
                         allowDeselect={false}
-                        value={view.sort}
+                        value={filters.draft.sort}
                         data={stockLedgerSorts.map((value) => ({ value, label: s.sorts[value] }))}
                         onChange={(value) => {
-                          if (value) onChange({ sort: value as StockLedgerSort, page: 1 });
+                          if (value)
+                            filters.setDraft((current) => ({
+                              ...current,
+                              sort: value as StockLedgerSort,
+                            }));
                         }}
                       />
                     </>

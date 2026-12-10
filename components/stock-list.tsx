@@ -10,9 +10,9 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { PageHeading } from "@/components/page-heading";
 import { StockFarmSelect, farmName, stockFarmQuery } from "@/components/stock-farm-select";
-import { StockHistoryPanel, type StockHistoryChange } from "@/components/stock-history-panel";
+import { StockHistoryPanel } from "@/components/stock-history-panel";
 import { StockPeriodFilter } from "@/components/stock-period-filter";
-import { StockLedgerPanel, type StockLedgerChange } from "@/components/stock-ledger-table";
+import { StockLedgerPanel } from "@/components/stock-ledger-table";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import {
   readStockFarm,
@@ -42,19 +42,21 @@ export function StockList() {
     (values: StockParams) => router.push(withStockParams(current, values), { scroll: false }),
     [current, router],
   );
-  const onLedgerChange = useCallback((change: StockLedgerChange) => go(change), [go]);
-  const onHistoryChange = useCallback((change: StockHistoryChange) => go(change), [go]);
+  const onStockChange = useCallback(
+    (change: StockParams) =>
+      go({ ...change, ...(change.farmId !== undefined ? { page: 1, historyPage: 1 } : {}) }),
+    [go],
+  );
   const farm = useQuery({ ...stockFarmQuery(farmId ?? ""), enabled: Boolean(farmId) });
   const name = farm.data ? farmName(farm.data, locale) : undefined;
-  const changeFarm = (id: string | null) => go({ farmId: id, page: 1, historyPage: 1 });
-  const farmFilter = (
+  const farmFilter = (value: string | null, onChange: (value: string | null) => void) => (
     <StockFarmSelect
       inPopover
       label={s.farm}
-      value={farmId}
-      selectedFarm={farm.data ?? null}
+      value={value ?? undefined}
+      selectedFarm={value === farmId ? (farm.data ?? null) : undefined}
       unresolvedLabel={s.unresolvedFarm}
-      onChange={changeFarm}
+      onChange={onChange}
     />
   );
   return (
@@ -99,7 +101,7 @@ export function StockList() {
                   {name ? s.receiveFor.replace("{name}", name) : s.receive}
                 </Button>
               }
-              onChange={onLedgerChange}
+              onChange={onStockChange}
               historyHref={(types, row) =>
                 stockProductHref(row?.product?.id ?? "", { tab: "history", period, farmId, types })
               }
@@ -113,8 +115,7 @@ export function StockList() {
               farmId={farmId}
               view={readStockHistoryView(search)}
               farmFilter={farmFilter}
-              onClearFarm={() => changeFarm(null)}
-              onChange={onHistoryChange}
+              onChange={onStockChange}
             />
           )}
         </Tabs.Panel>

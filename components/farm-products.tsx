@@ -1,5 +1,6 @@
 "use client";
 
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import {
   ActionIcon,
@@ -82,6 +83,7 @@ export function FarmProducts({ farm, onRefreshFarm, isTabActive = true, onAccess
   const context = readFarmSupplyContext(params);
   const { search, page, categoryId = "" } = context;
   const [draft, setDraft] = useState(search);
+  const filters = useListFilterDraft({ categoryId });
   const [categoriesRequested, setCategoriesRequested] = useState(false);
   const [addOpen, setAddOpen] = useState<boolean>();
   const [selection, setSelection] = useState<RemovalSelection>();
@@ -349,24 +351,40 @@ export function FarmProducts({ farm, onRefreshFarm, isTabActive = true, onAccess
             if (search) change({ search: "" });
           },
         }}
-        filterPopover={{
-          label: t.users.filter,
-          activeCount: categoryId ? 1 : 0,
-          onOpen: () => setCategoriesRequested(true),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !categoryId,
-          onClear: () => change({ categoryId: undefined }),
-          children: (
-            <FarmProductCategoryFilter
-              categories={categories}
-              value={categoryId}
-              onChange={(value) => change({ categoryId: value || undefined })}
-              pending={categoriesQuery.isPending}
-              fetching={categoriesQuery.isFetching}
-              disabled={!categoriesQuery.isSuccess || categoriesQuery.isFetching}
-            />
-          ),
-        }}
+        filterPopover={
+          isTabActive
+            ? {
+                label: t.users.filter,
+                activeCount: categoryId ? 1 : 0,
+                onOpen: () => {
+                  filters.reset();
+                  setCategoriesRequested(true);
+                },
+                onDismiss: filters.reset,
+                clearLabel: t.common.clearFilters,
+                clearDisabled: !categoryId && !filters.draft.categoryId,
+                onClear: () => {
+                  filters.setDraft({ categoryId: "" });
+                  if (categoryId) change({ categoryId: undefined });
+                },
+                apply: {
+                  label: t.users.applyFilters,
+                  disabled: !filters.changed,
+                  onApply: () => change({ categoryId: filters.draft.categoryId || undefined }),
+                },
+                children: (
+                  <FarmProductCategoryFilter
+                    categories={categories}
+                    value={filters.draft.categoryId}
+                    onChange={(value) => filters.setDraft({ categoryId: value ?? "" })}
+                    pending={categoriesQuery.isPending}
+                    fetching={categoriesQuery.isFetching}
+                    disabled={!categoriesQuery.isSuccess || categoriesQuery.isFetching}
+                  />
+                ),
+              }
+            : undefined
+        }
         refresh={{
           label: c.refreshSupply,
           onRefresh: async () => {

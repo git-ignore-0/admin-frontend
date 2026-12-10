@@ -59,11 +59,13 @@ export function StockFarmSelect({
   const s = stockLedgerCopy(locale);
   const [opened, setOpened] = useState(false);
   const [input, setInput] = useState("");
+  const [picked, setPicked] = useState<Pick<Farm, "id" | "name_vi" | "name_en">>();
+  const pickedFarm = picked?.id === value ? picked : undefined;
   const selected = useQuery({
     ...stockFarmQuery(value ?? ""),
-    enabled: Boolean(value) && selectedFarm === undefined,
+    enabled: Boolean(value) && selectedFarm === undefined && !pickedFarm,
   });
-  const known = selectedFarm === undefined ? selected.data : selectedFarm;
+  const known = selectedFarm === undefined ? (pickedFarm ?? selected.data) : selectedFarm;
   const selectedLabel = known ? farmName(known, locale) : value ? unresolvedLabel : undefined;
   // Mantine fills the search box with the chosen label; that is not a search.
   const typed = input.trim() === selectedLabel ? "" : input.trim();
@@ -98,7 +100,10 @@ export function StockFarmSelect({
       onDropdownOpen={() => setOpened(true)}
       // Closed, the list is not shown: do not refetch it on window focus.
       onDropdownClose={() => setOpened(false)}
-      onChange={(id) => onChange(id)}
+      onChange={(id) => {
+        setPicked(farms.data?.data.find((farm) => farm.id === id));
+        onChange(id);
+      }}
     />
   );
 }

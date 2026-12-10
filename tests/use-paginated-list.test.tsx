@@ -66,19 +66,17 @@ it("aborts superseded reads and ignores their late data, failures, and loading u
   expect(requests[2].signal.aborted).toBe(false);
 });
 
-it("cancels on reload, replaceData and unmount, keeping replacements stable", async () => {
+it("cancels on reload and unmount while rejecting a superseded read", async () => {
   const { requests, fetchPage } = pendingTransport();
   const { result, unmount } = renderHook(() => usePaginatedList({ fetchPage, getErrorMessage }));
   act(() => result.current.reload());
   expect(requests[0].signal.aborted).toBe(true);
   expect(requests[1].page).toBe(1);
-  const replacement = pageData(1, "replacement");
-  act(() => result.current.replaceData(replacement.data, replacement.meta));
-  expect(requests[1].signal.aborted).toBe(true);
-  await act(async () => requests[1].resolve(pageData(1, "obsolete")));
+  await act(async () => requests[1].resolve(pageData(1, "latest")));
+  await act(async () => requests[0].resolve(pageData(1, "obsolete")));
   expect(result.current).toMatchObject({
-    items: replacement.data,
-    meta: replacement.meta,
+    items: ["latest"],
+    meta: pageData(1, "").meta,
     loading: false,
     error: "",
   });
@@ -101,6 +99,62 @@ it("does not display cancellation and still handles a genuine error from a one-a
   act(() => result.current.reload());
   await waitFor(() => expect(result.current.items).toEqual(["ready"]));
   expect(result.current).toMatchObject({ error: "", loading: false, meta: pageData(1, "").meta });
+});
+
+it.each(["data", "denial"] as const)(
+  "ignores late %s across disable and re-enable of the same query",
+  async (completion) => {
+    const { requests, fetchPage } = pendingTransport();
+    const { result, rerender } = renderHook(
+      ({ enabled }) => usePaginatedList({ fetchPage, getErrorMessage, enabled }),
+      { initialProps: { enabled: true } },
+    );
+    await act(async () => requests[0].resolve(pageData(1, "previous")));
+    act(result.current.reload);
+    rerender({ enabled: false });
+    expect(requests[1].signal.aborted).toBe(true);
+    expect(result.current).toMatchObject({ items: null, meta: null, error: "", loading: false });
+    act(result.current.reload);
+    expect(requests).toHaveLength(2);
+    rerender({ enabled: true });
+    expect(requests).toHaveLength(3);
+    await act(async () => requests[2].resolve(pageData(1, "fresh")));
+    await act(async () => {
+      if (completion === "data") requests[1].resolve(pageData(1, "private"));
+      else requests[1].reject(Object.assign(new Error("forbidden"), { status: 403 }));
+    });
+    expect(result.current).toMatchObject({ items: ["fresh"], error: "", loading: false });
+  },
+);
+
+it("changes query identity on the same controlled page and delegates page navigation", async () => {
+  const { requests, fetchPage } = pendingTransport();
+  const onPage = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ key, page }) =>
+      usePaginatedList({
+        fetchPage,
+        getErrorMessage,
+        requestKey: key,
+        controlledPage: page,
+        onPage,
+      }),
+    { initialProps: { key: "original", page: 2 } },
+  );
+  rerender({ key: "filtered", page: 2 });
+  expect(requests[0].signal.aborted).toBe(true);
+  await act(async () => requests[1].resolve(pageData(2, "filtered result")));
+  await act(async () => requests[0].reject(Object.assign(new Error("forbidden"), { status: 403 })));
+  expect(result.current).toMatchObject({ items: ["filtered result"], error: "", page: 2 });
+  act(() => result.current.setPage(3));
+  expect(onPage).toHaveBeenCalledExactlyOnceWith(3);
+  expect(requests).toHaveLength(2);
+  expect(result.current.page).toBe(2);
+  rerender({ key: "filtered", page: 3 });
+  expect(requests).toHaveLength(3);
+  expect(result.current).toMatchObject({ items: null, meta: null, loading: true });
+  await act(async () => requests[2].resolve(pageData(3, "third page")));
+  expect(result.current).toMatchObject({ items: ["third page"], page: 3, loading: false });
 });
 
 it.each([

@@ -90,6 +90,8 @@ describe("store product filters", () => {
     await screen.findByText("70 kết quả");
     fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
     selectOption(screen.getByRole("combobox", { name: "Hình thức bán" }), "true");
+    expect(mocks.push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     expect(mocks.push).toHaveBeenCalledWith(
       "/store-catalog/products?search=rau&status=draft&csa_eligible=true",
       { scroll: false },
@@ -119,6 +121,7 @@ describe("store product filters", () => {
     fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
     expect(screen.getByRole("combobox", { name: "Trạng thái" })).toHaveValue("Tất cả");
     selectOption(screen.getByRole("combobox", { name: "Trạng thái" }), "active");
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
     expect(mocks.push).toHaveBeenCalledWith("/store-catalog/products?status=active", {
       scroll: false,
     });
@@ -163,7 +166,7 @@ describe("store product filters", () => {
     expect(mocks.categories).toHaveBeenCalledTimes(1);
   });
 
-  it("clears the search, applied filters and page from the filter popover", async () => {
+  it("clears the filters and page while preserving search", async () => {
     mocks.search = new URLSearchParams(
       "page=2&search=rau&category_id=category-1&status=draft&csa_eligible=false",
     );
@@ -171,8 +174,10 @@ describe("store product filters", () => {
     await screen.findByText("70 kết quả");
     fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (3)" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Xóa bộ lọc" }));
-    expect(screen.getByRole("searchbox")).toHaveValue("");
-    expect(mocks.push).toHaveBeenCalledWith("/store-catalog/products", { scroll: false });
+    expect(screen.getByRole("searchbox")).toHaveValue("rau");
+    expect(mocks.push).toHaveBeenCalledWith("/store-catalog/products?search=rau", {
+      scroll: false,
+    });
   });
 
   it("replaces only the invalid page when a filtered result set shrinks", async () => {

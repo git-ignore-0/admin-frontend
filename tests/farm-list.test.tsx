@@ -5,6 +5,7 @@ import type { NextRouter } from "next/router";
 import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "@/tests/deferred";
+import { selectOption } from "@/tests/select-option";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminNavigationProvider } from "@/components/admin-navigation-link";
@@ -111,6 +112,29 @@ it("shows a single directory with normal farm links for obsolete Tracker list co
     `/farms/${farm.id}?search=green&is_active=true&page=3`,
     { replace: undefined, scroll: undefined },
   );
+});
+
+it("discards an unapplied status draft and applies it once without losing search", async () => {
+  searchParams = new URLSearchParams("search=green&page=2");
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [farm],
+    meta: { page: 2, page_size: 20, total: 21 },
+  });
+  renderFarmList("en");
+  await screen.findByRole("link", { name: "Green Valley" });
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  selectOption(screen.getByRole("combobox"), "false");
+  expect(router.push).not.toHaveBeenCalled();
+  expect(apiEnvelope).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Apply" }), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  expect(screen.getByRole("combobox")).toHaveValue("All");
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  selectOption(screen.getByRole("combobox"), "false");
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(router.push).toHaveBeenCalledExactlyOnceWith("/farms?search=green&is_active=false", {
+    scroll: false,
+  });
 });
 
 it("shows total supplied products and current stock coverage in one column", async () => {

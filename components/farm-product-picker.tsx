@@ -17,6 +17,7 @@ import { ProductThumbnail } from "@/components/product-thumbnail";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { useToast } from "@/components/toast-provider";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { requestErrorMessage } from "@/lib/client-error";
 import { normalizeFarmSupplySearch } from "@/lib/farm-navigation";
 import {
@@ -95,6 +96,9 @@ export function FarmProductPicker({
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const filters = useListFilterDraft({ categoryId });
+  const [filterOpened, setFilterOpened] = useState(false);
+  if (filterOpened && (reviewing || write.unresolved)) setFilterOpened(false);
   const [page, setPage] = useState(1);
   const [catalogIssues, setCatalogIssues] = useState(() => new Map<string, string>());
   const readsEnabled = !write.unresolved && !access.error && currentSession();
@@ -320,6 +324,7 @@ export function FarmProductPicker({
       title={c.addProduct}
       size="xl"
       busy={write.pending}
+      closeOnEscape={!filterOpened}
       busyLabel={c.saving}
       cancelLabel={c.cancel}
       confirmLabel={c.addProduct}
@@ -400,16 +405,35 @@ export function FarmProductPicker({
                 label: t.users.filter,
                 activeCount: categoryId ? 1 : 0,
                 clearLabel: t.common.clearFilters,
-                clearDisabled: !categoryId,
-                onClear: () => applyCategory(""),
+                onOpen: () => {
+                  filters.reset();
+                  setFilterOpened(true);
+                },
+                onDismiss: () => {
+                  filters.reset();
+                  setFilterOpened(false);
+                },
+                clearDisabled: !categoryId && !filters.draft.categoryId,
+                onClear: () => {
+                  filters.setDraft({ categoryId: "" });
+                  if (categoryId) applyCategory("");
+                },
+                apply: {
+                  label: t.users.applyFilters,
+                  disabled: !filters.changed,
+                  onApply: () => {
+                    applyCategory(filters.draft.categoryId);
+                    setFilterOpened(false);
+                  },
+                },
                 children: (
                   <FarmProductCategoryFilter
                     categories={categories}
                     pending={categoriesQuery.isPending}
                     fetching={categoriesQuery.isFetching}
                     disabled={locked || !categoriesQuery.isSuccess || categoriesQuery.isFetching}
-                    value={categoryId}
-                    onChange={applyCategory}
+                    value={filters.draft.categoryId}
+                    onChange={(value) => filters.setDraft({ categoryId: value ?? "" })}
                   />
                 ),
               }}

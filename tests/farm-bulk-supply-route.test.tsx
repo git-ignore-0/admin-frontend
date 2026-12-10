@@ -82,7 +82,7 @@ vi.mock("@/components/farm-bulk-supply-form", () => ({
     onSubmit: (input: FarmSupplyInput<FarmBulkSupplyProduct>) => void;
     review?: ReactNode;
     emptyLabel?: string;
-    filterPopover?: { onOpen?: () => void; children?: ReactNode };
+    filterPopover?: { onOpen?: () => void; apply: { onApply: () => void }; children?: ReactNode };
   }) => (
     <>
       {emptyLabel && <p>{emptyLabel}</p>}
@@ -114,6 +114,7 @@ vi.mock("@/components/farm-bulk-supply-form", () => ({
       {review}
       <button onClick={() => filterPopover?.onOpen?.()}>Open filter</button>
       {filterPopover?.children}
+      <button onClick={() => filterPopover?.apply.onApply()}>Apply filters</button>
       <output data-testid="draft">{JSON.stringify(draft)}</output>
     </>
   ),
@@ -603,6 +604,7 @@ it("narrows the receipt's product list by category", async () => {
   const control = screen.getByRole("combobox", { name: "Danh mục" });
   await waitFor(() => expect(control).toBeEnabled());
   selectOption(control, greens);
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
   await waitFor(() =>
     expect(listFarmProducts).toHaveBeenLastCalledWith(
       id,

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
@@ -8,6 +9,9 @@ import { StockFarmSelect } from "@/components/stock-farm-select";
 import { StockList } from "@/components/stock-list";
 import { StockProductDetail } from "@/components/stock-product-detail";
 import { ToastProvider } from "@/components/toast-provider";
+import { selectOption } from "@/tests/select-option";
+import { deferred } from "@/tests/deferred";
+import { stockReportKey } from "@/lib/stock-ledger-api";
 import {
   farm,
   farmId,
@@ -173,7 +177,7 @@ it("shows history filters as removable badges named from the rows", async () => 
 });
 
 it("clears the Farm from the stock history filter without clearing the movement type", async () => {
-  search = new URLSearchParams(`tab=history&farm=${farmId}&type=damaged`);
+  search = new URLSearchParams(`tab=history&farm=${farmId}&type=damaged&page=3`);
   respond({
     "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
     [`admin/farms/${farmId}`]: { data: fullFarm },
@@ -287,6 +291,7 @@ it("rounds a waste rate down so it never shows as the high-waste threshold", asy
 });
 
 it("keeps the Farm totals in the ledger tab and opens a Farm's batches from its row", async () => {
+  search = new URLSearchParams("history_page=4");
   respond(farmRows);
   view(<StockProductDetail productId={productId} />);
 
@@ -302,7 +307,7 @@ it("keeps the Farm totals in the ledger tab and opens a Farm's batches from its 
   ).toHaveAttribute("href", `${base}&farm=${farmId}&type=damaged%2Clost`);
   expect(screen.getByRole("link", { name: "Trang trại A" })).toHaveAttribute(
     "href",
-    `/stock/products/${productId}?tab=batches&farm=${farmId}`,
+    `/stock/products/${productId}?history_page=4&tab=batches&farm=${farmId}`,
   );
   expect(screen.queryByRole("link", { name: /^Nhập hàng/u })).not.toBeInTheDocument();
   expect(paths()).toEqual(["/api/backend/admin/stock-ledger"]);
@@ -310,10 +315,121 @@ it("keeps the Farm totals in the ledger tab and opens a Farm's batches from its 
   fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
   fireEvent.click(await screen.findByRole("combobox", { name: "Trang trại" }));
   fireEvent.click(await screen.findByRole("option", { name: "Trang trại B" }));
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
   expect(push).toHaveBeenLastCalledWith(`/stock/products/${productId}?farm=${farmB.id}`, {
     scroll: false,
   });
 });
+
+it.each([
+  { scope: "stock", element: <StockList />, pathname: "/stock", clear: false },
+  {
+    scope: "product",
+    element: <StockProductDetail productId={productId} />,
+    pathname: `/stock/products/${productId}`,
+    clear: false,
+  },
+  { scope: "stock", element: <StockList />, pathname: "/stock", clear: true },
+  {
+    scope: "product",
+    element: <StockProductDetail productId={productId} />,
+    pathname: `/stock/products/${productId}`,
+    clear: true,
+  },
+])(
+  "preserves the history page when only sorting changes in $scope (clear=$clear)",
+  async ({ element, pathname, clear }) => {
+    search = new URLSearchParams(clear ? "history_page=4&sort=name" : "history_page=4");
+    respond({
+      "admin/stock-ledger":
+        pathname === "/stock"
+          ? { data: [ledgerRow], meta: ledgerMeta }
+          : farmRows["admin/stock-ledger"],
+    });
+    view(element);
+    await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
+    fireEvent.click(screen.getByRole("button", { name: clear ? "Bộ lọc (1)" : "Bộ lọc" }));
+    if (clear) fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+    else {
+      selectOption(screen.getByRole("combobox", { name: "Sắp xếp" }), "name");
+      fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    }
+    expect(push).toHaveBeenLastCalledWith(
+      `${pathname}?history_page=4${clear ? "" : "&sort=name"}`,
+      { scroll: false },
+    );
+  },
+);
+
+it.each([
+  { element: <StockList />, pathname: "/stock" },
+  {
+    element: <StockProductDetail productId={productId} />,
+    pathname: `/stock/products/${productId}`,
+  },
+])(
+  "applies a history Farm once while preserving movement type and period in $pathname",
+  async ({ element, pathname }) => {
+    search = new URLSearchParams(
+      "tab=history&from=2026-11-01&to=2026-11-30&type=damaged&page=2&history_page=4",
+    );
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(input, "https://admin.test");
+      const page = Number(url.searchParams.get("page") ?? 1);
+      if (url.pathname.endsWith("stock-history"))
+        return Response.json({
+          data: [
+            {
+              ...historyEntry,
+              farm: url.searchParams.get("farm_id") === farmB.id ? farmB : historyEntry.farm,
+            },
+          ],
+          meta: { page, page_size: 30, total: 120 },
+        });
+      if (url.pathname.endsWith("stock-ledger"))
+        return Response.json({
+          ...farmRows["admin/stock-ledger"],
+          meta: { ...farmRows["admin/stock-ledger"].meta, page, total: 60 },
+        });
+      if (url.pathname.endsWith("/farms"))
+        return Response.json({
+          data: [{ ...fullFarm, ...farmB }],
+          meta: { page: 1, page_size: 20, total: 1 },
+        });
+      return Response.json({ errors: [{ code: "not_found" }] }, { status: 404 });
+    });
+    const historyReads = () =>
+      fetchMock.mock.calls
+        .map(([url]) => new URL(url, "https://admin.test"))
+        .filter((url) => url.pathname.endsWith("stock-history"));
+    view(element);
+    await screen.findByText("Dập");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Trang trại" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Trang trại B" }));
+    expect(historyReads()).toHaveLength(1);
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    expect(push).toHaveBeenCalledExactlyOnceWith(
+      `${pathname}?tab=history&from=2026-11-01&to=2026-11-30&type=damaged&farm=${farmB.id}`,
+      { scroll: false },
+    );
+    act(() => {
+      search = new URL(push.mock.calls[0][0], "https://admin.test").searchParams;
+      listeners.forEach((listener) => listener());
+    });
+    await waitFor(() => expect(historyReads()).toHaveLength(2));
+    const next = historyReads()[1].searchParams;
+    expect(next.get("page")).toBe("1");
+    expect(next.get("farm_id")).toBe(farmB.id);
+    expect(next.get("start")).toBe("2026-11-01");
+    expect(next.get("end")).toBe("2026-11-30");
+    expect(next.get("type")).toBe("damaged");
+    expect(await screen.findByText("Dập")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  },
+);
 
 it("heads the product with its whole stock and flags units not yet closed", async () => {
   const [row] = farmRows["admin/stock-ledger"].data;
@@ -588,6 +704,59 @@ it("does not page a new filter by the previous filter's page count", async () =>
   listeners.forEach((listener) => listener());
   await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1));
   await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("reuses the selected Farm option without an extra draft label request", async () => {
+  respond({
+    "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
+    "admin/farms": { data: [fullFarm], meta: { page: 1, page_size: 20, total: 1 } },
+  });
+  view(<StockList />);
+  await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Trang trại" }));
+  const option = await screen.findByRole("option", { name: "Trang trại A" });
+  await act(async () => fireEvent.click(option));
+  expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
+  expect(push).not.toHaveBeenCalled();
+  expect(paths()).toEqual(["/api/backend/admin/stock-ledger", "/api/backend/admin/farms"]);
+});
+
+it("cannot change a draft through an already-open sort menu during background refresh", async () => {
+  respond({ "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta } });
+  let refresh!: () => void;
+  function BackgroundRefresh() {
+    const client = useQueryClient();
+    refresh = () => {
+      void client.invalidateQueries({ queryKey: stockReportKey });
+    };
+    return null;
+  }
+  view(
+    <>
+      <StockList />
+      <BackgroundRefresh />
+    </>,
+  );
+  await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  const sort = screen.getByRole("combobox", { name: "Sắp xếp" });
+  fireEvent.click(sort);
+  const pending = deferred<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  act(refresh);
+  await waitFor(() =>
+    expect(screen.getByRole("table", { name: "Bảng nhập – xuất – tồn" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    ),
+  );
+  // This option was already open before the native fieldset became disabled.
+  fireEvent.click(screen.getByRole("option", { name: "Tên" }));
+  expect(sort).toHaveValue("Bỏ đi nhiều nhất");
+  await act(async () => pending.resolve(Response.json({ data: [ledgerRow], meta: ledgerMeta })));
+  expect(screen.getByRole("button", { name: "Áp dụng" })).toBeDisabled();
   expect(push).not.toHaveBeenCalled();
 });
 

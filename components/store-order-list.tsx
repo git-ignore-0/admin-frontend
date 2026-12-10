@@ -40,6 +40,7 @@ import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-or
 import { useStoreOrderInvoice } from "@/components/use-store-order-invoice";
 import { StoreOrderPaymentStatus } from "@/components/store-order-summary";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { formatAdminDateTime } from "@/lib/admin-date";
 import { userAccountPhone } from "@/lib/admin-users";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
@@ -94,6 +95,13 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
               ? t.users.offline
               : "";
   const [query, setQuery] = useState(search);
+  const compactStatusFilter = contentWidth < 880;
+  const filters = useListFilterDraft({ status, paymentStatus, source, overdue, sort });
+  const [previousCompact, setPreviousCompact] = useState(compactStatusFilter);
+  if (previousCompact !== compactStatusFilter) {
+    setPreviousCompact(compactStatusFilter);
+    filters.setDraft((draft) => ({ ...draft, status }));
+  }
   useEffect(() => setQuery(search), [search]);
   const listRoot = useRef<HTMLDivElement>(null);
   const tableScroll = useRef<HTMLDivElement>(null);
@@ -220,7 +228,6 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
   const narrowingFilters = Boolean(search || status || paymentStatus || source || overdue);
   const filtersApplied = narrowingFilters || sort !== "created_desc";
   const initialLoading = loading && items === null;
-  const compactStatusFilter = contentWidth < 880;
   const statusOptions = [
     { value: "", label: c.all },
     ...storeOrderStatuses.map((value) => ({
@@ -445,8 +452,32 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
             Number(overdue) +
             Number(sort !== "created_desc"),
           clearLabel: t.common.clearFilters,
-          clearDisabled: !filtersApplied && !query,
-          onClear: clear,
+          onOpen: filters.reset,
+          onDismiss: filters.reset,
+          clearDisabled:
+            !status &&
+            !paymentStatus &&
+            !source &&
+            !overdue &&
+            sort === "created_desc" &&
+            !filters.changed,
+          onClear: () => {
+            const next = {
+              status: "" as const,
+              paymentStatus: "" as const,
+              source: "" as const,
+              overdue: false,
+              sort: "created_desc" as const,
+            };
+            filters.setDraft(next);
+            if (status || paymentStatus || source || overdue || sort !== "created_desc")
+              navigateList({ ...next, page: 1 });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: !filters.changed,
+            onApply: () => navigateList({ ...filters.draft, page: 1 }),
+          },
           children: (
             <>
               {compactStatusFilter && (
@@ -454,8 +485,13 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                   comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
                   label={c.orderStatus}
                   disabled={loading}
-                  value={status}
-                  onChange={changeStatus}
+                  value={filters.draft.status}
+                  onChange={(value) =>
+                    filters.setDraft((current) => ({
+                      ...current,
+                      status: storeOrderStatuses.find((status) => status === value) ?? "",
+                    }))
+                  }
                   data={statusOptions}
                 />
               )}
@@ -463,13 +499,13 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                 comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
                 label={c.paymentStatus}
                 disabled={loading}
-                value={paymentStatus}
-                onChange={(value) => {
-                  navigateList({
+                value={filters.draft.paymentStatus}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({
+                    ...current,
                     paymentStatus: (value ?? "") as StorePaymentStatus | "",
-                    page: 1,
-                  });
-                }}
+                  }))
+                }
                 data={[
                   { value: "", label: c.all },
                   ...Object.entries(c.paymentStatuses).map(([value, label]) => ({ value, label })),
@@ -479,10 +515,13 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                 comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
                 label={c.source}
                 disabled={loading}
-                value={source}
-                onChange={(value) => {
-                  navigateList({ source: (value ?? "") as StoreOrderSource | "", page: 1 });
-                }}
+                value={filters.draft.source}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({
+                    ...current,
+                    source: (value ?? "") as StoreOrderSource | "",
+                  }))
+                }
                 data={[
                   { value: "", label: c.all },
                   ...Object.entries(c.sources).map(([value, label]) => ({ value, label })),
@@ -492,10 +531,10 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                 comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
                 label={c.deliveryDate}
                 disabled={loading}
-                value={overdue ? "overdue" : ""}
-                onChange={(value) => {
-                  navigateList({ overdue: value === "overdue", page: 1 });
-                }}
+                value={filters.draft.overdue ? "overdue" : ""}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({ ...current, overdue: value === "overdue" }))
+                }
                 data={[
                   { value: "", label: c.all },
                   { value: "overdue", label: c.overdue },
@@ -505,10 +544,10 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                 comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
                 label={c.sort}
                 disabled={loading}
-                value={sort}
-                onChange={(value) => {
-                  navigateList({ sort: value as StoreOrderSort, page: 1 });
-                }}
+                value={filters.draft.sort}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({ ...current, sort: value as StoreOrderSort }))
+                }
                 data={Object.entries(c.sorts).map(([value, label]) => ({ value, label }))}
               />
             </>

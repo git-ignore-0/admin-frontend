@@ -104,7 +104,6 @@ admin/users/{user}/reset-password	POST	no
 admin/users/{user}/shipping-address	PUT	no
 admin/rewards	GET,POST	no
 admin/rewards/{reward}	GET,PATCH	no
-admin/rewards/reorder	POST	no
 admin/rewards/media	POST	no
 admin/redemptions	GET	no
 admin/redemptions/{redemption}	GET	no

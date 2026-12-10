@@ -3,21 +3,32 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useCallback } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  AdminBreadcrumbProvider,
+  useAdminBreadcrumbs,
+} from "@/components/admin-breadcrumb-context";
+import { AdminHeaderContent } from "@/components/admin-header";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
+import { AdminShell } from "@/components/admin-shell";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { RedemptionDetailView } from "@/components/redemption-detail";
 import { RedemptionList } from "@/components/redemption-list";
 import { RewardEditor } from "@/components/reward-editor";
 import { RewardList } from "@/components/reward-list";
 import { ToastProvider } from "@/components/toast-provider";
-import { api, apiEnvelope } from "@/lib/client-api";
+import { api, apiEnvelope, ADMIN_SESSION_CHANGED_EVENT } from "@/lib/client-api";
+import { deferred } from "@/tests/deferred";
 import type { PaginationMeta, RedemptionDetail, RedemptionListItem, Reward } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
 
 const replace = vi.fn();
 
-vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
+vi.mock("@/lib/client-api", async (original) => ({
+  ...(await original<typeof import("@/lib/client-api")>()),
+  api: vi.fn(),
+  apiEnvelope: vi.fn(),
+}));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   function navigate(href: string, replaceHistory = false) {
@@ -53,7 +64,12 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/rewards");
+  delete document.documentElement.dataset.adminPageSession;
 });
+
+function RewardBreadcrumbHeader() {
+  return <AdminHeaderContent items={useAdminBreadcrumbs([])} />;
+}
 
 function providers(children: React.ReactNode) {
   return render(
@@ -84,26 +100,6 @@ function PaginatedRedemptionHarness({
         <span key={item.id}>{item.user.name}</span>
       ))}
       {meta && <span data-testid="redemption-harness-total">{meta.total}</span>}
-    </div>
-  );
-}
-
-function PaginatedRewardHarness({
-  fetcher,
-  requestKey,
-}: {
-  fetcher: (requestKey: string, page: number) => Promise<{ data: Reward[]; meta: PaginationMeta }>;
-  requestKey: string;
-}) {
-  const fetchPage = useCallback((page: number) => fetcher(requestKey, page), [fetcher, requestKey]);
-  const getErrorMessage = useCallback(() => "load failed", []);
-  const { items, meta } = usePaginatedList({ fetchPage, getErrorMessage });
-  return (
-    <div>
-      {items?.map((item) => (
-        <span key={item.id}>{item.translations[1]?.name}</span>
-      ))}
-      {meta && <span data-testid="reward-harness-total">{meta.total}</span>}
     </div>
   );
 }
@@ -202,80 +198,305 @@ describe("rewards", () => {
     expect(screen.queryByText(/out of stock/i)).not.toBeInTheDocument();
   });
 
-  it("hides the previous reward page while loading another page", async () => {
+  it("loads every server page before showing results and paginates locally", async () => {
+    const firstPage = [
+      reward,
+      ...Array.from({ length: 29 }, (_, index) => ({
+        ...reward,
+        id: `reward-${index}`,
+        translations: reward.translations.map((value) => ({
+          ...value,
+          name: `Other reward ${index}`,
+        })),
+      })),
+    ];
     let resolvePage!: (value: { data: Reward[]; meta: PaginationMeta }) => void;
-    vi.mocked(apiEnvelope).mockImplementation(async (path: string) => {
-      if (path.endsWith("page=2")) {
-        return new Promise((resolve) => {
-          resolvePage = resolve;
-        });
-      }
-      return {
-        data: [reward, secondReward],
-        meta: { page: 1, page_size: 30, total: 31 },
-      };
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      if (path === "admin/rewards?page=1")
+        return { data: firstPage, meta: { page: 1, page_size: 30, total: 31 } };
+      return new Promise((resolve) => {
+        resolvePage = resolve;
+      });
     });
     providers(<RewardList />);
-
-    const detailLink = await screen.findByRole("link", { name: "Edit: Seasonal vegetables" });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    await waitFor(() =>
-      expect(apiEnvelope).toHaveBeenLastCalledWith(
-        "admin/rewards?page=2",
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      ),
-    );
-    expect(detailLink).not.toBeInTheDocument();
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("status")).toHaveTextContent("Loading rewards…");
-    expect(
-      screen.queryByRole("button", { name: "Move Seasonal vegetables down" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Page 1/2" })).not.toBeInTheDocument();
-    expect(screen.queryByText("31 results")).not.toBeInTheDocument();
-
+    expect(screen.queryByRole("link", { name: "Edit: Seasonal vegetables" })).toBeNull();
+    expect(screen.queryByText("31 results")).toBeNull();
     await act(async () =>
-      resolvePage({
-        data: [secondReward],
-        meta: { page: 2, page_size: 30, total: 31 },
-      }),
+      resolvePage({ data: [secondReward], meta: { page: 2, page_size: 30, total: 31 } }),
     );
+    expect(await screen.findByRole("link", { name: "Edit: Seasonal vegetables" })).toBeVisible();
+    expect(screen.getByText("31 results")).toBeVisible();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(3);
+    expect(document.querySelector("[draggable]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("link", { name: "Edit: Seed box" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Edit: Seasonal vegetables" })).toBeNull();
+    expect(window.location.search).toBe("?page=2");
+    expect(apiEnvelope).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(apiEnvelope).mock.calls.every(([, init]) => !init?.method)).toBe(true);
   });
 
-  it("ignores stale reward list data and metadata", async () => {
-    let resolveOld!: (value: { data: Reward[]; meta: PaginationMeta }) => void;
-    let resolveNew!: (value: { data: Reward[]; meta: PaginationMeta }) => void;
-    const fetcher = vi.fn(
-      (requestKey: string) =>
-        new Promise<{ data: Reward[]; meta: PaginationMeta }>((resolve) => {
-          if (requestKey === "old") resolveOld = resolve;
-          else resolveNew = resolve;
-        }),
+  it("searches both languages across server pages and applies status drafts locally", async () => {
+    const hidden = {
+      ...secondReward,
+      is_active: false,
+      translations: [
+        { ...secondReward.translations[0], name: "Quà hạt giống" },
+        secondReward.translations[1],
+      ],
+    };
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      const page = Number(new URL(String(path), "https://admin.test").searchParams.get("page"));
+      return { data: [page === 1 ? reward : hidden], meta: { page, page_size: 1, total: 2 } };
+    });
+    providers(<RewardList />);
+    await screen.findByText("2 results");
+    const search = screen.getByRole("searchbox", { name: "Search rewards" });
+    fireEvent.change(search, { target: { value: "Quà hạt" } });
+    fireEvent.submit(screen.getByRole("search", { name: "Search rewards" }));
+    expect(await screen.findByRole("link", { name: "Edit: Seed box" })).toBeVisible();
+    expect(screen.getByText("1 result")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    selectOption(screen.getByRole("combobox", { name: "Status" }), "true");
+    expect(screen.getByRole("link", { name: "Edit: Seed box" })).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Apply" }), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveAttribute(
+      "placeholder",
+      "All statuses",
     );
-    const view = render(<PaginatedRewardHarness fetcher={fetcher} requestKey="old" />);
-    await waitFor(() => expect(fetcher).toHaveBeenCalledWith("old", 1));
-    view.rerender(<PaginatedRewardHarness fetcher={fetcher} requestKey="new" />);
-    await waitFor(() => expect(fetcher).toHaveBeenCalledWith("new", 1));
+    selectOption(screen.getByRole("combobox", { name: "Status" }), "true");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText("No rewards match the filters.")).toBeVisible();
+    expect(window.location.search).toContain("is_active=true");
+    fireEvent.click(screen.getByRole("button", { name: "Filter (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters: Status" }));
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("");
+    expect(screen.getByText("No rewards match the filters.")).toBeVisible();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Clear filters" }),
+    );
+    expect(await screen.findByRole("link", { name: "Edit: Seed box" })).toBeVisible();
+    expect(search).toHaveValue("Quà hạt");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Apply" }), { key: "Escape" });
+    fireEvent.change(search, { target: { value: "SEED BOX" } });
+    fireEvent.submit(screen.getByRole("search", { name: "Search rewards" }));
+    expect(screen.getByRole("link", { name: "Edit: Seed box" })).toBeVisible();
+    expect(apiEnvelope).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
+    expect(await screen.findByRole("link", { name: "Edit: Seed box" })).toBeVisible();
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(4));
+    expect(search).toHaveValue("SEED BOX");
+  });
 
-    await act(async () =>
-      resolveNew({
-        data: [secondReward],
-        meta: { page: 1, page_size: 30, total: 2 },
-      }),
-    );
-    expect(await screen.findByText("Seed box")).toBeVisible();
-    expect(screen.getByTestId("reward-harness-total")).toHaveTextContent("2");
+  it("matches Vietnamese text with canonically equivalent accent encoding", async () => {
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [
+        {
+          ...reward,
+          translations: [{ locale: "vi", name: "Quà hạt giống", short_description: "" }],
+        },
+      ],
+      meta: { page: 1, page_size: 30, total: 1 },
+    });
+    providers(<RewardList />);
+    await screen.findByText("1 result");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Qua\u0300 ha\u0323t" } });
+    fireEvent.submit(screen.getByRole("search", { name: "Search rewards" }));
+    expect(await screen.findByRole("link", { name: "Edit: Quà hạt giống" })).toBeVisible();
+  });
 
-    await act(async () =>
-      resolveOld({
-        data: [reward],
-        meta: { page: 1, page_size: 30, total: 99 },
-      }),
+  it("restores URL filters, corrects an out-of-range page and follows history changes", async () => {
+    window.history.replaceState(null, "", "/rewards?search=Rau&is_active=true&page=5");
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [reward, { ...secondReward, is_active: false }],
+      meta: { page: 1, page_size: 30, total: 2 },
+    });
+    providers(<RewardList />);
+    expect(await screen.findByRole("link", { name: "Edit: Seasonal vegetables" })).toBeVisible();
+    await waitFor(() => expect(window.location.search).toBe("?search=Rau&is_active=true"));
+    expect(screen.getByText("1 result")).toBeVisible();
+    act(() => {
+      window.history.replaceState(null, "", "/rewards?search=Seed&is_active=false");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("link", { name: "Edit: Seed box" })).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Search rewards" })).toHaveValue("Seed");
+    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores the applied visibility when history changes while the filter stays open", async () => {
+    window.history.replaceState(null, "", "/rewards?is_active=false");
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [reward, { ...secondReward, is_active: false }],
+      meta: { page: 1, page_size: 30, total: 2 },
+    });
+    providers(<RewardList />);
+    await screen.findByRole("link", { name: "Edit: Seed box" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter (1)" }));
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("Hidden");
+    act(() => {
+      window.history.replaceState(null, "", "/rewards?is_active=true");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("link", { name: "Edit: Seasonal vegetables" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("Visible");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("preserves only the canonical list context through reward editor navigation", async () => {
+    const listUrl = "/rewards?search=Seed&is_active=false&page=2";
+    window.history.replaceState(null, "", `${listUrl}&returnTo=https://example.org`);
+    // Each server page has one record; filtering corrects page 2 to the matching first page.
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      const page = Number(new URL(String(path), "https://admin.test").searchParams.get("page"));
+      return {
+        data: [page === 1 ? reward : { ...secondReward, is_active: false }],
+        meta: { page, page_size: 1, total: 2 },
+      };
+    });
+    const view = providers(<RewardList />);
+    const edit = await screen.findByRole("link", { name: "Edit: Seed box" });
+    const context = "search=Seed&is_active=false";
+    expect(edit).toHaveAttribute("href", `/rewards/${secondReward.id}?${context}`);
+    expect(screen.getByRole("link", { name: "Create reward" })).toHaveAttribute(
+      "href",
+      `/rewards/new?${context}`,
     );
-    expect(screen.queryByText("Seasonal vegetables")).toBeNull();
-    expect(screen.getByText("Seed box")).toBeVisible();
-    expect(screen.getByTestId("reward-harness-total")).toHaveTextContent("2");
+    view.unmount();
+    window.history.replaceState(
+      null,
+      "",
+      `/rewards/${secondReward.id}?${context}&returnTo=https://example.org`,
+    );
+    vi.mocked(api).mockResolvedValue({ ...secondReward, is_active: false });
+    providers(
+      <AdminBreadcrumbProvider
+        pathname={`/rewards/${secondReward.id}`}
+        search={window.location.search}
+      >
+        <RewardBreadcrumbHeader />
+        <RewardEditor rewardId={secondReward.id} />
+      </AdminBreadcrumbProvider>,
+    );
+    await screen.findAllByDisplayValue("Seed box");
+    expect(screen.getByRole("link", { name: "Rewards" })).toHaveAttribute(
+      "href",
+      `/rewards?${context}`,
+    );
+    expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute(
+      "href",
+      `/rewards?${context}`,
+    );
+  });
+
+  it("does not expose a partial collection when a later page fails and retries from page one", async () => {
+    vi.mocked(apiEnvelope)
+      .mockResolvedValueOnce({ data: [reward], meta: { page: 1, page_size: 1, total: 2 } })
+      .mockRejectedValueOnce(new Error("network_error"))
+      .mockResolvedValueOnce({ data: [reward], meta: { page: 1, page_size: 1, total: 2 } })
+      .mockResolvedValueOnce({ data: [secondReward], meta: { page: 2, page_size: 1, total: 2 } });
+    providers(<RewardList />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not connect");
+    expect(screen.queryByRole("link", { name: "Edit: Seasonal vegetables" })).toBeNull();
+    expect(screen.queryByText(/\d+ results?/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("2 results")).toBeVisible();
+    expect(vi.mocked(apiEnvelope).mock.calls.map(([path]) => path)).toEqual([
+      "admin/rewards?page=1",
+      "admin/rewards?page=2",
+      "admin/rewards?page=1",
+      "admin/rewards?page=2",
+    ]);
+  });
+
+  it.each(["duplicate", "changed total", "short page"])(
+    "rejects an inconsistent collection: %s",
+    async (failure) => {
+      vi.mocked(apiEnvelope)
+        .mockResolvedValueOnce({ data: [reward], meta: { page: 1, page_size: 1, total: 2 } })
+        .mockResolvedValueOnce({
+          data: failure === "short page" ? [] : [failure === "duplicate" ? reward : secondReward],
+          meta: { page: 2, page_size: 1, total: failure === "changed total" ? 3 : 2 },
+        });
+      providers(<RewardList />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("unreadable response");
+      expect(screen.queryByText(/\d+ results?/)).toBeNull();
+      expect(apiEnvelope).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("aborts the collection read on unmount and never requests the remaining pages", async () => {
+    let resolvePage!: (value: { data: Reward[]; meta: PaginationMeta }) => void;
+    vi.mocked(apiEnvelope)
+      .mockResolvedValueOnce({ data: [reward], meta: { page: 1, page_size: 1, total: 3 } })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePage = resolve;
+          }),
+      );
+    const view = providers(<RewardList />);
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
+    const signal = vi.mocked(apiEnvelope).mock.calls[1][1]?.signal;
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () =>
+      resolvePage({ data: [secondReward], meta: { page: 2, page_size: 1, total: 3 } }),
+    );
+    expect(apiEnvelope).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts a retired shell session during page two and keeps a new session independent", async () => {
+    const oldPage = deferred<{ data: Reward[]; meta: PaginationMeta }>();
+    vi.mocked(apiEnvelope)
+      .mockResolvedValueOnce({ data: [reward], meta: { page: 1, page_size: 1, total: 3 } })
+      .mockReturnValueOnce(oldPage.promise);
+    const renderShell = (binding: string) =>
+      providers(
+        <AdminShell
+          user={{ name: "Admin", email: null, login_phone_number: null }}
+          sessionBinding={binding}
+        >
+          <RewardList />
+        </AdminShell>,
+      );
+    const first = renderShell("old-rewards-session");
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
+    const signal = vi.mocked(apiEnvelope).mock.calls[1][1]?.signal;
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent(ADMIN_SESSION_CHANGED_EVENT, { detail: "old-rewards-session" }),
+      ),
+    );
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    first.unmount();
+    delete document.documentElement.dataset.adminPageSession;
+    vi.mocked(apiEnvelope).mockResolvedValueOnce({
+      data: [
+        {
+          ...reward,
+          translations: [{ locale: "en", name: "New session gift", short_description: "" }],
+        },
+      ],
+      meta: { page: 1, page_size: 30, total: 1 },
+    });
+    renderShell("new-rewards-session");
+    expect(await screen.findByRole("link", { name: "Edit: New session gift" })).toBeVisible();
+    await act(async () =>
+      oldPage.resolve({ data: [secondReward], meta: { page: 2, page_size: 1, total: 3 } }),
+    );
+    expect(screen.queryByRole("link", { name: "Edit: Seed box" })).not.toBeInTheDocument();
+    expect(screen.getByText("1 result")).toBeVisible();
+    expect(vi.mocked(apiEnvelope).mock.calls.map(([path]) => path)).toEqual([
+      "admin/rewards?page=1",
+      "admin/rewards?page=2",
+      "admin/rewards?page=1",
+    ]);
   });
 
   it("retries a failed list load on the current page and shows a singular count", async () => {
@@ -294,70 +515,76 @@ describe("rewards", () => {
     expect(apiEnvelope).toHaveBeenNthCalledWith(2, "admin/rewards?page=1", expect.anything());
   });
 
-  it("uploads an image and creates a bilingual reward only once on rapid submit", async () => {
-    let resolveCreate!: (value: Reward) => void;
-    const createPromise = new Promise<Reward>((resolve) => {
-      resolveCreate = resolve;
-    });
-    vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === "admin/rewards/media") return media;
-      if (path === "admin/rewards" && init?.method === "POST") return createPromise;
-      throw new Error("unexpected_request");
-    });
-    const view = providers(<RewardEditor />);
+  it.each(["", "?search=Seed&is_active=false&page=2"])(
+    "uploads an image and creates a bilingual reward once, preserving context %s",
+    async (context) => {
+      window.history.replaceState(null, "", `/rewards/new${context}`);
+      let resolveCreate!: (value: Reward) => void;
+      const createPromise = new Promise<Reward>((resolve) => {
+        resolveCreate = resolve;
+      });
+      vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
+        if (path === "admin/rewards/media") return media;
+        if (path === "admin/rewards" && init?.method === "POST") return createPromise;
+        throw new Error("unexpected_request");
+      });
+      const view = providers(<RewardEditor />);
 
-    const pointCost = screen.getByLabelText("Point cost *");
-    expect(pointCost).toHaveAttribute("type", "text");
-    expect(pointCost).toHaveAttribute("inputmode", "numeric");
-    fireEvent.change(pointCost, { target: { value: "abc00120e+" } });
-    expect(pointCost).toHaveValue("00120");
+      const pointCost = screen.getByLabelText("Point cost *");
+      expect(pointCost).toHaveAttribute("type", "text");
+      expect(pointCost).toHaveAttribute("inputmode", "numeric");
+      fireEvent.change(pointCost, { target: { value: "abc00120e+" } });
+      expect(pointCost).toHaveValue("00120");
 
-    fireEvent.change(screen.getAllByLabelText("Reward name *")[0], {
-      target: { value: "Rau theo mùa" },
-    });
-    fireEvent.change(screen.getAllByLabelText("Reward name *")[1], {
-      target: { value: "Seasonal vegetables" },
-    });
-    const fileInput = view.container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(fileInput, {
-      target: { files: [new File(["image"], "reward.png", { type: "image/png" })] },
-    });
-    expect(api).not.toHaveBeenCalled();
+      fireEvent.change(screen.getAllByLabelText("Reward name *")[0], {
+        target: { value: "Rau theo mùa" },
+      });
+      fireEvent.change(screen.getAllByLabelText("Reward name *")[1], {
+        target: { value: "Seasonal vegetables" },
+      });
+      const fileInput = view.container.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(fileInput, {
+        target: { files: [new File(["image"], "reward.png", { type: "image/png" })] },
+      });
+      expect(api).not.toHaveBeenCalled();
 
-    const save = screen.getByRole("button", { name: "Save reward" });
-    fireEvent.click(save);
-    fireEvent.click(save);
-    await waitFor(() => expect(api).toHaveBeenCalledWith("admin/rewards/media", expect.anything()));
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith(
-        "admin/rewards",
-        expect.objectContaining({ method: "POST" }),
-      ),
-    );
-    const createCall = vi
-      .mocked(api)
-      .mock.calls.find(([path, init]) => path === "admin/rewards" && init?.method === "POST");
-    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({
-      point_cost: 120,
-      image_id: media.id,
-      is_active: true,
-      translations: [
-        { locale: "vi", name: "Rau theo mùa", short_description: "" },
-        { locale: "en", name: "Seasonal vegetables", short_description: "" },
-      ],
-    });
-    expect(screen.queryByLabelText(/quantity/i)).not.toBeInTheDocument();
-    expect(
-      vi
+      const save = screen.getByRole("button", { name: "Save reward" });
+      fireEvent.click(save);
+      fireEvent.click(save);
+      await waitFor(() =>
+        expect(api).toHaveBeenCalledWith("admin/rewards/media", expect.anything()),
+      );
+      await waitFor(() =>
+        expect(api).toHaveBeenCalledWith(
+          "admin/rewards",
+          expect.objectContaining({ method: "POST" }),
+        ),
+      );
+      const createCall = vi
         .mocked(api)
-        .mock.calls.filter(([path, init]) => path === "admin/rewards" && init?.method === "POST"),
-    ).toHaveLength(1);
+        .mock.calls.find(([path, init]) => path === "admin/rewards" && init?.method === "POST");
+      expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({
+        point_cost: 120,
+        image_id: media.id,
+        is_active: true,
+        translations: [
+          { locale: "vi", name: "Rau theo mùa", short_description: "" },
+          { locale: "en", name: "Seasonal vegetables", short_description: "" },
+        ],
+      });
+      expect(screen.queryByLabelText(/quantity/i)).not.toBeInTheDocument();
+      expect(
+        vi
+          .mocked(api)
+          .mock.calls.filter(([path, init]) => path === "admin/rewards" && init?.method === "POST"),
+      ).toHaveLength(1);
 
-    await act(async () => resolveCreate(reward));
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/rewards/${reward.id}`));
-    expect(save).toBeDisabled();
-    expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
-  });
+      await act(async () => resolveCreate(reward));
+      await waitFor(() => expect(replace).toHaveBeenCalledWith(`/rewards/${reward.id}${context}`));
+      expect(save).toBeDisabled();
+      expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
+    },
+  );
 
   it("blocks empty, zero, and out-of-range reward point costs inline", () => {
     providers(<RewardEditor />);
@@ -437,108 +664,15 @@ describe("rewards", () => {
     expect(screen.getByRole("button", { name: "Save reward" })).toBeEnabled();
   });
 
-  it("optimistically reorders with the existing payload and locks every reorder control", async () => {
-    let resolveReorder!: (value: { data: Reward[]; meta: PaginationMeta }) => void;
-    vi.mocked(apiEnvelope).mockImplementation(async (path: string) => {
-      if (path === "admin/rewards/reorder") {
-        return new Promise((resolve) => {
-          resolveReorder = resolve;
-        });
-      }
-      return {
-        data: [reward, secondReward],
-        meta: { page: 1, page_size: 30, total: 31 },
-      };
-    });
-    providers(<RewardList />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Move Seasonal vegetables down" }));
-
-    await waitFor(() =>
-      expect(apiEnvelope).toHaveBeenLastCalledWith("admin/rewards/reorder", {
-        method: "POST",
-        body: JSON.stringify({ page: 1, reward_ids: [secondReward.id, reward.id] }),
-      }),
-    );
-    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Seed box");
-    expect(screen.getByRole("status")).toHaveTextContent("Saving order…");
-    expect(screen.getByRole("button", { name: "Drag to reorder Seed box" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Drag to reorder Seed box" })).toHaveAttribute(
-      "draggable",
-      "false",
-    );
-    expect(screen.getByRole("button", { name: "Move Seed box down" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Move Seasonal vegetables up" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    fireEvent.click(screen.getByRole("button", { name: "Move Seed box down" }));
-    expect(apiEnvelope).toHaveBeenCalledTimes(2);
-
-    await act(async () =>
-      resolveReorder({
-        data: [secondReward, reward],
-        meta: { page: 1, page_size: 30, total: 31 },
-      }),
-    );
-    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Seed box");
-    expect(screen.queryByText("Saving order…")).toBeNull();
-  });
-
-  it.each(["network", "invalid record"] as const)(
-    "rolls back the exact previous order after a %s reorder failure",
-    async (failure) => {
-      const fetchPage = vi.mocked(apiEnvelope).mockResolvedValueOnce({
-        data: [reward, secondReward],
-        meta: { page: 1, page_size: 30, total: 2 },
-      });
-      if (failure === "network") fetchPage.mockRejectedValueOnce(new Error("network_error"));
-      else
-        fetchPage.mockResolvedValueOnce({
-          data: [{ ...reward, translations: null }],
-          meta: { page: 1, page_size: 30, total: 2 },
-        });
-      providers(<RewardList />);
-
-      fireEvent.click(await screen.findByRole("button", { name: "Move Seasonal vegetables down" }));
-      expect(screen.getAllByRole("row")[1]).toHaveTextContent("Seed box");
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        failure === "network" ? "Could not connect" : "unreadable response",
-      );
-      expect(screen.getAllByRole("row")[1]).toHaveTextContent("Seasonal vegetables");
-      expect(screen.getAllByRole("row")[2]).toHaveTextContent("Seed box");
-      expect(fetchPage).toHaveBeenCalledTimes(2);
-    },
-  );
-
-  it("rolls back and shows the dedicated conflict message", async () => {
+  it("drops reward data when refreshing the collection is denied", async () => {
     vi.mocked(apiEnvelope)
-      .mockResolvedValueOnce({
-        data: [reward, secondReward],
-        meta: { page: 1, page_size: 30, total: 2 },
-      })
-      .mockRejectedValueOnce(new Error("reward_reorder_conflict"));
-    providers(<RewardList />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Move Seasonal vegetables down" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The reward list just changed. Reload the page before reordering again.",
-    );
-    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Seasonal vegetables");
-    expect(screen.getAllByRole("row")[2]).toHaveTextContent("Seed box");
-  });
-
-  it("retires reward data after a reorder is denied instead of rolling it back", async () => {
-    vi.mocked(apiEnvelope)
-      .mockResolvedValueOnce({
-        data: [reward, secondReward],
-        meta: { page: 1, page_size: 30, total: 2 },
-      })
+      .mockResolvedValueOnce({ data: [reward], meta: { page: 1, page_size: 30, total: 1 } })
       .mockRejectedValueOnce(Object.assign(new Error("forbidden"), { status: 403 }));
     providers(<RewardList />);
-    fireEvent.click(await screen.findByRole("button", { name: "Move Seasonal vegetables down" }));
+    await screen.findByRole("link", { name: "Edit: Seasonal vegetables" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
     expect(await screen.findByRole("alert")).toBeVisible();
-    expect(screen.queryByText("Seasonal vegetables")).not.toBeInTheDocument();
-    expect(screen.queryByText("Seed box")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Edit: Seasonal vegetables" })).toBeNull();
   });
 
   it("does not overwrite unsaved reward fields when the admin locale changes", async () => {

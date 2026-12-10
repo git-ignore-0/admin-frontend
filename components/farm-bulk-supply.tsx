@@ -16,6 +16,7 @@ import { ListState } from "@/components/list-state";
 import { PageHeading } from "@/components/page-heading";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { useToast } from "@/components/toast-provider";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import {
   emptyFarmBulkSupplyDraft,
@@ -86,6 +87,7 @@ function BulkSupplyScreen({ farmId, productId }: Props) {
   const [page, setPage] = useState(1);
   // A long product list narrows faster by category; read categories once the filter opens.
   const [categoryId, setCategoryId] = useState("");
+  const filters = useListFilterDraft({ categoryId });
   const [categoriesRequested, setCategoriesRequested] = useState(false);
   const draftKey = farmBulkDraftKey(farmId);
   const { data: cachedDraft } = useQuery<FarmBulkSupplyDraft>({
@@ -478,21 +480,33 @@ function BulkSupplyScreen({ farmId, productId }: Props) {
             filterPopover={{
               label: t.users.filter,
               activeCount: categoryId ? 1 : 0,
-              onOpen: () => setCategoriesRequested(true),
+              onOpen: () => {
+                filters.reset();
+                setCategoriesRequested(true);
+              },
+              onDismiss: filters.reset,
               clearLabel: t.common.clearFilters,
-              clearDisabled: !categoryId,
+              clearDisabled: !categoryId && !filters.draft.categoryId,
               onClear: () => {
-                setCategoryId("");
-                setPage(1);
+                filters.setDraft({ categoryId: "" });
+                if (categoryId) {
+                  setCategoryId("");
+                  setPage(1);
+                }
+              },
+              apply: {
+                label: t.users.applyFilters,
+                disabled: !filters.changed,
+                onApply: () => {
+                  setCategoryId(filters.draft.categoryId);
+                  setPage(1);
+                },
               },
               children: (
                 <FarmProductCategoryFilter
                   categories={categories.data ?? []}
-                  value={categoryId}
-                  onChange={(value) => {
-                    setCategoryId(value ?? "");
-                    setPage(1);
-                  }}
+                  value={filters.draft.categoryId}
+                  onChange={(value) => filters.setDraft({ categoryId: value ?? "" })}
                   pending={categories.isPending}
                   fetching={categories.isFetching}
                   disabled={!categories.isSuccess || categories.isFetching}

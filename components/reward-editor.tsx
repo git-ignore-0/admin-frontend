@@ -4,11 +4,12 @@ import { DataState, FormField, FormInput, FormTextarea, Section } from "@/compon
 
 import { Alert, Button, Checkbox, Group, SimpleGrid, Stack } from "@mantine/core";
 
+import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { AdminImagePicker } from "@/components/admin-image-picker";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { RecoveryAlert } from "@/components/recovery-alert";
-import { useRouter } from "next/navigation";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/numeric-input";
 import type { Locale, MediaAsset, Reward } from "@/lib/types";
 import { requireReward } from "@/lib/rewards";
+import { rewardHref } from "@/lib/reward-navigation";
 
 type TranslationForm = { name: string; shortDescription: string };
 type TranslationState = Record<Locale, TranslationForm>;
@@ -51,13 +53,33 @@ function translationsFromReward(reward: Reward): TranslationState {
 }
 
 export function RewardEditor({ rewardId }: { rewardId?: string }) {
-  return <RewardRecord key={rewardId ?? "new"} rewardId={rewardId} />;
+  const { t } = useAdminI18n();
+  const params = useSearchParams();
+  const listHref = rewardHref(params);
+  const breadcrumbs = useMemo(
+    () => [
+      { label: t.common.rewards, href: listHref },
+      { label: rewardId ? t.rewards.editTitle : t.rewards.newTitle },
+    ],
+    [listHref, rewardId, t],
+  );
+  return (
+    <>
+      <AdminBreadcrumbForRoute
+        pathname={rewardId ? `/rewards/${rewardId}` : "/rewards/new"}
+        search={params.toString()}
+        items={breadcrumbs}
+      />
+      <RewardRecord key={rewardId ?? "new"} rewardId={rewardId} />
+    </>
+  );
 }
 
 function RewardRecord({ rewardId }: { rewardId?: string }) {
   const { t } = useAdminI18n();
   const toast = useToast();
   const router = useRouter();
+  const params = useSearchParams();
   const savingRef = useRef(false);
   const scope = useAdminRecordScope(rewardId ?? "new-reward");
   const [loading, setLoading] = useState(Boolean(rewardId));
@@ -188,7 +210,7 @@ function RewardRecord({ rewardId }: { rewardId?: string }) {
       requireReward(reward, rewardId);
       toast(rewardId ? t.rewards.updated : t.rewards.created);
       if (!rewardId) {
-        router.replace(`/rewards/${reward.id}`);
+        router.replace(rewardHref(params, reward.id));
         keepLockedForNavigation = true;
       } else {
         setPointCost(String(reward.point_cost));
@@ -327,7 +349,7 @@ function RewardRecord({ rewardId }: { rewardId?: string }) {
             component={AdminNavigationLink}
             aria-disabled={saving || uploading}
             variant="default"
-            href="/rewards"
+            href={rewardHref(params)}
             onClick={(event) => {
               if (saving || uploading) event.preventDefault();
             }}

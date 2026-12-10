@@ -410,10 +410,151 @@ it("filters the catalog by category and status and returns to page one", async (
   fireEvent.click(screen.getByRole("button", { name: "Filter" }));
   fireEvent.click(await screen.findByRole("combobox", { name: "Status" }));
   fireEvent.click(screen.getByRole("option", { name: "Discontinued" }));
+  expect(list).toHaveBeenLastCalledWith(
+    { page: 2, search: "", order_kind: "historical" },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(screen.getByRole("combobox", { name: "Category" }));
+  fireEvent.click(screen.getByRole("option", { name: "Vegetables" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() =>
     expect(list).toHaveBeenLastCalledWith(
-      { page: 1, search: "", order_kind: "historical", status: "discontinued" },
+      {
+        page: 1,
+        search: "",
+        order_kind: "historical",
+        status: "discontinued",
+        category_id: "category",
+      },
       expect.any(AbortSignal),
     ),
   );
+});
+
+it("restores the picker Escape action after review removes an open filter", async () => {
+  vi.mocked(listStoreProducts).mockResolvedValue({
+    data: [active],
+    meta: { page: 1, page_size: 30, total: 1 },
+  });
+  const close = vi.fn();
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={close}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  // Assistive technology can activate a control without a preceding pointer event.
+  fireEvent.click(screen.getByRole("button", { name: "1 selected" }));
+  expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Back to catalog" }), { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("verifies the whole selection after category and status filters hide an earlier product", async () => {
+  vi.mocked(listStoreCategories).mockResolvedValue([
+    {
+      id: "category",
+      parent_id: null,
+      slug: "vegetables",
+      is_active: true,
+      depth: 1,
+      translations: [{ locale: "en", name: "Vegetables" }],
+    },
+  ] as never);
+  const freshActive = { ...active, retail_price_vnd: "15000" };
+  vi.mocked(listStoreProducts).mockImplementation(async ({ product_ids, status }) => ({
+    data: product_ids
+      ? [freshActive, discontinued]
+      : status === "discontinued"
+        ? [discontinued]
+        : [active],
+    meta: { page: 1, page_size: product_ids ? 50 : 30, total: product_ids ? 2 : 1 },
+  }));
+  const add = vi.fn();
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={add}
+    />,
+    { wrapper },
+  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Category" }));
+  fireEvent.click(screen.getByRole("option", { name: "Vegetables" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Status" }));
+  fireEvent.click(screen.getByRole("option", { name: "Discontinued" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Carrot/ }));
+  expect(screen.queryByRole("checkbox", { name: /Select Basil/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add products" }));
+  await waitFor(() => expect(add).toHaveBeenCalledExactlyOnceWith([freshActive, discontinued]));
+  expect(listStoreProducts).toHaveBeenLastCalledWith(
+    { order_kind: "historical", product_ids: [active.id, discontinued.id] },
+    expect.any(AbortSignal),
+  );
+});
+
+it("dismisses only the filter draft on Escape without closing the picker or losing selected products", async () => {
+  vi.mocked(listStoreProducts).mockResolvedValue({
+    data: [active],
+    meta: { page: 1, page_size: 30, total: 1 },
+  });
+  const onClose = vi.fn();
+  const view = render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={onClose}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Status" }));
+  fireEvent.click(screen.getByRole("option", { name: "Discontinued" }));
+  const statusControl = screen.getByRole("combobox", { name: "Status" });
+  fireEvent.click(statusControl);
+  fireEvent.keyDown(statusControl, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Apply" })).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Apply" }), { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: /Select Basil/ })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("All");
+  expect(listStoreProducts).toHaveBeenCalledTimes(1);
+  view.rerender(
+    <StoreOrderProductPicker
+      opened={false}
+      status="delivered"
+      selected={[]}
+      onClose={onClose}
+      onAdd={vi.fn()}
+    />,
+  );
+  view.rerender(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={onClose}
+      onAdd={vi.fn()}
+    />,
+  );
+  await screen.findByRole("checkbox", { name: /Select Basil/ });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+  expect(onClose).toHaveBeenCalledOnce();
 });

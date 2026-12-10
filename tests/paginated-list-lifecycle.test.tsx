@@ -10,18 +10,20 @@ const page = (data: typeof previous, page = 1, total = data.length) => ({
 });
 const getErrorMessage = (error: unknown) => (error as Error).message;
 
-it("retires the list on a 403 and rejects an optimistic rollback from before denial", async () => {
+it("hides the list on a 403 and recovers only after a successful reload", async () => {
   const fetchPage = vi.fn().mockResolvedValueOnce(page(previous));
   const { result } = renderHook(() => usePaginatedList({ fetchPage, getErrorMessage }));
   await waitFor(() => expect(result.current.items).toEqual(previous));
-  const replace = result.current.replaceData;
   fetchPage.mockRejectedValueOnce(Object.assign(new Error("forbidden"), { status: 403 }));
   act(result.current.reload);
   await waitFor(() => expect(result.current.error).toBe("forbidden"));
-  act(() => replace(previous));
   expect(result.current.items).toBeNull();
   expect(result.current.meta).toBeNull();
   expect(result.current.error).toBe("forbidden");
+  fetchPage.mockResolvedValueOnce(page(previous));
+  act(result.current.reload);
+  await waitFor(() => expect(result.current.items).toEqual(previous));
+  expect(result.current.error).toBe("");
 });
 
 it("keeps valid data after a temporary refresh failure and hides it as soon as the page changes", async () => {

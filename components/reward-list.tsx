@@ -2,151 +2,101 @@
 
 import { Status } from "@/components/nfv-controls";
 
-import {
-  ActionIcon,
-  Alert,
-  Box,
-  Button,
-  Divider,
-  Group,
-  Image,
-  Stack,
-  Table,
-  Text,
-  Tooltip,
-} from "@mantine/core";
-import { IconArrowDown, IconArrowUp, IconGripVertical, IconPlus } from "@tabler/icons-react";
+import { Box, Button, Divider, Group, Image, Select, Stack, Table, Text } from "@mantine/core";
+import { IconPlus } from "@tabler/icons-react";
 
 import NextImage from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { DragEvent, useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
-import { adminListHref, readAdminListPage } from "@/lib/admin-list-navigation";
+import { adminListHref } from "@/lib/admin-list-navigation";
 import { DataListRecordLink } from "@/components/data-list-record-link";
-import { requirePaginatedList } from "@/lib/api-response";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { DataListPaper } from "@/components/data-list-paper";
 import { openRecordFromRow } from "@/components/record-row-navigation";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { Pagination } from "@/components/pagination";
-import { apiEnvelope } from "@/lib/client-api";
-import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
+import { requestErrorMessage } from "@/lib/client-error";
 import { mediaUrlForWidth } from "@/lib/media";
-import { requireReward } from "@/lib/rewards";
-import type { PaginationMeta, Reward } from "@/lib/types";
-import { usePaginatedList } from "@/lib/use-paginated-list";
+import { useAdminRecordScope } from "@/components/admin-query-provider";
+import { listAllAdminRewards } from "@/lib/admin-rewards-api";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
+import { readRewardListContext, rewardHref } from "@/lib/reward-navigation";
 
 export function RewardList() {
   const { locale, t } = useAdminI18n();
   const router = useRouter();
   const params = useSearchParams();
-  const page = readAdminListPage(params);
-  function navigatePage(nextPage: number) {
-    router.push(adminListHref("/rewards", params, { page: nextPage > 1 ? String(nextPage) : "" }), {
-      scroll: false,
-    });
-  }
-  const [reorderError, setReorderError] = useState("");
-  const [reordering, setReordering] = useState(false);
-  const [draggedId, setDraggedId] = useState("");
-  const fetchPage = useCallback(
-    (page: number, signal: AbortSignal) =>
-      apiEnvelope<Reward[], PaginationMeta>(`admin/rewards?page=${page}`, { signal }),
-    [],
-  );
-  const getErrorMessage = useCallback((caught: unknown) => requestErrorMessage(caught, t), [t]);
-  const { error, items, loading, meta, reload, replaceData, retire, setPage } = usePaginatedList({
-    fetchPage,
-    validateRecord: requireReward,
-    getErrorMessage,
-    controlledPage: page,
-    onPage: (next) => navigatePage(next),
-  });
-  const busy = loading || reordering;
+  const { page, search, active } = readRewardListContext(params);
+  const [query, setQuery] = useState(search);
+  const filters = useListFilterDraft({ active });
+  const scope = useAdminRecordScope("reward-list");
+  const [collection, setCollection] = useState<Awaited<
+    ReturnType<typeof listAllAdminRewards>
+  > | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const reload = () => setAttempt((current) => current + 1);
+  const error = loadError ? requestErrorMessage(loadError, t) : "";
+
+  useEffect(() => setQuery(search), [search]);
   useEffect(() => {
-    if (loading || !meta) return;
-    const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
-    if (page <= lastPage) return;
+    const { signal, current } = scope.beginRead();
+    setLoading(true);
+    setCollection(null);
+    setLoadError(null);
+    listAllAdminRewards(signal)
+      .then((result) => {
+        if (current()) setCollection(result);
+      })
+      .catch((caught) => {
+        if (current()) setLoadError(() => caught);
+      })
+      .finally(() => {
+        if (current()) setLoading(false);
+      });
+  }, [attempt, scope]);
+
+  function navigate(patch: Record<string, string>) {
+    router.push(adminListHref("/rewards", params, patch), { scroll: false });
+  }
+  const needle = search.normalize("NFC").toLocaleLowerCase(locale);
+  const matched = collection?.items.filter(
+    (reward) =>
+      (!active || reward.is_active === (active === "true")) &&
+      (!needle ||
+        reward.translations.some((translation) =>
+          translation.name.normalize("NFC").toLocaleLowerCase(locale).includes(needle),
+        )),
+  );
+  const pageSize = collection?.pageSize ?? 30;
+  const lastPage = Math.max(1, Math.ceil((matched?.length ?? 0) / pageSize));
+  const currentPage = Math.min(page, lastPage);
+  const items = matched?.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  useEffect(() => {
+    if (loading || collection === null || page <= lastPage) return;
     router.replace(
       adminListHref("/rewards", params, { page: lastPage > 1 ? String(lastPage) : "" }),
       { scroll: false },
     );
-  }, [loading, meta, page, params, router]);
+  }, [loading, collection, lastPage, page, params, router]);
 
-  async function moveReward(sourceId: string, targetId?: string) {
-    if (!items || !targetId || busy || sourceId === targetId) return;
-    const sourceIndex = items.findIndex((item) => item.id === sourceId);
-    const targetIndex = items.findIndex((item) => item.id === targetId);
-    if (sourceIndex < 0 || targetIndex < 0) return;
-
-    const previous = items;
-    const ordered = [...items];
-    const [moved] = ordered.splice(sourceIndex, 1);
-    ordered.splice(targetIndex, 0, moved);
-    replaceData(ordered);
-    setReorderError("");
-    setReordering(true);
-    try {
-      const payload = await apiEnvelope<Reward[], PaginationMeta>("admin/rewards/reorder", {
-        method: "POST",
-        body: JSON.stringify({ page, reward_ids: ordered.map((item) => item.id) }),
-      });
-      const { data, meta } = requirePaginatedList(payload, requireReward, page);
-      replaceData(data, meta);
-    } catch (caught) {
-      if (isProtectedDataError(caught)) {
-        retire(caught);
-        return;
-      }
-      replaceData(previous);
-      setReorderError(
-        caught instanceof Error && caught.message === "reward_reorder_conflict"
-          ? t.rewards.reorderConflict
-          : requestErrorMessage(caught, t),
-      );
-    } finally {
-      setDraggedId("");
-      setReordering(false);
-    }
-  }
-
-  function startDragging(event: DragEvent<HTMLButtonElement>, rewardId: string) {
-    if (busy) {
-      event.preventDefault();
-      return;
-    }
-    setDraggedId(rewardId);
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", rewardId);
-  }
-
-  function changePage(nextPage: number) {
-    if (busy) return;
-    setDraggedId("");
-    setReorderError("");
-    setPage(nextPage);
-  }
-
-  function retry() {
-    setReorderError("");
-    reload();
-  }
-
-  const initialLoading = loading && items === null;
-  const columns = [t.rewards.order, t.rewards.reward, t.rewards.pointCost, t.rewards.statusLabel];
+  const initialLoading = loading && collection === null;
+  const columns = [t.rewards.reward, t.rewards.pointCost, t.rewards.statusLabel];
   const table = (
     <Table.ScrollContainer
       type="native"
-      minWidth={680}
+      minWidth={560}
       role="region"
       aria-label={t.common.rewards}
       aria-hidden={initialLoading || undefined}
       tabIndex={initialLoading ? undefined : 0}
     >
-      <Table aria-label={t.common.rewards} aria-busy={busy || undefined} withRowBorders>
+      <Table aria-label={t.common.rewards} aria-busy={loading || undefined} withRowBorders>
         <Table.Thead>
           <Table.Tr>
             {columns.map((label) => (
@@ -160,72 +110,13 @@ export function RewardList() {
           {initialLoading ? (
             <TableSkeletonRows columns={columns.length} height={48} />
           ) : (
-            items?.map((reward, index) => {
+            items?.map((reward) => {
               const translation =
                 reward.translations.find((item) => item.locale === locale) ??
                 reward.translations[0];
               const name = translation?.name || t.rewards.untitled;
               return (
-                <Table.Tr
-                  key={reward.id}
-                  onClick={openRecordFromRow}
-                  bg={draggedId === reward.id ? "var(--primary-soft)" : undefined}
-                  style={{ cursor: "pointer", opacity: draggedId === reward.id ? 0.62 : undefined }}
-                  onDragOver={(event) => {
-                    if (!busy && draggedId && draggedId !== reward.id) {
-                      event.preventDefault();
-                      event.dataTransfer.dropEffect = "move";
-                    }
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const sourceId = draggedId || event.dataTransfer.getData("text/plain");
-                    void moveReward(sourceId, reward.id);
-                  }}
-                >
-                  <Table.Td>
-                    <Group gap={4} wrap="nowrap">
-                      <Tooltip label={t.rewards.drag.replace("{name}", name)}>
-                        <ActionIcon
-                          variant="subtle"
-                          color="gray"
-                          aria-label={t.rewards.drag.replace("{name}", name)}
-                          disabled={busy}
-                          draggable={!busy}
-                          style={{ cursor: busy ? "not-allowed" : "grab" }}
-                          onDragEnd={() => setDraggedId("")}
-                          onDragStart={(event) => startDragging(event, reward.id)}
-                          type="button"
-                        >
-                          <IconGripVertical size={16} aria-hidden />
-                        </ActionIcon>
-                      </Tooltip>
-                      <Tooltip label={t.rewards.moveUp.replace("{name}", name)}>
-                        <ActionIcon
-                          variant="subtle"
-                          color="gray"
-                          aria-label={t.rewards.moveUp.replace("{name}", name)}
-                          disabled={busy || index === 0}
-                          onClick={() => void moveReward(reward.id, items?.[index - 1]?.id)}
-                          type="button"
-                        >
-                          <IconArrowUp size={16} aria-hidden />
-                        </ActionIcon>
-                      </Tooltip>
-                      <Tooltip label={t.rewards.moveDown.replace("{name}", name)}>
-                        <ActionIcon
-                          variant="subtle"
-                          color="gray"
-                          aria-label={t.rewards.moveDown.replace("{name}", name)}
-                          disabled={busy || index === (items?.length ?? 0) - 1}
-                          onClick={() => void moveReward(reward.id, items?.[index + 1]?.id)}
-                          type="button"
-                        >
-                          <IconArrowDown size={16} aria-hidden />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-                  </Table.Td>
+                <Table.Tr key={reward.id} onClick={openRecordFromRow} style={{ cursor: "pointer" }}>
                   <Table.Td>
                     <Group gap="sm" wrap="nowrap" miw={0}>
                       <Image
@@ -244,7 +135,7 @@ export function RewardList() {
                           component={AdminNavigationLink}
                           data-record-link
                           aria-label={`${t.rewards.edit}: ${name}`}
-                          href={`/rewards/${reward.id}`}
+                          href={rewardHref(params, reward.id)}
                         >
                           {name}
                         </DataListRecordLink>
@@ -274,59 +165,105 @@ export function RewardList() {
   );
 
   return (
-    <Stack gap="md" miw={0} aria-busy={busy}>
+    <Stack gap="md" miw={0} aria-busy={loading}>
       <ListToolbar
-        busy={busy}
-        refresh={{ label: t.common.refreshList, onRefresh: retry }}
+        busy={loading}
+        search={{
+          label: t.rewards.searchLabel,
+          placeholder: t.rewards.searchPlaceholder,
+          value: query,
+          appliedValue: search,
+          formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
+          onChange: setQuery,
+          onSubmit: (value) => navigate({ search: value.trim(), page: "" }),
+          submitLabel: t.users.search,
+          clearLabel: t.common.clearSearch,
+          onClear: () => {
+            setQuery("");
+            navigate({ search: "", page: "" });
+          },
+        }}
+        filterPopover={{
+          label: t.users.filter,
+          activeCount: Number(Boolean(active)),
+          onOpen: filters.reset,
+          onDismiss: filters.reset,
+          clearLabel: t.common.clearFilters,
+          clearDisabled: !active && !filters.draft.active,
+          onClear: () => {
+            filters.setDraft({ active: "" });
+            if (active) navigate({ is_active: "", page: "" });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: !filters.changed,
+            onApply: () => navigate({ is_active: filters.draft.active, page: "" }),
+          },
+          children: (
+            <Select
+              {...listFilterSelectProps}
+              label={t.rewards.statusLabel}
+              role="combobox"
+              placeholder={t.rewards.allStatuses}
+              value={filters.draft.active || null}
+              disabled={loading}
+              clearable
+              clearButtonProps={{
+                "aria-hidden": false,
+                tabIndex: 0,
+                "aria-label": `${t.common.clearFilters}: ${t.rewards.statusLabel}`,
+              }}
+              onChange={(value) =>
+                filters.setDraft({ active: value === "true" || value === "false" ? value : "" })
+              }
+              data={[
+                { value: "true", label: t.rewards.active },
+                { value: "false", label: t.rewards.inactive },
+              ]}
+            />
+          ),
+        }}
+        refresh={{ label: t.common.refreshList, onRefresh: reload }}
         primaryAction={
           <Button
             component={AdminNavigationLink}
-            href="/rewards/new"
+            href={rewardHref(params, "new")}
             leftSection={<IconPlus size={16} aria-hidden />}
           >
             {t.rewards.create}
           </Button>
         }
       />
-      {reordering && (
-        <Text size="sm" c="dimmed" role="status" aria-live="polite">
-          {t.rewards.reordering}
-        </Text>
-      )}
-      {reorderError && (
-        <Alert color="danger" role="alert">
-          {reorderError}
-        </Alert>
-      )}
       <DataListPaper>
         {Boolean(items?.length) && table}
         <Box p={error && !loading ? "md" : undefined}>
           <ListState
             embedded
             empty={t.rewards.empty}
+            noResults={search || active ? t.rewards.noMatches : undefined}
             error={error}
-            hasData={items !== null}
+            hasData={collection !== null}
             isEmpty={items?.length === 0}
             loading={loading}
             loadingLabel={t.rewards.loading}
             loadingPlaceholder={table}
-            onRetry={retry}
+            onRetry={reload}
             retryLabel={t.common.retry}
           />
         </Box>
-        {meta && (
+        {matched && (
           <>
             <Divider />
             <Box component="footer" px="md" py="sm">
               <Pagination
-                disabled={busy}
+                disabled={loading}
                 nextLabel={t.common.next}
-                onPage={changePage}
-                page={meta.page}
-                pageSize={meta.page_size}
+                onPage={(next) => navigate({ page: next > 1 ? String(next) : "" })}
+                page={currentPage}
+                pageSize={pageSize}
                 previousLabel={t.common.previous}
                 summary={t.common.pagination}
-                total={meta.total}
+                total={matched.length}
                 resultCountLabel={t.common.resultCount}
                 resultCountSingularLabel={t.common.resultCountSingular}
               />

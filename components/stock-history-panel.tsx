@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { StockHistoryList } from "@/components/stock-history-list";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import type { StockHistoryType, StockPeriod } from "@/lib/stock-ledger-api";
 import type { StockHistoryView } from "@/lib/stock-ledger-navigation";
 
@@ -11,6 +12,7 @@ export type StockHistoryChange = Partial<{
   types: readonly StockHistoryType[] | null;
   period: StockPeriod;
   historyPage: number;
+  farmId: string | null;
 }>;
 
 /**
@@ -22,19 +24,18 @@ export function StockHistoryPanel({
   productId,
   view,
   farmFilter,
-  onClearFarm,
   onChange,
   onAccessLost,
 }: {
   farmId?: string;
   productId?: string;
   view: StockHistoryView;
-  farmFilter: ReactNode;
-  onClearFarm: () => void;
+  farmFilter: (value: string | null, onChange: (value: string | null) => void) => ReactNode;
   onChange: (change: StockHistoryChange) => void;
   onAccessLost?: (cause: unknown) => void;
 }) {
   const { t } = useAdminI18n();
+  const filters = useListFilterDraft({ farmId: farmId ?? null });
 
   return (
     <StockHistoryList
@@ -44,8 +45,19 @@ export function StockHistoryPanel({
         label: t.users.filter,
         activeCount: farmId ? 1 : 0,
         clearLabel: t.common.clearFilters,
-        onClear: onClearFarm,
-        children: farmFilter,
+        onOpen: filters.reset,
+        onDismiss: filters.reset,
+        clearDisabled: !farmId && !filters.draft.farmId,
+        onClear: () => {
+          filters.setDraft({ farmId: null });
+          if (farmId) onChange({ farmId: null, historyPage: 1 });
+        },
+        apply: {
+          label: t.users.applyFilters,
+          disabled: !filters.changed,
+          onApply: () => onChange({ farmId: filters.draft.farmId, historyPage: 1 }),
+        },
+        children: farmFilter(filters.draft.farmId, (value) => filters.setDraft({ farmId: value })),
       }}
       onClearTypes={() => onChange({ types: null, historyPage: 1 })}
       onPage={(historyPage) => onChange({ historyPage })}

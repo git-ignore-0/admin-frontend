@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { ListToolbar } from "@/components/list-toolbar";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { Pagination } from "@/components/pagination";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 
@@ -59,7 +60,11 @@ describe("shared list toolbar", () => {
         onChange: vi.fn(),
         onSubmit: vi.fn(),
       },
-      filterPopover: { label: "Filters", children: <Checkbox label="Active" /> },
+      filterPopover: {
+        label: "Filters",
+        apply: { label: "Apply", onApply: vi.fn() },
+        children: <Checkbox label="Active" />,
+      },
       refresh: { label: "Refresh records", onRefresh: vi.fn() },
     };
     const { rerender } = render(<ListToolbar {...props} />);
@@ -157,18 +162,25 @@ describe("shared list toolbar", () => {
   it("exposes the active filter count and resets caller-owned controls", () => {
     function FilterExample() {
       const [active, setActive] = useState(true);
+      const filters = useListFilterDraft({ active });
       return (
         <ListToolbar
           filterPopover={{
             label: "Bộ lọc",
             activeCount: Number(active),
             clearLabel: "Xóa bộ lọc",
-            onClear: () => setActive(false),
+            onOpen: filters.reset,
+            onDismiss: filters.reset,
+            apply: { label: "Áp dụng", onApply: () => setActive(filters.draft.active) },
+            onClear: () => {
+              filters.setDraft({ active: false });
+              setActive(false);
+            },
             children: (
               <Checkbox
                 label="Đang hoạt động"
-                checked={active}
-                onChange={(event) => setActive(event.currentTarget.checked)}
+                checked={filters.draft.active}
+                onChange={(event) => filters.setDraft({ active: event.currentTarget.checked })}
               />
             ),
           }}
@@ -192,7 +204,7 @@ describe("shared list toolbar", () => {
   it("starts a fresh deferred draft after toggle dismissal and conditional unmount", () => {
     function DeferredFilters({ visible }: { visible: boolean }) {
       const [applied, setApplied] = useState(false);
-      const [draft, setDraft] = useState(false);
+      const filters = useListFilterDraft({ active: applied });
       return (
         <>
           <p>{applied ? "Filter applied" : "Unfiltered"}</p>
@@ -200,14 +212,14 @@ describe("shared list toolbar", () => {
             <ListToolbar
               filterPopover={{
                 label: "Filters",
-                onOpen: () => setDraft(applied),
-                onDismiss: () => setDraft(applied),
-                apply: { label: "Apply", onApply: () => setApplied(draft) },
+                onOpen: filters.reset,
+                onDismiss: filters.reset,
+                apply: { label: "Apply", onApply: () => setApplied(filters.draft.active) },
                 children: (
                   <Checkbox
                     label="Active records"
-                    checked={draft}
-                    onChange={(event) => setDraft(event.currentTarget.checked)}
+                    checked={filters.draft.active}
+                    onChange={(event) => filters.setDraft({ active: event.currentTarget.checked })}
                   />
                 ),
               }}
@@ -236,6 +248,46 @@ describe("shared list toolbar", () => {
     expect(screen.getByText("Filter applied")).toBeVisible();
     toggle();
     expect(checkbox()).toBeChecked();
+  });
+
+  it("restores applied navigation while a filter draft is open", () => {
+    const apply = vi.fn();
+    function Filters({ active }: { active: boolean }) {
+      const filters = useListFilterDraft({ active });
+      return (
+        <ListToolbar
+          filterPopover={{
+            label: "Filters",
+            onOpen: filters.reset,
+            onDismiss: filters.reset,
+            apply: {
+              label: "Apply",
+              disabled: !filters.changed,
+              onApply: () => apply(filters.draft),
+            },
+            children: (
+              <Checkbox
+                label="Active records"
+                checked={filters.draft.active}
+                onChange={(event) => filters.setDraft({ active: event.currentTarget.checked })}
+              />
+            ),
+          }}
+        />
+      );
+    }
+    const view = render(<Filters active={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Active records" }));
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+    expect(apply).not.toHaveBeenCalled();
+    view.rerender(<Filters active />);
+    expect(screen.getByRole("checkbox", { name: "Active records" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Active records" }));
+    view.rerender(<Filters active={false} />);
+    expect(screen.getByRole("checkbox", { name: "Active records" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
   it("locks repeated refreshes until the caller's promise settles", async () => {
@@ -268,7 +320,11 @@ describe("shared list toolbar", () => {
       <ListToolbar
         busy
         search={{ label: "Record search", value: "draft", onChange: vi.fn(), onSubmit: submit }}
-        filterPopover={{ label: "Filters", children: "Filter fields" }}
+        filterPopover={{
+          label: "Filters",
+          apply: { label: "Apply", onApply: vi.fn() },
+          children: "Filter fields",
+        }}
         refresh={{ label: "Refresh records", onRefresh: vi.fn() }}
         primaryAction={<Button onClick={add}>Create record</Button>}
       />,

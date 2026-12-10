@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { requirePaginatedList, requireResponseList } from "@/lib/api-response";
+import { requirePaginatedList } from "@/lib/api-response";
 import type { ApiEnvelope } from "@/lib/client-api";
 import { isProtectedDataError, isRequestCanceled } from "@/lib/client-error";
 import type { PaginationMeta } from "@/lib/types";
@@ -39,11 +39,7 @@ export function usePaginatedList<T, M extends PaginationMeta = PaginationMeta>({
   const [reloadVersion, setReloadVersion] = useState(0);
   const key = useMemo(() => ({ page, requestKey, fetchPage }), [fetchPage, page, requestKey]);
   const [settledKey, setSettledKey] = useState<typeof key>();
-  const activeKey = useRef(key);
   const activeRequest = useRef<AbortController | null>(null);
-  const revision = useRef(0);
-  const mounted = useRef(false);
-  const denied = useRef(false);
   const cancelActiveRequest = useCallback(() => {
     const previous = activeRequest.current;
     activeRequest.current = null;
@@ -51,32 +47,11 @@ export function usePaginatedList<T, M extends PaginationMeta = PaginationMeta>({
   }, []);
 
   useLayoutEffect(() => {
-    mounted.current = true;
-    activeKey.current = key;
     setItems(null);
     setMeta(null);
     setError("");
-    return () => {
-      mounted.current = false;
-      revision.current += 1;
-      cancelActiveRequest();
-    };
+    return cancelActiveRequest;
   }, [cancelActiveRequest, enabled, key]);
-
-  const retire = useCallback(
-    (caught: unknown) => {
-      if (!mounted.current) return;
-      cancelActiveRequest();
-      revision.current += 1;
-      denied.current = true;
-      setItems(null);
-      setMeta(null);
-      setError(getErrorMessage(caught));
-      setSettledKey(activeKey.current);
-      setLoading(false);
-    },
-    [cancelActiveRequest, getErrorMessage],
-  );
 
   useEffect(() => {
     if (!enabled) {
@@ -100,14 +75,13 @@ export function usePaginatedList<T, M extends PaginationMeta = PaginationMeta>({
           setLocalPage(lastPage);
           return;
         }
-        denied.current = false;
         setItems(data);
         setMeta(meta);
       } catch (error) {
         if (activeRequest.current === controller && !isRequestCanceled(error, controller.signal)) {
           if (isProtectedDataError(error)) {
-            retire(error);
-            return;
+            setItems(null);
+            setMeta(null);
           }
           setError(getErrorMessage(error));
         }
@@ -133,31 +107,13 @@ export function usePaginatedList<T, M extends PaginationMeta = PaginationMeta>({
     key,
     page,
     reloadVersion,
-    retire,
     validateRecord,
   ]);
 
   const reload = useCallback(() => {
-    revision.current += 1;
     cancelActiveRequest();
     setReloadVersion((current) => current + 1);
   }, [cancelActiveRequest]);
-  const capturedRevision = revision.current;
-  const replaceData = useCallback(
-    (nextItems: T[], nextMeta?: M | null) => {
-      if (!mounted.current || !enabled || denied.current || revision.current !== capturedRevision)
-        return;
-      requireResponseList(nextItems, validateRecord);
-      cancelActiveRequest();
-      setItems(nextItems);
-      if (nextMeta !== undefined) setMeta(nextMeta);
-      setError("");
-      setSettledKey(key);
-      setLoading(false);
-    },
-    [cancelActiveRequest, capturedRevision, enabled, key, validateRecord],
-  );
-
   const showResult = enabled && key === settledKey;
   return {
     error: showResult ? error : "",
@@ -166,8 +122,6 @@ export function usePaginatedList<T, M extends PaginationMeta = PaginationMeta>({
     meta: showResult ? meta : null,
     page,
     reload,
-    replaceData,
-    retire,
     setPage,
   };
 }

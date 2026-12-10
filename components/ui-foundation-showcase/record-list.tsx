@@ -58,10 +58,6 @@ const toolbarOptions = [
   { value: "without-filters", label: "Without filters" },
   { value: "vietnamese", label: "Vietnamese labels" },
 ];
-const filterBehaviors = [
-  { value: "deferred", label: "Deferred" },
-  { value: "immediate", label: "Immediate" },
-];
 const previewWidths = [
   { value: "available", label: "Available width" },
   { value: "320", label: "320 px" },
@@ -185,7 +181,6 @@ export function SampleRecordList({
   const [toolbar, setToolbar] = useState("all");
   const [toolbarBusy, setToolbarBusy] = useState(false);
   const [toolbarRefreshPreview, setToolbarRefreshPreview] = useState(false);
-  const [filterBehavior, setFilterBehavior] = useState("deferred");
   const [toolbarWidth, setToolbarWidth] = useState("available");
   const [listWidth, setListWidth] = useState("available");
   const [draftQuery, setDraftQuery] = useState(query);
@@ -289,7 +284,6 @@ export function SampleRecordList({
   const showFilters = toolbar === "all" || vietnamese;
   const showActions = toolbar !== "search";
   const toolbarRefreshing = refreshPending || (showActions && toolbarRefreshPreview);
-  const deferred = filterBehavior === "deferred";
 
   function applyFilters(filters: SampleFilters) {
     setDraftFilters(filters);
@@ -301,8 +295,7 @@ export function SampleRecordList({
   function changeFilter(key: keyof SampleFilters, value: string | null) {
     if (toolbarBusy) return;
     const next = { ...draftFilters, [key]: value };
-    if (deferred) setDraftFilters(next);
-    else applyFilters(next);
+    setDraftFilters(next);
   }
 
   function clearSearch() {
@@ -396,18 +389,6 @@ export function SampleRecordList({
               {...previewControl}
             />
             <Select
-              label="Filter behavior"
-              data={filterBehaviors}
-              value={filterBehavior}
-              disabled={!showFilters}
-              onChange={(value) => {
-                if (!value) return;
-                setDraftFilters(appliedFilters);
-                setFilterBehavior(value);
-              }}
-              {...previewControl}
-            />
-            <Select
               label="Content width preview"
               data={previewWidths}
               value={toolbarWidth}
@@ -485,13 +466,11 @@ export function SampleRecordList({
                       onClear: () => applyFilters(sampleEmptyFilters),
                       onOpen: () => setDraftFilters(appliedFilters),
                       onDismiss: () => setDraftFilters(appliedFilters),
-                      apply: deferred
-                        ? {
-                            label: vietnamese ? "Áp dụng bộ lọc" : "Apply filters",
-                            onApply: () => applyFilters(draftFilters),
-                            disabled: !filtersChanged,
-                          }
-                        : undefined,
+                      apply: {
+                        label: vietnamese ? "Áp dụng bộ lọc" : "Apply filters",
+                        onApply: () => applyFilters(draftFilters),
+                        disabled: !filtersChanged,
+                      },
                       children: (
                         <>
                           <Select

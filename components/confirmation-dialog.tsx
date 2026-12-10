@@ -9,6 +9,8 @@ type Props = {
   children: ReactNode;
   cancelLabel: string;
   busy: boolean;
+  /** Let a nested popover own Escape before dismissing the dialog. */
+  closeOnEscape?: boolean;
   size?: ModalProps["size"];
   danger?: boolean;
   confirmDisabled?: boolean;
@@ -34,6 +36,7 @@ export function ConfirmationDialog({
   confirmLabel,
   busyLabel,
   busy,
+  closeOnEscape = true,
   size = "lg",
   danger = false,
   confirmDisabled = false,
@@ -83,7 +86,7 @@ export function ConfirmationDialog({
         if (!busy) onCancel();
       }}
       centered
-      closeOnEscape={!busy}
+      closeOnEscape={!busy && closeOnEscape}
       closeOnClickOutside={!busy}
       returnFocus={false}
       size={size}

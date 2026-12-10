@@ -23,10 +23,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 127 canonical route shapes and 183 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(127);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(127);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(183);
+  it("covers the 126 canonical route shapes and 182 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(126);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(126);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(182);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -91,6 +91,13 @@ describe("backend API target", () => {
     expect(buildBackendTarget(origin, path, "").pathname).toBe(
       `/api/v1/admin/users/${id.toLowerCase()}`,
     );
+  });
+
+  it("rejects the retired reward reorder route while keeping media uploads", () => {
+    for (const method of methods) {
+      expect(isAllowedBackendRequest(method, ["admin", "rewards", "reorder"])).toBe(false);
+    }
+    expect(isAllowedBackendRequest("POST", ["admin", "rewards", "media"])).toBe(true);
   });
 
   it("rejects retired User activation while preserving the remaining exact User routes", () => {

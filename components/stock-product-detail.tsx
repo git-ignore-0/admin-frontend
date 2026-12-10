@@ -17,8 +17,8 @@ import { StockFarmBatches } from "@/components/stock-farm-batches";
 import { StockPeriodFilter } from "@/components/stock-period-filter";
 import { useToast } from "@/components/toast-provider";
 import { farmName, stockFarmQuery } from "@/components/stock-farm-select";
-import { StockHistoryPanel, type StockHistoryChange } from "@/components/stock-history-panel";
-import { StockLedgerPanel, type StockLedgerChange } from "@/components/stock-ledger-table";
+import { StockHistoryPanel } from "@/components/stock-history-panel";
+import { StockLedgerPanel } from "@/components/stock-ledger-table";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { stockLedgerQuery } from "@/lib/stock-ledger-api";
@@ -59,10 +59,11 @@ export function StockProductDetail({ productId }: { productId: string }) {
     (values: StockParams) => router.push(withStockParams(current, values), { scroll: false }),
     [current, router],
   );
-  const onLedgerChange = useCallback((change: StockLedgerChange) => go(change), [go]);
-  const onHistoryChange = useCallback((change: StockHistoryChange) => go(change), [go]);
-
-  // The ledger's own cache entry: it names the product and lists the supplying Farms.
+  const onStockChange = useCallback(
+    (change: StockParams) =>
+      go({ ...change, ...(change.farmId !== undefined ? { page: 1, historyPage: 1 } : {}) }),
+    [go],
+  );
   const ledger = useQuery({
     ...stockLedgerQuery({ ...view, group: "farm", productId }),
     placeholderData: keepPreviousData,
@@ -139,7 +140,7 @@ export function StockProductDetail({ productId }: { productId: string }) {
     />
   );
   // Ledger and history filter: every Farm by default.
-  const farmFilter = (
+  const farmFilter = (value: string | null, onChange: (value: string | null) => void) => (
     <Select
       {...listFilterSelectProps}
       role="combobox"
@@ -147,9 +148,9 @@ export function StockProductDetail({ productId }: { productId: string }) {
       placeholder={s.allFarms}
       searchable
       clearable
-      value={urlFarmId ?? null}
+      value={value}
       data={farmNames}
-      onChange={(value) => go({ farmId: value, page: 1, historyPage: 1 })}
+      onChange={onChange}
     />
   );
   const toast = useToast();
@@ -239,7 +240,7 @@ export function StockProductDetail({ productId }: { productId: string }) {
               farmId={urlFarmId}
               view={view}
               farmFilter={farmFilter}
-              onChange={onLedgerChange}
+              onChange={onStockChange}
               historyHref={(types, row) =>
                 withStockParams(current, {
                   tab: "history",
@@ -263,8 +264,7 @@ export function StockProductDetail({ productId }: { productId: string }) {
               farmId={urlFarmId}
               view={readStockHistoryView(search)}
               farmFilter={farmFilter}
-              onClearFarm={() => go({ farmId: null, historyPage: 1 })}
-              onChange={onHistoryChange}
+              onChange={onStockChange}
             />
           )}
         </Tabs.Panel>

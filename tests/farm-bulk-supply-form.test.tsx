@@ -746,7 +746,12 @@ it("puts a filter beside search and refresh, and says when a filter matches noth
       onSubmit={vi.fn()}
       search=""
       products={[]}
-      filterPopover={{ label: "Filter", activeCount: 1, children: <p>Category</p> }}
+      filterPopover={{
+        label: "Filter",
+        apply: { label: "Apply", onApply: vi.fn() },
+        activeCount: 1,
+        children: <p>Category</p>,
+      }}
     />,
   );
   const toolbar = screen.getByRole("search").closest("[data-grow-search]");

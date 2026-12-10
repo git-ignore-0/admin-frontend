@@ -49,8 +49,11 @@ Automatic retries are disabled for queries and mutations. Before updating the ca
 | Details and confirmations     | The [record detail drawer](../components/record-detail-drawer.ts) preserves context on desktop. A dedicated detail route serves mobile. [ConfirmationDialog](../components/confirmation-dialog.tsx) gives initial focus to Cancel for destructive actions. |
 | Shared input controls         | Use [PhoneInput](../components/phone-input.tsx), [AddressFields](../components/address-fields.tsx), and the [rich-text editor](../components/lazy-rich-text-editor.tsx). Preserve validation and data compatibility in the existing adapters.              |
 
+Every list filter popover requires an Apply action. Use [useListFilterDraft](../lib/use-list-filter-draft.ts) to keep selections local until Apply, discard edits on dismissal, and restore applied values on reopening or navigation.
+
 Each module handles its permissions, data, and mutations. UI Foundation supplies controls, focus management, and loading, error, and empty states.
 
+- **Reward catalog.** [The reward list](../components/reward-list.tsx) loads every page of the existing Core API through [the collection loader](../lib/admin-rewards-api.ts), then searches Vietnamese and English names, filters visibility, and paginates locally. Applied search, visibility, and page stay in the URL and are preserved by create/edit links, Cancel, and breadcrumbs. A failed or inconsistent page leaves the collection unavailable until a successful reload. Manual reordering is unavailable in Admin; the BFF rejects its retired route.
 - **Accessibility.** Label inputs, give icon buttons accessible names, and keep focus indicators visible. Restore focus to the opening control when a dialog closes.
 - **Dates and locales.** Display times in Vietnam time, with Workshop using the event's time zone. Preserve date-only ISO values. Keep drafts for the same session and record when switching languages.
 - **Date and time entry.** `AdminDateTimeInput` (`components/admin-date-time-input.tsx`, `lib/admin-date-time.ts`) pairs `AdminDateInput` with a time field and converts to and from an ISO instant in Vietnam time. The order creation form uses it for the order and delivery times.

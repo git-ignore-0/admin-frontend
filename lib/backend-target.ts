@@ -275,8 +275,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
 
   if (resource === "rewards") {
     if (id === undefined) return CRUD_COLLECTION.has(normalizedMethod);
-    if (["reorder", "media"].includes(id) && action === undefined)
-      return normalizedMethod === "POST";
+    if (id === "media" && action === undefined) return normalizedMethod === "POST";
     return (
       UUID_PATH_SEGMENT.test(id) &&
       action === undefined &&

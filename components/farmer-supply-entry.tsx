@@ -8,6 +8,7 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { FarmSupplyForm } from "@/components/farm-bulk-supply-form";
 import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { RecoveryAlert } from "@/components/recovery-alert";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { withCommerceLineModes } from "@/lib/commerce-contract";
 import { useToast } from "@/components/toast-provider";
 import {
@@ -111,6 +112,7 @@ export function FarmerSupplyEntry({
   // Search, category and page, as on the Admin receipt screen.
   const [query, setQuery] = useState({ search: "", category_id: "", page: 1 });
   const [categoriesRequested, setCategoriesRequested] = useState(false);
+  const filters = useListFilterDraft({ categoryId: query.category_id });
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [unknown, setUnknown] = useState<SupplySubmitPayload>();
@@ -439,27 +441,47 @@ export function FarmerSupplyEntry({
         onRetry={() => void products.refetch()}
         search={query.search}
         onSearch={(search) => setQuery((current) => ({ ...current, search, page: 1 }))}
-        filterPopover={{
-          label: t.users.filter,
-          activeCount: query.category_id ? 1 : 0,
-          onOpen: () => setCategoriesRequested(true),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !query.category_id,
-          onClear: () => setQuery((current) => ({ ...current, category_id: "", page: 1 })),
-          children: (
-            <FarmProductCategoryFilter
-              categories={categories.data ?? []}
-              value={query.category_id}
-              onChange={(value) =>
-                setQuery((current) => ({ ...current, category_id: value ?? "", page: 1 }))
+        filterPopover={
+          activeTab
+            ? {
+                label: t.users.filter,
+                activeCount: query.category_id ? 1 : 0,
+                onOpen: () => {
+                  filters.reset();
+                  setCategoriesRequested(true);
+                },
+                onDismiss: filters.reset,
+                clearLabel: t.common.clearFilters,
+                clearDisabled: !query.category_id && !filters.draft.categoryId,
+                onClear: () => {
+                  filters.setDraft({ categoryId: "" });
+                  if (query.category_id)
+                    setQuery((current) => ({ ...current, category_id: "", page: 1 }));
+                },
+                apply: {
+                  label: t.users.applyFilters,
+                  disabled: !filters.changed,
+                  onApply: () =>
+                    setQuery((current) => ({
+                      ...current,
+                      category_id: filters.draft.categoryId,
+                      page: 1,
+                    })),
+                },
+                children: (
+                  <FarmProductCategoryFilter
+                    categories={categories.data ?? []}
+                    value={filters.draft.categoryId}
+                    onChange={(value) => filters.setDraft({ categoryId: value ?? "" })}
+                    pending={categories.isPending}
+                    fetching={categories.isFetching}
+                    disabled={!categories.isSuccess || categories.isFetching}
+                    error={categories.error ? requestErrorMessage(categories.error, t) : undefined}
+                  />
+                ),
               }
-              pending={categories.isPending}
-              fetching={categories.isFetching}
-              disabled={!categories.isSuccess || categories.isFetching}
-              error={categories.error ? requestErrorMessage(categories.error, t) : undefined}
-            />
-          ),
-        }}
+            : undefined
+        }
         pagination={
           meta && {
             page: query.page,

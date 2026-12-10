@@ -804,18 +804,6 @@ it("dismisses the nested Select before discarding unapplied filters on Escape", 
   expect(screen.getByRole("link", { name: firstRecord })).toBeVisible();
 });
 
-it("applies changes immediately when the preview switches to immediate filtering", () => {
-  render(<UiFoundationShowcase />);
-  showTab("toolbar");
-  selectOption("Filter behavior", "Immediate");
-  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-  selectOption("Status", "Tạm dừng");
-  expect(screen.getByRole("button", { name: "Filters (1)" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Apply filters" })).not.toBeInTheDocument();
-  showTab("list");
-  expect(screen.getByRole("link", { name: "Kiểm tra rãnh thoát nước" })).toBeVisible();
-});
-
 it("keeps the applied filters when an outside click dismisses a changed draft", () => {
   render(<UiFoundationShowcase />);
   showTab("toolbar");
