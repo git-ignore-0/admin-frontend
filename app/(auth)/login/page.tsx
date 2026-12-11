@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { AdminBrandLogo } from "@/components/admin-brand-logo";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { getAdminLocale } from "@/lib/admin-locale";
 import { ADMIN_HOME_PATH } from "@/lib/admin-navigation";
@@ -27,10 +28,7 @@ export default async function LoginPage({
         <div className="auth-language">
           <LanguageSwitcher />
         </div>
-        <div className="brand-mark">
-          <span className="brand-seed">N</span>
-          <span>Natural Farming Vietnam</span>
-        </div>
+        <AdminBrandLogo />
         <p className="eyebrow">NFV Admin</p>
         <h1>{t.login.title}</h1>
         <p className="lede">{t.login.description}</p>

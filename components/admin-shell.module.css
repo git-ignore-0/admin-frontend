@@ -129,7 +129,3 @@
   flex-shrink: 0;
   border-bottom: 1px solid var(--surface-subtle);
 }
-.brandIcon {
-  background: linear-gradient(145deg, var(--mantine-color-forest-7), var(--mantine-color-forest-9));
-  box-shadow: 0 4px 9px color-mix(in srgb, var(--mantine-color-forest-7) 19%, transparent);
-}

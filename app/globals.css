@@ -83,25 +83,6 @@
   border-radius: var(--radius);
   background: var(--surface);
 }
-.brand-mark {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text);
-  font-weight: 650;
-}
-.brand-seed {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 4px;
-  background: var(--primary);
-  color: var(--text-inverse);
-  font-size: 0.9rem;
-  font-weight: 700;
-}
 .eyebrow {
   margin: 24px 0 6px;
   color: var(--text-muted);
@@ -1113,11 +1094,6 @@
   .auth-card,
   .panel {
     padding: 18px;
-  }
-
-  .brand-seed {
-    width: 30px;
-    height: 30px;
   }
 
   .form-actions {

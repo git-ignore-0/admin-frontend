@@ -19,7 +19,6 @@ import {
   ScrollArea,
   Stack,
   Text,
-  ThemeIcon,
   Tooltip,
   UnstyledButton,
   VisuallyHidden,
@@ -29,7 +28,6 @@ import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLogout,
-  IconPlant2,
 } from "@tabler/icons-react";
 import {
   AdminBreadcrumbProvider,
@@ -37,6 +35,7 @@ import {
   useAdminBreadcrumbs,
 } from "@/components/admin-breadcrumb-context";
 import { AdminHeaderContent } from "@/components/admin-header";
+import { AdminBrandLogo } from "@/components/admin-brand-logo";
 import { Icon } from "@/components/admin-icon";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { LanguageSwitcher } from "@/components/language-switcher";
@@ -106,31 +105,7 @@ function Brand({ compact = false, onNavigate }: { compact?: boolean; onNavigate?
       aria-label="NFV Admin"
       style={{ textDecoration: "none", color: "inherit" }}
     >
-      <Group gap="xs" wrap="nowrap">
-        <ThemeIcon size={34} radius={11} className={classes.brandIcon}>
-          <IconPlant2 size={22} stroke={1.7} />
-        </ThemeIcon>
-        {!compact && (
-          <Box>
-            <Text
-              fw={770}
-              size="16px"
-              lh={1.1}
-              c="var(--nfv-heading-color)"
-              style={{ letterSpacing: "-0.04em" }}
-            >
-              natural
-              <Text component="span" inherit c="forest.7">
-                farm
-              </Text>
-              .
-            </Text>
-            <Text size="10px" c="dimmed" mt={3}>
-              NFV Operations Console
-            </Text>
-          </Box>
-        )}
-      </Group>
+      <AdminBrandLogo compact={compact} decorative />
     </Box>
   );
 }
