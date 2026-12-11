@@ -17,6 +17,7 @@ import type {
   AdminUserDetail,
   AdminUserListItem,
   InvitedAdminUser,
+  UserInternalTexts,
   UserShippingAddress,
 } from "@/lib/types";
 
@@ -111,10 +112,10 @@ export function requireAdminCsaSummary(
 
 export function requireAdminUserDetail(user: AdminUserDetail, id: string) {
   requireAdminUserRecord(user, id);
+  requireUserInternalTexts(user);
   requireAdminCsaSummary(user.csa_summary, user.has_csa_membership);
   const textFields = [user.phone, user.address, user.province_code, user.ward_code];
   if (
-    typeof user.note !== "string" ||
     !Number.isSafeInteger(user.store_order_count) ||
     user.store_order_count < 0 ||
     textFields.some((value) => value != null && typeof value !== "string") ||
@@ -133,12 +134,20 @@ export function requireAdminUserDetail(user: AdminUserDetail, id: string) {
         user.account_actions.some((action) => !userAccountActions.has(action)))) ||
     (user.can_edit_shipping_address !== undefined &&
       typeof user.can_edit_shipping_address !== "boolean") ||
+    (user.can_edit_internal_texts !== undefined &&
+      typeof user.can_edit_internal_texts !== "boolean") ||
     (user.can_edit_shipping_address === true && user.shipping_address === undefined)
   ) {
     throw invalidApiResponse();
   }
   if (user.shipping_address !== undefined && user.shipping_address !== null) {
     requireUserShippingAddress(user.shipping_address);
+  }
+}
+
+export function requireUserInternalTexts(texts: UserInternalTexts) {
+  if (USER_INTERNAL_TEXT_FIELDS.some((field) => typeof texts?.[field] !== "string")) {
+    throw invalidApiResponse();
   }
 }
 
@@ -162,7 +171,41 @@ export function requireUserShippingAddress(address: UserShippingAddress) {
   }
 }
 
-export const USER_NOTE_MAX_LENGTH = 1000;
+// Free-text fields only administrators can read; Core stores them without further meaning.
+export const USER_INTERNAL_TEXT_FIELDS = ["note", "sales_rep", "customer_support"] as const;
+export type UserInternalTextField = (typeof USER_INTERNAL_TEXT_FIELDS)[number];
+export const USER_INTERNAL_TEXT_MAX_LENGTH = 1000;
+
+export function userInternalTextLabels(t: AdminDictionary): Record<UserInternalTextField, string> {
+  return {
+    note: t.users.note,
+    sales_rep: t.users.salesRep,
+    customer_support: t.users.customerSupport,
+  };
+}
+
+export function pickUserInternalTexts(texts: UserInternalTexts): UserInternalTexts {
+  return {
+    note: texts.note,
+    sales_rep: texts.sales_rep,
+    customer_support: texts.customer_support,
+  };
+}
+
+export function userInternalTextLengthErrors(
+  values: Partial<Record<UserInternalTextField, unknown>>,
+  t: AdminDictionary,
+) {
+  const labels = userInternalTextLabels(t);
+  const errors: Partial<UserInternalTexts> = {};
+  for (const field of USER_INTERNAL_TEXT_FIELDS) {
+    const value = values[field];
+    if (typeof value === "string" && Array.from(value).length > USER_INTERNAL_TEXT_MAX_LENGTH) {
+      errors[field] = t.users.textTooLong.replace("{field}", labels[field]);
+    }
+  }
+  return errors;
+}
 
 export const accountFields = [
   "name",
@@ -170,7 +213,7 @@ export const accountFields = [
   "email",
   "password1",
   "password2",
-  "note",
+  ...USER_INTERNAL_TEXT_FIELDS,
 ] as const;
 export type AccountField = (typeof accountFields)[number];
 type AccountFailure = {
@@ -256,7 +299,7 @@ export function accountFailure(
       email: t.users.email,
       password1: copy.password,
       password2: copy.confirmPassword,
-      note: t.users.note,
+      ...userInternalTextLabels(t),
     };
     const fields: AccountFailure["fields"] = {};
     for (const field of accountFields) {

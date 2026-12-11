@@ -32,6 +32,7 @@ import type {
   InvitedAdminUser,
   MembershipStatus,
   PaginationMeta,
+  UserInternalTexts,
   UserShippingAddress,
 } from "@/lib/types";
 
@@ -293,6 +294,16 @@ export function useAdminUserDetail(userId: string | null, locale: AdminLocale) {
         if (version !== expectedVersion && version !== saved.updated_at) return;
         return { ...detail, shipping_address: saved };
       });
+      return client.invalidateQueries(filters);
+    },
+    applyInternalTexts(saved: UserInternalTexts) {
+      if (!id || !hasCurrentAccess()) return;
+      const filters = { queryKey: userKey(id) };
+      // Replace overlapping reads that could still return the texts from before the write.
+      void client.cancelQueries(filters);
+      updateUserDetail((detail) =>
+        detail.can_edit_internal_texts === true ? { ...detail, ...saved } : undefined,
+      );
       return client.invalidateQueries(filters);
     },
     applyPointsBalance(balance: number) {

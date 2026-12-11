@@ -488,18 +488,25 @@ export type AdminUserCsaSummary = {
   last_receipt_date: string;
 };
 
-export type AdminUserDetail = AdminUserListItem & {
-  account_actions?: AdminUserAccountAction[];
-  can_edit_shipping_address?: boolean;
-  shipping_address?: UserShippingAddress | null;
-  referral_code: string;
-  source: "organic" | "referred";
-  referrer: { id: string; name: string } | null;
-  invited_count: number;
+export type UserInternalTexts = {
   note: string;
-  store_order_count: number;
-  csa_summary: AdminUserCsaSummary | null;
+  sales_rep: string;
+  customer_support: string;
 };
+
+export type AdminUserDetail = AdminUserListItem &
+  UserInternalTexts & {
+    account_actions?: AdminUserAccountAction[];
+    can_edit_shipping_address?: boolean;
+    shipping_address?: UserShippingAddress | null;
+    can_edit_internal_texts?: boolean;
+    referral_code: string;
+    source: "organic" | "referred";
+    referrer: { id: string; name: string } | null;
+    invited_count: number;
+    store_order_count: number;
+    csa_summary: AdminUserCsaSummary | null;
+  };
 
 export type PointDirection = "credit" | "debit";
 

@@ -37,6 +37,8 @@ const meta = { page: 1, page_size: 30, total: 1 };
 const account = {
   ...user,
   note: "",
+  sales_rep: "",
+  customer_support: "",
   store_order_count: 0,
   csa_summary: null,
   invited_count: 0,
@@ -176,6 +178,8 @@ it.each([
   { address: { line: "Private address" } },
   { referrer: { name: {} } },
   { note: null },
+  { sales_rep: null },
+  { customer_support: undefined },
   { store_order_count: -1 },
   { csa_summary: { status: "pending_activation" } },
   { has_csa_membership: true, csa_summary: null },

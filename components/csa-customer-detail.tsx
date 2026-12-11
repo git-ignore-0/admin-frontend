@@ -35,7 +35,11 @@ import {
   readCsaCustomerListContext,
   type CustomerListContext,
 } from "@/lib/csa-customers-query";
-import { userAccountPhone } from "@/lib/admin-users";
+import {
+  USER_INTERNAL_TEXT_FIELDS,
+  userAccountPhone,
+  userInternalTextLabels,
+} from "@/lib/admin-users";
 import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 
 const drawerZIndex = getDefaultZIndex("modal") - 1;
@@ -59,6 +63,7 @@ export function CSACustomerDetail({
 function CustomerDetailView({ userId, intercepted }: { userId: string; intercepted: boolean }) {
   const { locale, t } = useAdminI18n();
   const copy = t.csaCustomers;
+  const internalTextLabels = userInternalTextLabels(t);
   const router = useRouter();
   const params = useSearchParams();
   const listContext = readCsaCustomerListContext(params ?? new URLSearchParams());
@@ -201,15 +206,17 @@ function CustomerDetailView({ userId, intercepted }: { userId: string; intercept
               </Text>
             )}
           </RecordDetailField>
-          <RecordDetailField label={copy.note}>
-            {item.note.trim() ? (
-              <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
-                {item.note}
-              </Text>
-            ) : (
-              emptyField
-            )}
-          </RecordDetailField>
+          {USER_INTERNAL_TEXT_FIELDS.map((field) => (
+            <RecordDetailField key={field} label={internalTextLabels[field]}>
+              {item[field].trim() ? (
+                <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
+                  {item[field]}
+                </Text>
+              ) : (
+                emptyField
+              )}
+            </RecordDetailField>
+          ))}
         </RecordDetailFields>
       </Section>
     </Stack>

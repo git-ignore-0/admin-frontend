@@ -62,6 +62,7 @@ import {
   fetchAdminUserMemberships,
   requireMembershipOwner,
 } from "@/lib/csa-customers-query";
+import { USER_INTERNAL_TEXT_FIELDS, userInternalTextLabels } from "@/lib/admin-users";
 import {
   refreshAdminMembershipOwner,
   useAdminUserDetail,
@@ -739,7 +740,7 @@ function MembershipAssignment({
                   saving ||
                   unknownOutcome
                 }
-                refresh={() => void userQuery.refetch()}
+                refresh={() => userQuery.refetch()}
                 onSavingChange={setShippingSaving}
                 onAddressSaved={(address, expectedVersion) => {
                   setRejectedAddress(null);
@@ -752,14 +753,17 @@ function MembershipAssignment({
                 }}
               />
             )}
-            {customer.note.trim() && (
-              <Box component="dl" m={0}>
-                <RecordDetailField label={t.users.note}>
-                  <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
-                    {customer.note}
-                  </Text>
-                </RecordDetailField>
-              </Box>
+            {USER_INTERNAL_TEXT_FIELDS.map(
+              (field) =>
+                customer[field].trim() && (
+                  <Box key={field} component="dl" m={0}>
+                    <RecordDetailField label={userInternalTextLabels(t)[field]}>
+                      <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
+                        {customer[field]}
+                      </Text>
+                    </RecordDetailField>
+                  </Box>
+                ),
             )}
           </Stack>
         </Paper>

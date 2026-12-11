@@ -47,6 +47,8 @@ function detail(id: string, name: string, phoneNumber = phone) {
   return {
     ...user(id, name),
     note: "",
+    sales_rep: "",
+    customer_support: "",
     store_order_count: 0,
     csa_summary: null,
     invited_count: 0,

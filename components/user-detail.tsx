@@ -49,6 +49,7 @@ import { RecoveryAlert } from "@/components/recovery-alert";
 import { useToast } from "@/components/toast-provider";
 import { UserAccountDialog, type UserAccountDialogAction } from "@/components/user-account-dialog";
 import { UserEmail } from "@/components/user-email";
+import { UserInternalTextsSection } from "@/components/user-internal-texts";
 import { UserShippingAddressSection } from "@/components/user-shipping-address";
 import { formatAdminDate, formatAdminDateTime } from "@/lib/admin-date";
 import { accountFailure, requireAccountActionResult, userAccountPhone } from "@/lib/admin-users";
@@ -112,6 +113,9 @@ function UserDetailView({
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [shippingSaving, setShippingSaving] = useState(false);
+  const [textsSaving, setTextsSaving] = useState(false);
+  const [addressEditing, setAddressEditing] = useState(false);
+  const [textsEditing, setTextsEditing] = useState(false);
   const [dialog, setDialog] = useState<{
     action: UserAccountDialogAction;
     accessRevision: number;
@@ -133,7 +137,7 @@ function UserDetailView({
   const readPending = query.isFetching || query.waitingForConnection;
   const readUnavailable = !user || readPending || Boolean(query.error);
   const accountActionInProgress = busy || activeDialog !== null;
-  const navigationBlocked = accountActionInProgress || shippingSaving;
+  const navigationBlocked = accountActionInProgress || shippingSaving || textsSaving;
 
   useLayoutEffect(() => {
     return () => {
@@ -233,11 +237,18 @@ function UserDetailView({
   }
 
   function refreshDetail() {
-    void query.refetch({ cancelRefetch: true });
+    return query.refetch({ cancelRefetch: true });
+  }
+
+  function handleProtectedTarget() {
+    setActionError(copy.protected);
+    refreshDetail();
   }
 
   const title = user?.name || t.users.detailTitle;
   const buttonsDisabled = !canMutate || readUnavailable || navigationBlocked;
+  // Escape and outside clicks are easy to hit by accident and would drop an open draft.
+  const keepsDrawerOpen = navigationBlocked || addressEditing || textsEditing;
   const content = (
     <Stack gap="md" aria-busy={query.isFetching || undefined}>
       {unavailable && !query.accessDenied && <DataState kind="empty" title={t.users.empty} />}
@@ -276,11 +287,23 @@ function UserDetailView({
                 disabled={!canMutate || readUnavailable || accountActionInProgress}
                 refresh={refreshDetail}
                 onSavingChange={setShippingSaving}
+                onEditingChange={setAddressEditing}
                 onAddressSaved={query.applyShippingAddress}
-                onProtectedTarget={() => {
-                  setActionError(copy.protected);
-                  refreshDetail();
-                }}
+                onProtectedTarget={handleProtectedTarget}
+              />
+            }
+            textsSection={
+              <UserInternalTextsSection
+                key={user.can_edit_internal_texts === true ? "editable" : "read-only"}
+                userId={userId}
+                texts={user}
+                canEdit={user.can_edit_internal_texts === true}
+                disabled={!canMutate || readUnavailable || accountActionInProgress}
+                refresh={refreshDetail}
+                onSavingChange={setTextsSaving}
+                onEditingChange={setTextsEditing}
+                onSaved={query.applyInternalTexts}
+                onProtectedTarget={handleProtectedTarget}
               />
             }
           />
@@ -346,8 +369,8 @@ function UserDetailView({
           zIndex={drawerZIndex}
           returnFocus={false}
           trapFocus={!activeDialog}
-          closeOnEscape={!navigationBlocked}
-          closeOnClickOutside={!navigationBlocked}
+          closeOnEscape={!keepsDrawerOpen}
+          closeOnClickOutside={!keepsDrawerOpen}
         >
           <Drawer.Overlay />
           <Drawer.Content
@@ -557,14 +580,15 @@ function UserDetails({
   user,
   navigationBlocked,
   addressSection,
+  textsSection,
 }: {
   user: AdminUserDetail;
   navigationBlocked: boolean;
   addressSection: ReactNode;
+  textsSection: ReactNode;
 }) {
   const { locale, t } = useAdminI18n();
   const csa = user.csa_summary;
-  const note = user.note.trim() ? user.note : null;
   const numbers = new Intl.NumberFormat(locale);
   const csaStatus = csa
     ? csa.status === "active"
@@ -610,15 +634,7 @@ function UserDetails({
         />
       </SimpleGrid>
       {addressSection}
-      <UserDetailSection title={t.users.note}>
-        <Text
-          size={note ? "md" : "sm"}
-          c={note ? undefined : "dimmed"}
-          style={{ ...longText, whiteSpace: "pre-wrap" }}
-        >
-          {note ?? "—"}
-        </Text>
-      </UserDetailSection>
+      {textsSection}
       <UserReferrals key={user.id} user={user} navigationBlocked={navigationBlocked} />
     </>
   );

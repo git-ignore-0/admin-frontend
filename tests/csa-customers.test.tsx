@@ -110,6 +110,8 @@ const customer: AdminUserDetail = {
   referrer: null,
   invited_count: 0,
   note: "Private CSA note",
+  sales_rep: "CSA sales owner",
+  customer_support: "CSA support owner",
 };
 const packageRecord: MembershipPackage = {
   id: "available-package",
@@ -533,6 +535,8 @@ describe("User-backed CSA operations", () => {
     expect(envelope.mock.calls.some(([path]) => path.includes("group=history"))).toBe(false);
     expect(screen.queryByText("Expired package")).toBeNull();
     expect(screen.getByText(customer.note)).toBeVisible();
+    expect(screen.getByText(customer.sales_rep)).toBeVisible();
+    expect(screen.getByText(customer.customer_support)).toBeVisible();
     expect(screen.queryByText(customer.address)).toBeNull();
     expect(screen.queryByRole("link", { name: /User details/i })).toBeNull();
     const history = screen.getByRole("button", { name: "Membership history" });
@@ -796,7 +800,9 @@ describe("CSA package assignment", () => {
     expect(view.container.querySelector(".form-grid:not(.one)")).toBeNull();
     expect(customerSection.querySelector("input, select, textarea")).toBeNull();
     expect(within(customerSection).getByText(shippingAddress.address)).toBeVisible();
-    expect(within(customerSection).getByText(customer.note)).toBeVisible();
+    for (const text of [customer.note, customer.sales_rep, customer.customer_support]) {
+      expect(within(customerSection).getByText(text)).toBeVisible();
+    }
     expect(screen.queryByRole("searchbox", { name: /customer/i })).toBeNull();
     expect(screen.queryByRole("search")).toBeNull();
     expect(screen.queryByText("Search active CSA packages")).toBeNull();

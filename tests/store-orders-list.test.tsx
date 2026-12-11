@@ -223,6 +223,8 @@ function storeUser(id: string, name: string, count = 0): AdminUserDetail {
     csa_summary: null,
     store_order_count: count,
     note: "",
+    sales_rep: "",
+    customer_support: "",
     referral_code: "",
     source: "organic",
     referrer: null,

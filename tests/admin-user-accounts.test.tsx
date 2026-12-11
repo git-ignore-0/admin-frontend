@@ -30,6 +30,11 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
+const internalTextInputs = [
+  ["note", "Note"],
+  ["sales_rep", "Sales rep"],
+  ["customer_support", "Customer support"],
+] as const;
 const userId = "58cbea40-4749-4400-9fa3-188de573abaf";
 const otherUserId = "04d465b7-8245-4123-b1a5-4cf28e13e4d5";
 const listMeta = { page: 1, page_size: 30, total: 1 };
@@ -49,6 +54,8 @@ const legacyUser = {
   referrer: null,
   invited_count: 1,
   note: "",
+  sales_rep: "",
+  customer_support: "",
   store_order_count: 0,
   csa_summary: null,
 };
@@ -366,11 +373,18 @@ describe("CMS account administration", () => {
   );
 
   it.each([
-    { email: undefined, note: "" },
-    { email: "unverified@example.com", note: "  Private note with spaces.\nCall in the morning." },
+    { email: undefined, texts: {} },
+    {
+      email: "unverified@example.com",
+      texts: {
+        note: "  Private note with spaces.\nCall in the morning.",
+        sales_rep: "Sales: Lan",
+        customer_support: "Support: Minh",
+      },
+    },
   ])(
-    "creates an active account with optional email and note from a formatted phone paste (%o)",
-    async ({ email, note }) => {
+    "creates an active account with optional email and internal texts from a formatted phone paste (%o)",
+    async ({ email, texts }) => {
       let resolveCreate!: (response: Response) => void;
       const create = new Promise<Response>((resolve) => {
         resolveCreate = resolve;
@@ -397,9 +411,13 @@ describe("CMS account administration", () => {
       const emailInput = within(dialog).getByLabelText(/^Email/i);
       expect(emailInput).not.toBeRequired();
       if (email) fireEvent.change(emailInput, { target: { value: email } });
-      const noteInput = within(dialog).getByRole("textbox", { name: "Note" });
-      expect(noteInput).not.toBeRequired();
-      fireEvent.change(noteInput, { target: { value: note } });
+      for (const [field, label] of internalTextInputs) {
+        const input = within(dialog).getByRole("textbox", { name: label });
+        expect(input).not.toBeRequired();
+        fireEvent.change(input, {
+          target: { value: (texts as Record<string, string>)[field] ?? "" },
+        });
+      }
       passwords(dialog);
       fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
       expect(within(dialog).getByRole("button", { name: /saving/i })).toBeDisabled();
@@ -432,7 +450,7 @@ describe("CMS account administration", () => {
         name: user.name,
         login_phone_number: "+84912345678",
         ...(email ? { email } : {}),
-        ...(note ? { note } : {}),
+        ...texts,
         password1: password,
         password2: password,
       });
@@ -447,29 +465,34 @@ describe("CMS account administration", () => {
     },
   );
 
-  it("rejects a note over 1000 characters without submitting the create request", async () => {
-    const fetcher = vi.fn<typeof fetch>(async () =>
-      Response.json({ data: [], meta: { ...listMeta, total: 0 } }),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    show(<UserDirectory />);
-    const dialog = await openCreateAccount();
-    const fullName = within(dialog).getByLabelText(/^Full name/i);
-    await waitFor(() => expect(fullName).toHaveFocus());
-    fireEvent.change(fullName, {
-      target: { value: user.name },
-    });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Phone number" }), {
-      target: { value: displayedLoginPhone },
-    });
-    passwords(dialog);
-    const note = within(dialog).getByRole("textbox", { name: "Note" });
-    fireEvent.change(note, { target: { value: "ơ".repeat(1001) } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
-    expect(await within(dialog).findByText("Note must be at most 1,000 characters.")).toBeVisible();
-    expect(note).toHaveFocus();
-    expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
-  });
+  it.each(internalTextInputs)(
+    "rejects %s over 1000 characters without submitting the create request",
+    async (_field, label) => {
+      const fetcher = vi.fn<typeof fetch>(async () =>
+        Response.json({ data: [], meta: { ...listMeta, total: 0 } }),
+      );
+      vi.stubGlobal("fetch", fetcher);
+      show(<UserDirectory />);
+      const dialog = await openCreateAccount();
+      const fullName = within(dialog).getByLabelText(/^Full name/i);
+      await waitFor(() => expect(fullName).toHaveFocus());
+      fireEvent.change(fullName, {
+        target: { value: user.name },
+      });
+      fireEvent.change(within(dialog).getByRole("textbox", { name: "Phone number" }), {
+        target: { value: displayedLoginPhone },
+      });
+      passwords(dialog);
+      const input = within(dialog).getByRole("textbox", { name: label });
+      fireEvent.change(input, { target: { value: "ơ".repeat(1001) } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
+      expect(
+        await within(dialog).findByText(`${label} must be at most 1,000 characters.`),
+      ).toBeVisible();
+      expect(input).toHaveFocus();
+      expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    },
+  );
 
   it("requires a phone number and restores focus when closing the create dialog", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: [], meta: listMeta }));
@@ -2350,5 +2373,149 @@ describe("CMS account administration", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
     expect(within(screen.getByRole("dialog")).getByLabelText(/^New password/i)).toHaveValue("");
+  });
+});
+
+describe("CMS user internal texts", () => {
+  const texts = { note: "Old note", sales_rep: "Lan", customer_support: "" };
+  const detail = { ...user, ...texts, can_edit_internal_texts: true };
+
+  function stubDetail(put: (body: Record<string, string>) => Response, current = { ...detail }) {
+    const fetcher = vi.fn(async (_path: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? put(JSON.parse(String(init.body)))
+        : Response.json({ data: current }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    return fetcher;
+  }
+
+  async function openEditor() {
+    const section = within(await screen.findByRole("region", { name: "Internal information" }));
+    fireEvent.click(section.getByRole("button", { name: "Edit" }));
+    return section;
+  }
+
+  it("saves the three texts together with the values the draft started from", async () => {
+    const current = { ...detail };
+    const fetcher = stubDetail((body) => {
+      const saved = {
+        note: body.note,
+        sales_rep: body.sales_rep,
+        customer_support: body.customer_support,
+      };
+      Object.assign(current, saved);
+      return Response.json({ data: saved });
+    }, current);
+    show(<UserDetail userId={userId} />);
+    const section = await openEditor();
+    expect(section.getByRole("textbox", { name: "Note" })).toHaveValue("Old note");
+    expect(section.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(section.getByRole("textbox", { name: "Note" }), { target: { value: "" } });
+    fireEvent.change(section.getByRole("textbox", { name: "Customer support" }), {
+      target: { value: "Minh" },
+    });
+    fireEvent.click(section.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Internal information saved.")).toBeVisible();
+    expect(section.queryByRole("textbox")).toBeNull();
+    expect(section.getByText("Minh")).toBeVisible();
+    const [path, init] = fetcher.mock.calls.find(([, request]) => request?.method === "PUT")!;
+    expect(path).toBe(`/api/backend/admin/users/${userId}/internal-texts`);
+    expect(JSON.parse(String(init?.body))).toEqual({
+      note: "",
+      sales_rep: "Lan",
+      customer_support: "Minh",
+      expected_note: "Old note",
+      expected_sales_rep: "Lan",
+      expected_customer_support: "",
+    });
+  });
+
+  it("keeps the draft on a conflict until the latest texts are chosen", async () => {
+    const current = { ...detail };
+    stubDetail(() => {
+      current.sales_rep = "Someone else";
+      return Response.json({ errors: [{ code: "internal_texts_changed" }] }, { status: 409 });
+    }, current);
+    show(<UserDetail userId={userId} />);
+    const section = await openEditor();
+    const note = section.getByRole("textbox", { name: "Note" });
+    fireEvent.change(note, { target: { value: "Mine" } });
+    fireEvent.click(section.getByRole("button", { name: "Save" }));
+    const useLatest = await section.findByRole("button", { name: "Use latest values" });
+    await waitFor(() => expect(useLatest).toBeEnabled());
+    expect(note).toHaveValue("Mine");
+    expect(section.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.click(useLatest);
+    expect(note).toHaveValue("Old note");
+    expect(section.getByRole("textbox", { name: "Sales rep" })).toHaveValue("Someone else");
+  });
+
+  it("lets the draft be reloaded when a conflicting edit was already reverted", async () => {
+    stubDetail(() =>
+      Response.json({ errors: [{ code: "internal_texts_changed" }] }, { status: 409 }),
+    );
+    show(<UserDetail userId={userId} />);
+    const section = await openEditor();
+    const note = section.getByRole("textbox", { name: "Note" });
+    fireEvent.change(note, { target: { value: "Mine" } });
+    fireEvent.click(section.getByRole("button", { name: "Save" }));
+    const useLatest = await section.findByRole("button", { name: "Use latest values" });
+    await waitFor(() => expect(useLatest).toBeEnabled());
+    fireEvent.click(useLatest);
+    expect(note).toHaveValue("Old note");
+    expect(section.queryByRole("button", { name: "Use latest values" })).toBeNull();
+  });
+
+  it.each(["Edit", "Add address"])(
+    "keeps the drawer open on Escape while the %s editor is open",
+    async (editButton) => {
+      stubDetail(() => Response.json({ data: texts }), {
+        ...detail,
+        can_edit_shipping_address: true,
+      });
+      show(<UserDetail userId={userId} intercepted />);
+      fireEvent.click(await screen.findByRole("button", { name: editButton }));
+      const field = screen.getAllByRole("textbox")[0];
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(router.back).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      expect(router.back).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does not submit a text over 1000 characters", async () => {
+    const fetcher = stubDetail(() => Response.json({ data: texts }));
+    show(<UserDetail userId={userId} />);
+    const section = await openEditor();
+    const input = section.getByRole("textbox", { name: "Sales rep" });
+    fireEvent.change(input, { target: { value: "ơ".repeat(1001) } });
+    fireEvent.click(section.getByRole("button", { name: "Save" }));
+    expect(await section.findByText("Sales rep must be at most 1,000 characters.")).toBeVisible();
+    expect(input).toHaveFocus();
+    expect(fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it("is read-only when Core does not allow editing", async () => {
+    stubDetail(() => Response.json({ data: texts }), {
+      ...detail,
+      can_edit_internal_texts: false,
+    });
+    show(<UserDetail userId={userId} />);
+    const section = within(await screen.findByRole("region", { name: "Internal information" }));
+    expect(section.getByText("Old note")).toBeVisible();
+    expect(section.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("labels the section in Vietnamese", async () => {
+    stubDetail(() => Response.json({ data: texts }));
+    show(<UserDetail userId={userId} />, "vi");
+    const section = within(await screen.findByRole("region", { name: "Thông tin nội bộ" }));
+    fireEvent.click(section.getByRole("button", { name: "Sửa" }));
+    for (const name of ["Ghi chú", "Nhân viên kinh doanh", "Chăm sóc khách hàng"]) {
+      expect(section.getByRole("textbox", { name })).toBeVisible();
+    }
+    expect(section.getByRole("button", { name: "Lưu" })).toBeDisabled();
   });
 });

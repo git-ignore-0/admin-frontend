@@ -11,7 +11,9 @@ import { useToast } from "@/components/toast-provider";
 import {
   accountFailure,
   accountFields,
-  USER_NOTE_MAX_LENGTH,
+  USER_INTERNAL_TEXT_FIELDS,
+  userInternalTextLabels,
+  userInternalTextLengthErrors,
   type AccountField,
   requireAccountActionResult,
 } from "@/lib/admin-users";
@@ -55,6 +57,7 @@ function UserAccountDialogForm({
   const [isDialogCurrent] = useState(() => captureMutationAccess());
   const refreshUsers = useRefreshAdminUsers();
   const copy = t.users.accountActions;
+  const internalTextLabels = userInternalTextLabels(t);
   const toast = useToast();
   const formId = useId();
   const phoneRef = useRef<HTMLInputElement>(null);
@@ -101,7 +104,8 @@ function UserAccountDialogForm({
       const values = new FormData(form);
       for (const field of accountFields) {
         const value = values.get(field);
-        if (field === "note" && (!create || value === "")) continue;
+        const internalText = (USER_INTERNAL_TEXT_FIELDS as readonly string[]).includes(field);
+        if (internalText && (!create || value === "")) continue;
         if (value !== null && (field !== "email" || String(value).trim())) {
           payload[field] = value;
         }
@@ -113,12 +117,11 @@ function UserAccountDialogForm({
         phoneRef.current?.focus();
         return;
       }
-      if (
-        typeof payload.note === "string" &&
-        Array.from(payload.note).length > USER_NOTE_MAX_LENGTH
-      ) {
-        setFailure({ message: "", fields: { note: t.users.noteTooLong } });
-        form?.querySelector<HTMLTextAreaElement>('textarea[name="note"]')?.focus();
+      const tooLong = userInternalTextLengthErrors(payload, t);
+      const firstInvalid = USER_INTERNAL_TEXT_FIELDS.find((field) => tooLong[field]);
+      if (firstInvalid) {
+        setFailure({ message: "", fields: tooLong });
+        form?.querySelector<HTMLTextAreaElement>(`textarea[name="${firstInvalid}"]`)?.focus();
         return;
       }
       payload.login_phone_number = canonicalPhone;
@@ -232,11 +235,12 @@ function UserAccountDialogForm({
             )}
             {field("password1", copy.password, "password", "new-password")}
             {field("password2", copy.confirmPassword, "password", "new-password")}
-            {create && (
-              <FormField label={t.users.note} error={failure.fields.note}>
-                <FormTextarea name="note" disabled={busy} />
-              </FormField>
-            )}
+            {create &&
+              USER_INTERNAL_TEXT_FIELDS.map((name) => (
+                <FormField key={name} label={internalTextLabels[name]} error={failure.fields[name]}>
+                  <FormTextarea name={name} disabled={busy} />
+                </FormField>
+              ))}
           </Stack>
         </form>
       )}

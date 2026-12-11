@@ -137,6 +137,8 @@ const user = {
 const userDetail = {
   ...user,
   note: "",
+  sales_rep: "",
+  customer_support: "",
   csa_summary: null,
   store_order_count: 0,
   invited_count: 0,
@@ -281,6 +283,8 @@ describe("users and points", () => {
             referrer: null,
             invited_count: 0,
             note: "",
+            sales_rep: "",
+            customer_support: "",
             store_order_count: 0,
             csa_summary: null,
           },
@@ -477,6 +481,8 @@ describe("users and points", () => {
               referrer: null,
               invited_count: 0,
               note: "",
+              sales_rep: "",
+              customer_support: "",
               store_order_count: 0,
               csa_summary: null,
             },
@@ -885,6 +891,8 @@ describe("users and points", () => {
           last_receipt_date: "2025-07-31",
         },
         note: "Private note\nSecond line",
+        sales_rep: "Sales owner\nHanoi",
+        customer_support: "",
         referral_code: "NFV1234567",
         source: "organic",
         referrer: null,
@@ -909,6 +917,11 @@ describe("users and points", () => {
     );
     expect(screen.getByText("Private note Second line")).toHaveStyle({ whiteSpace: "pre-wrap" });
     expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
+    expect(screen.getByText("Sales owner Hanoi")).toHaveStyle({ whiteSpace: "pre-wrap" });
+    const internal = within(screen.getByRole("region", { name: "Internal information" }));
+    for (const label of ["Note", "Sales rep", "Customer support"]) {
+      expect(internal.getByText(label)).toBeVisible();
+    }
     fireEvent.click(within(points).getByRole("heading", { name: "Points" }));
     expect(navigate).toHaveBeenCalledWith(`/points/${user.id}`, expect.any(Object));
   });
@@ -928,6 +941,8 @@ describe("users and points", () => {
           referrer: null,
           invited_count: 0,
           note: "",
+          sales_rep: "",
+          customer_support: "",
           store_order_count: 0,
           csa_summary: null,
         },
@@ -1179,6 +1194,8 @@ describe("users and points", () => {
           referrer: null,
           invited_count: 0,
           note: "",
+          sales_rep: "",
+          customer_support: "",
           store_order_count: 0,
           csa_summary: null,
         },
