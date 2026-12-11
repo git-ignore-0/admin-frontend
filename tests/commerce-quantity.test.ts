@@ -117,6 +117,7 @@ it("builds a mixed Store order draft without changing the quantity of the legacy
       sale_mode: "unit",
       unit_price_vnd: "25000",
       farm_id: farmId,
+      use_quota: false,
     },
     {
       product_id: "weight",
@@ -124,6 +125,7 @@ it("builds a mixed Store order draft without changing the quantity of the legacy
       sale_mode: "weight",
       unit_price_vnd: "180500",
       farm_id: farmId,
+      use_quota: false,
     },
   ]);
   expect(result.subtotal).toBe(146568n);
