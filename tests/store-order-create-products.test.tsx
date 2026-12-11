@@ -417,10 +417,8 @@ it("waits for the Backend's Farms and says when no Farm has stock", () => {
   } as unknown as StoreOrderQuote;
   view.rerender(<EditableOrder status="preparing" suggestionQuote={empty} />);
   const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
-  expect(farm).toHaveAccessibleDescription("No Farm has stock for this product.");
-  // The note sits under the field, so the field stays level with quantity and price.
-  const note = screen.getByText("No Farm has stock for this product.");
-  expect(farm.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // The note sits inside the empty field, so it never moves what is below.
+  expect(farm).toHaveAttribute("placeholder", "No Farm has stock for this product.");
 });
 
 it("blocks a discontinued product on a waiting order immediately", () => {

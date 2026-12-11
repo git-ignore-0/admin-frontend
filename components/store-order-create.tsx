@@ -43,6 +43,7 @@ import {
   type StoreOrderFarmOptionsInput,
   type StoreOrderInitialStatus,
   type StoreOrderGuest,
+  type StoreOrderLinePoints,
   type StoreOrderQuote,
   type StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
@@ -67,7 +68,9 @@ import {
   MAX_ORDER_LINES,
   newStoreOrderProductLine,
   storeOrderDeliveryMinimum,
+  storeOrderPointsBuyer,
   validateStoreOrderDraft,
+  withoutStoreOrderPoints,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
@@ -193,6 +196,8 @@ export function StoreOrderCreate({
   const [review, setReview] = useState<OrderReview | null>(null);
   const [deliveryChange, setDeliveryChange] = useState<DeliveryChange | null>(null);
   const [rejectedGuestArea, setRejectedGuestArea] = useState<string>();
+  // Whether a buyer's package covers a Product, kept while a newer answer is on its way.
+  const [eligibility, setEligibility] = useState<ReadonlyMap<string, boolean>>(new Map());
   const quotingRef = useRef(false);
   const submit = useRef<HTMLButtonElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -215,6 +220,7 @@ export function StoreOrderCreate({
     setPicker(false);
     setPreviousError(undefined);
     setRejectedGuestArea(undefined);
+    setEligibility(new Map());
   }, [scope]);
   const denyAccess = useCallback(
     (error: unknown) => {
@@ -324,6 +330,31 @@ export function StoreOrderCreate({
       : undefined;
   const suggestionIssue =
     suggestionInput && !locked && suggestionQuery.isError ? suggestionQuery.error : undefined;
+  const pointsBuyer = storeOrderPointsBuyer(draft);
+  useLayoutEffect(() => {
+    const buyerId = suggestionInput?.buyer_user_id;
+    if (!buyerId || !suggestion) return;
+    setEligibility((current) => {
+      const next = new Map(current);
+      for (const row of suggestion.lines)
+        next.set(`${buyerId}:${row.product_id}`, Boolean(row.quota_eligible));
+      return next;
+    });
+  }, [suggestion, suggestionInput]);
+  const points = new Map<string, StoreOrderLinePoints>();
+  const covered = new Map<string, number>();
+  if (pointsBuyer) {
+    for (const { product } of draft.lines) {
+      const row = suggestion?.lines.find((candidate) => candidate.product_id === product.id);
+      points.set(product.id, {
+        quota_eligible: eligibility.get(`${pointsBuyer}:${product.id}`),
+        quota_quantity: row?.quota_quantity,
+        quota_units: row?.quota_units,
+      });
+      if (row?.quota_quantity !== undefined) covered.set(product.id, row.quota_quantity);
+    }
+  }
+  const amounts = validateStoreOrderDraft(draft, locale, now, covered);
   const farmSelectionBlocked =
     Boolean(preview.farmOptionsInput && !suggestion) ||
     draft.lines.some((line) => line.rejectedFarmId);
@@ -372,8 +403,11 @@ export function StoreOrderCreate({
     if (
       error.message === "store_stock_changed" ||
       error.message === "store_farm_invalid" ||
+      error.message === "store_quota_unavailable" ||
       (error.message === "store_requote_required" &&
-        apiErrorContext<{ reason?: string }>(error)?.reason === "stock_changed")
+        ["stock_changed", "quota_changed", "confirmation_changed"].includes(
+          apiErrorContext<{ reason?: string }>(error)?.reason ?? "",
+        ))
     ) {
       void queryClient.invalidateQueries({ queryKey: storeOrderFarmOptionsKey });
     }
@@ -821,7 +855,13 @@ export function StoreOrderCreate({
                   <StoreOrderBuyerFields
                     status={draft.status}
                     userId={draft.userId}
-                    onUserChange={(userId) => update((previous) => ({ ...previous, userId }))}
+                    onUserChange={(userId) =>
+                      update((previous) => ({
+                        ...previous,
+                        userId,
+                        lines: withoutStoreOrderPoints(previous.lines),
+                      }))
+                    }
                     guest={draft.guest}
                     guestAddress={guestAddress}
                     onGuestChange={(change) =>
@@ -840,7 +880,11 @@ export function StoreOrderCreate({
                     }
                     buyerType={draft.buyerType}
                     onBuyerTypeChange={(buyerType) =>
-                      update((previous) => ({ ...previous, buyerType }))
+                      update((previous) => ({
+                        ...previous,
+                        buyerType,
+                        lines: withoutStoreOrderPoints(previous.lines),
+                      }))
                     }
                     lookup={buyer}
                     disabled={locked}
@@ -867,8 +911,9 @@ export function StoreOrderCreate({
                 <StoreOrderCreateProducts
                   status={draft.status}
                   lines={draft.lines}
-                  preview={preview}
+                  preview={amounts}
                   suggestion={suggestion}
+                  points={points}
                   suggestionPending={suggestionPending}
                   suggestionFeedback={
                     suggestionError && (
@@ -909,7 +954,7 @@ export function StoreOrderCreate({
                   shippingError={backendErrors.shipping}
                   disabled={locked}
                   showErrors={showErrors}
-                  preview={preview}
+                  preview={amounts}
                   quote={activeReview?.quote}
                   onShippingChange={(shippingFee, shippingFeeRejected = false) =>
                     update((previous) => ({

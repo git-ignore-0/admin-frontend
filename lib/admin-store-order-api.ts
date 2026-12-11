@@ -45,6 +45,15 @@ type StoreOrderLineInput = {
   unit_price_vnd?: StoreOrderMoneyInput;
   /** Waiting orders only: the Farm the stock is taken from. */
   farm_id?: string;
+  /** Waiting orders of a system user only: pay what the package covers in CSA points. */
+  use_quota?: boolean;
+};
+
+/** Returned for the lines that sent `use_quota`. */
+export type StoreOrderLinePoints = {
+  quota_eligible?: boolean;
+  quota_quantity?: number;
+  quota_units?: number;
 };
 
 export type StoreOrderQuoteInput = {
@@ -90,7 +99,7 @@ type StoreOrderQuoteLine = {
   farm_id: string | null;
   farms: StoreOrderQuoteFarm[];
   suggested_farm_id: string | null;
-};
+} & StoreOrderLinePoints;
 
 export type StoreOrderQuote = {
   initial_status: StoreOrderInitialStatus;
@@ -199,6 +208,33 @@ function requireQuoteFarms(value: unknown, delivered: boolean) {
   });
 }
 
+function requireLinePoints(
+  value: Record<string, unknown>,
+  requested: { quantity: number; use_quota?: boolean },
+): StoreOrderLinePoints {
+  if (requested.use_quota === undefined) return {};
+  const { quota_eligible, quota_quantity, quota_units } = value;
+  if (
+    typeof quota_eligible !== "boolean" ||
+    typeof quota_quantity !== "number" ||
+    !Number.isInteger(quota_quantity) ||
+    quota_quantity < 0 ||
+    quota_quantity > (requested.use_quota ? requested.quantity : 0) ||
+    typeof quota_units !== "number" ||
+    !Number.isFinite(quota_units) ||
+    quota_units < 0 ||
+    (quota_quantity === 0) !== (quota_units === 0)
+  ) {
+    throw invalidApiResponse();
+  }
+  return { quota_eligible, quota_quantity, quota_units };
+}
+
+/** Keys the Backend adds to a line that sent `use_quota`. */
+function linePointKeys({ use_quota }: { use_quota?: boolean }) {
+  return use_quota === undefined ? 0 : 3;
+}
+
 function requireQuoteLine(
   value: unknown,
   requested: StoreOrderQuoteInput["lines"][number],
@@ -208,7 +244,7 @@ function requireQuoteLine(
   const basis = commercePriceBasis(mode);
   if (
     !isApiObject(value) ||
-    Object.keys(value).length !== (mode ? 14 : 12) ||
+    Object.keys(value).length !== (mode ? 14 : 12) + linePointKeys(requested) ||
     value.sale_mode !== mode ||
     value.price_basis_quantity !== (mode ? basis : undefined)
   ) {
@@ -238,10 +274,13 @@ function requireQuoteLine(
   const subtotal_vnd = requireOptionalQuoteAmount(value.subtotal_vnd);
   const suggested_unit_price_vnd = requireOptionalQuoteAmount(value.suggested_unit_price_vnd);
   const price = requested.unit_price_vnd;
+  const points = requireLinePoints(value, requested);
+  const cashQuantity = quantity - (points.quota_quantity ?? 0);
   if (
     (unit_price_vnd === null) !== (subtotal_vnd === null) ||
     (unit_price_vnd !== null &&
-      commerceLineSubtotalVnd(mode, quantity, BigInt(unit_price_vnd)) !== BigInt(subtotal_vnd!)) ||
+      commerceLineSubtotalVnd(mode, cashQuantity, BigInt(unit_price_vnd)) !==
+        BigInt(subtotal_vnd!)) ||
     (price === undefined
       ? unit_price_vnd !== suggested_unit_price_vnd
       : unit_price_vnd === null || !matchesRequestedAmount(unit_price_vnd, price))
@@ -274,6 +313,7 @@ function requireQuoteLine(
     farm_id: farm_id as string | null,
     farms,
     suggested_farm_id: suggested_farm_id as string | null,
+    ...points,
   };
 }
 
@@ -365,11 +405,22 @@ export const storeOrderFarmOptionsKey = ["store-order-create", "farm-options"] a
 
 export type StoreOrderFarmOptionsInput = {
   locale: AdminLocale;
-  lines: { product_id: string; quantity: number; sale_mode?: CommerceSaleMode }[];
+  /** Whose CSA points the lines sending `use_quota` ask about. */
+  buyer_user_id?: string;
+  lines: {
+    product_id: string;
+    quantity: number;
+    sale_mode?: CommerceSaleMode;
+    use_quota?: boolean;
+  }[];
 };
 
 export type StoreOrderFarmOptions = {
-  lines: { product_id: string; farms: StoreOrderQuoteFarm[]; suggested_farm_id: string | null }[];
+  lines: ({
+    product_id: string;
+    farms: StoreOrderQuoteFarm[];
+    suggested_farm_id: string | null;
+  } & StoreOrderLinePoints)[];
 };
 
 function requireFarmOptions(value: unknown, input: StoreOrderFarmOptionsInput) {
@@ -378,7 +429,7 @@ function requireFarmOptions(value: unknown, input: StoreOrderFarmOptionsInput) {
   const lines = value.lines.map((line, index) => {
     if (
       !isApiObject(line) ||
-      Object.keys(line).length !== 3 ||
+      Object.keys(line).length !== 3 + linePointKeys(input.lines[index]) ||
       typeof line.product_id !== "string" ||
       line.product_id.toLowerCase() !== input.lines[index].product_id.toLowerCase()
     )
@@ -391,7 +442,12 @@ function requireFarmOptions(value: unknown, input: StoreOrderFarmOptionsInput) {
         !farms.some((farm) => farm.farm_id.toLowerCase() === suggested.toLowerCase()))
     )
       throw invalidApiResponse();
-    return { product_id: input.lines[index].product_id, farms, suggested_farm_id: suggested };
+    return {
+      product_id: input.lines[index].product_id,
+      farms,
+      suggested_farm_id: suggested,
+      ...requireLinePoints(line, input.lines[index]),
+    };
   });
   return { lines } satisfies StoreOrderFarmOptions;
 }

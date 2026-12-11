@@ -59,6 +59,8 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
     farmId: string;
     /** A previously selected Farm that cannot fill the requested quantity. */
     rejectedFarmId?: string;
+    /** Waiting orders of a system user only: pay with the buyer's CSA points. */
+    useQuota?: boolean;
   }[];
   shippingFee: string;
   shippingFeeRejected?: boolean;
@@ -120,9 +122,25 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
     status,
     lines:
       status === "delivered"
-        ? draft.lines.map((line) => ({ ...line, farmId: "", rejectedFarmId: undefined }))
+        ? withoutStoreOrderPoints(draft.lines).map((line) => ({
+            ...line,
+            farmId: "",
+            rejectedFarmId: undefined,
+          }))
         : draft.lines,
   };
+}
+
+/** Points belong to one buyer's waiting order, so a change of either unticks every line. */
+export function withoutStoreOrderPoints<L extends { useQuota?: boolean }>(lines: L[]) {
+  return lines.map((line) => ({ ...line, useQuota: undefined }));
+}
+
+/** The buyer whose CSA points the order may use. */
+export function storeOrderPointsBuyer(
+  draft: Pick<StoreOrderDraft, "status" | "buyerType" | "userId">,
+) {
+  return draft.status !== "delivered" && draft.buyerType === "user" ? draft.userId : null;
 }
 
 /** The earliest delivery day of a waiting order, as `YYYY-MM-DD`. */
@@ -200,6 +218,8 @@ export function validateStoreOrderDraft(
   draft: StoreOrderDraft,
   locale: AdminLocale,
   now = new Date(),
+  /** Units per Product the Backend says points pay, for the amounts shown. */
+  covered?: ReadonlyMap<string, number>,
 ) {
   const errors: DraftIssues = { guest: {}, lines: {} };
   const delivered = draft.status === "delivered";
@@ -241,6 +261,7 @@ export function validateStoreOrderDraft(
   )
     errors.products = true;
 
+  const pointsBuyer = storeOrderPointsBuyer(draft);
   const perLine = new Map<string, bigint | null>();
   const suggestionLines = [];
   const orderLines = [];
@@ -252,6 +273,7 @@ export function validateStoreOrderDraft(
     unitPrice,
     unitPriceRejected,
     farmId,
+    useQuota,
   } of draft.lines) {
     const issue: LineIssues = {};
     const byWeight = product.sale_mode === "weight";
@@ -271,10 +293,12 @@ export function validateStoreOrderDraft(
     // A discontinued product can only be on an order that is already delivered.
     if (!delivered && product.status !== "active") issue.product = true;
     if (Object.keys(issue).length) errors.lines[product.id] = issue;
+    // Until the Backend answers for a ticked line, what is left to pay is unknown.
+    const inPoints = pointsBuyer && useQuota ? covered?.get(product.id) : 0;
     perLine.set(
       product.id,
-      count !== undefined && amount !== null
-        ? commerceLineSubtotalVnd(product.sale_mode, count, amount)
+      count !== undefined && amount !== null && inPoints !== undefined
+        ? commerceLineSubtotalVnd(product.sale_mode, Math.max(count - inPoints, 0), amount)
         : null,
     );
     if (count !== undefined) {
@@ -282,6 +306,7 @@ export function validateStoreOrderDraft(
         product_id: product.id,
         quantity: count,
         ...(product.sale_mode && { sale_mode: product.sale_mode }),
+        ...(pointsBuyer && { use_quota: Boolean(useQuota) }),
       };
       suggestionLines.push(line);
       if (amount !== null && !issue.product && (delivered || !issue.farm)) {
@@ -348,7 +373,11 @@ export function validateStoreOrderDraft(
     !errors.products &&
     suggestionLines.length === draft.lines.length &&
     draft.lines.every(({ product }) => product.status === "active")
-      ? { locale, lines: withCommerceLineModes(suggestionLines) }
+      ? {
+          locale,
+          ...(pointsBuyer && { buyer_user_id: pointsBuyer }),
+          lines: withCommerceLineModes(suggestionLines),
+        }
       : null;
   return { input, farmOptionsInput, errors, perLine, subtotal, fee, total };
 }

@@ -296,6 +296,39 @@ describe("Admin Store order quote contract", () => {
   });
 });
 
+describe("Admin Store order CSA points", () => {
+  const withPoints = { ...input, lines: [{ ...input.lines[0], use_quota: true }] };
+  const quoted = {
+    ...quote,
+    subtotal_vnd: "45000",
+    total_vnd: "75000",
+    lines: [
+      {
+        ...line,
+        quota_eligible: true,
+        quota_quantity: 1,
+        quota_units: 2,
+        subtotal_vnd: "45000",
+      },
+    ],
+  };
+
+  it("accepts a line charged only for the units left to pay", async () => {
+    respond({ data: quoted });
+    await expect(quoteAdminStoreOrder(withPoints)).resolves.toEqual(quoted);
+  });
+
+  it.each([
+    { quota_quantity: 3 },
+    { quota_quantity: 0 },
+    { quota_units: -2 },
+    { quota_eligible: "yes" },
+  ])("rejects inconsistent points: %o", async (change) => {
+    respond({ data: { ...quoted, lines: [{ ...quoted.lines[0], ...change }] } });
+    await expect(quoteAdminStoreOrder(withPoints)).rejects.toThrow();
+  });
+});
+
 describe("Admin Store order creation receipt", () => {
   it.each([201, 200])(
     "posts the confirmed input and uses a verified receipt for HTTP %s",

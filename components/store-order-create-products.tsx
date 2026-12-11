@@ -6,6 +6,7 @@ import {
   ActionIcon,
   Box,
   Button,
+  Checkbox,
   Divider,
   Group,
   Paper,
@@ -28,6 +29,7 @@ import {
   MAX_ORDER_LINES,
   type StoreOrderInitialStatus,
   type StoreOrderFarmOptions,
+  type StoreOrderLinePoints,
   type StoreOrderQuote,
 } from "@/lib/admin-store-order-api";
 import { formatDecimalInput } from "@/lib/numeric-input";
@@ -61,6 +63,16 @@ function isOrderUnitQuantity(value: string) {
   return parseStoreOrderQuantity(value) !== undefined;
 }
 
+/** Fills the "{quantity}" and "{units}" of a points sentence. */
+export function storeOrderPointsText(
+  { quota_quantity, quota_units }: StoreOrderLinePoints,
+  template: string,
+) {
+  return template
+    .replace("{quantity}", String(quota_quantity))
+    .replace("{units}", String(quota_units));
+}
+
 export function StoreOrderCreateProducts({
   status,
   lines,
@@ -68,6 +80,7 @@ export function StoreOrderCreateProducts({
   suggestion,
   suggestionPending,
   suggestionFeedback,
+  points,
   showErrors,
   disabled,
   productsError,
@@ -83,6 +96,8 @@ export function StoreOrderCreateProducts({
   suggestion?: StoreOrderFarmOptions;
   suggestionPending?: boolean;
   suggestionFeedback?: ReactNode;
+  /** CSA points per Product; empty when the order cannot use them. */
+  points?: ReadonlyMap<string, StoreOrderLinePoints>;
   showErrors: boolean;
   disabled: boolean;
   productsError?: string;
@@ -185,6 +200,33 @@ export function StoreOrderCreateProducts({
               const quantityError = byWeight ? weightCopy.quantityError : copy.quantityError;
               const unitPriceLabel = byWeight ? weightCopy.price : copy.unitPriceVnd;
               const removeLabel = copy.removeProduct.replace("{product}", name);
+              const linePoints = points?.get(product.id);
+              let pointsText: string | undefined;
+              if (
+                line.useQuota &&
+                linePoints?.quota_quantity !== undefined &&
+                requested !== undefined
+              ) {
+                const left = requested - linePoints.quota_quantity;
+                const price = unitPriceRejected ? null : parseStoreOrderAmount(unitPrice);
+                // Points never pay for a weighed Product, so cash is price times quantity.
+                pointsText = [
+                  linePoints.quota_quantity
+                    ? storeOrderPointsText(linePoints, copy.pointsPaid)
+                    : linePoints.quota_eligible === false
+                      ? copy.pointsUnavailable
+                      : copy.quotaInsufficient,
+                  !left
+                    ? copy.pointsNothingLeft
+                    : price !== null &&
+                      copy.pointsCashLeft
+                        .replace("{quantity}", String(left))
+                        .replace("{price}", money(price, locale))
+                        .replace("{amount}", money(price * BigInt(left), locale)),
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+              }
               return (
                 <Box component="li" key={product.id} miw={0} aria-labelledby={productLabel}>
                   {index > 0 && <Divider my="sm" aria-hidden />}
@@ -279,20 +321,18 @@ export function StoreOrderCreateProducts({
                           inputWrapperOrder={["label", "input", "description", "error"]}
                           aria-label={`${copy.farm} · ${name}`}
                           required
-                          placeholder={copy.farmPlaceholder}
-                          disabled={disabled || !suggested}
-                          value={line.farmId || null}
-                          description={
-                            suggested
-                              ? !hasEnoughStock
-                                ? suggested.farms.some((farm) => farm.available_quantity > 0)
-                                  ? copy.noFarmForQuantity
-                                  : copy.noFarm
-                                : undefined
+                          // Notes sit inside the empty field, so they never move the rows below.
+                          placeholder={
+                            suggested && !hasEnoughStock
+                              ? suggested.farms.some((farm) => farm.available_quantity > 0)
+                                ? copy.noFarmForQuantity
+                                : copy.noFarm
                               : suggestionPending
                                 ? copy.farmWaiting
-                                : undefined
+                                : copy.farmPlaceholder
                           }
+                          disabled={disabled || !suggested}
+                          value={line.farmId || null}
                           error={
                             serverErrors?.farm ??
                             farmError ??
@@ -312,6 +352,24 @@ export function StoreOrderCreateProducts({
                         />
                       )}
                     </Box>
+                    {linePoints && (linePoints.quota_eligible || line.useQuota) && (
+                      <Group gap="sm">
+                        <Checkbox
+                          label={copy.useQuota}
+                          aria-label={`${copy.useQuota} · ${name}`}
+                          checked={Boolean(line.useQuota)}
+                          disabled={disabled}
+                          onChange={(event) =>
+                            onEdit(product.id, { useQuota: event.currentTarget.checked })
+                          }
+                        />
+                        {pointsText && (
+                          <Text size="sm" fw={500}>
+                            {pointsText}
+                          </Text>
+                        )}
+                      </Group>
+                    )}
                   </Stack>
                 </Box>
               );

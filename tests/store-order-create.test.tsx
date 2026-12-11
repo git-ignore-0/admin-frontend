@@ -144,11 +144,26 @@ const supportedShippingAreas = [
 // The Farm list the form reads by itself. It is not a quote the tests count, so it never
 // reaches `orderFetch`.
 const farmOptionsPath = `${collection}/farm-options`;
+/** Units of one line the buyer's points can pay; null when the package has no such group. */
+let pointUnits: number | null = null;
+/** What Core answers for a system user's line when the package covers no group. */
+const noPoints = { quota_eligible: false, quota_quantity: 0, quota_units: 0 };
+function quotaFields(line: { quantity: number; use_quota?: boolean }) {
+  if (line.use_quota === undefined) return {};
+  const units = line.use_quota ? Math.min(line.quantity, pointUnits ?? 0) : 0;
+  return { quota_eligible: pointUnits !== null, quota_quantity: units, quota_units: units * 2 };
+}
+afterEach(() => {
+  pointUnits = null;
+});
 function farmOptions(init: RequestInit | undefined) {
-  const { lines } = readBody(init) as { lines: { product_id: string }[] };
+  const { lines } = readBody(init) as {
+    lines: { product_id: string; quantity: number; use_quota?: boolean }[];
+  };
   return Response.json({
     data: {
-      lines: lines.map(({ product_id }) => ({
+      lines: lines.map(({ product_id, ...line }) => ({
+        ...quotaFields(line),
         product_id,
         farms: [{ farm_id: farmId, farm_name: "Farm A", available_quantity: 10 }],
         suggested_farm_id: farmId,
@@ -201,7 +216,10 @@ function makeQuote(
       unit_label: "kg",
       quantity: line.quantity,
       unit_price_vnd: String(unitPrice),
-      subtotal_vnd: String(Math.round((unitPrice * line.quantity) / basis)),
+      ...quotaFields(line),
+      subtotal_vnd: String(
+        Math.round((unitPrice * (line.quantity - (quotaFields(line).quota_quantity ?? 0))) / basis),
+      ),
       suggested_unit_price_vnd: String(suggestedPrice),
       farm_id: line.farm_id ?? null,
       farms: delivered ? [] : [{ farm_id: farmId, farm_name: "Farm A", available_quantity: 10 }],
@@ -1172,6 +1190,8 @@ it.each([
           quantity: 2,
           unit_price_vnd: "34000",
           ...(delivered ? {} : { farm_id: farmId }),
+          // A system user's waiting order always asks Core about CSA points.
+          ...(!delivered && buyer === "user" && { use_quota: false }),
         },
       ],
     });
@@ -1986,6 +2006,7 @@ it.each([5, 11])("checks the selected Farm when the quantity changes to %s", asy
                 { farm_id: otherFarm, farm_name: "Farm B", available_quantity: 20 },
               ],
               suggested_farm_id: otherFarm,
+              ...noPoints,
             },
           ],
         },
@@ -2075,6 +2096,7 @@ it.each(["quote", "confirm", "create"] as const)(
                 { farm_id: otherFarm, farm_name: "Farm B", available_quantity: availableB },
               ],
               suggested_farm_id: suggested,
+              ...noPoints,
             },
           ],
         },
@@ -2202,5 +2224,82 @@ it("refreshes Farm options when the Vietnam selling day changes", async () => {
     expect(fetcher.mock.calls.filter(([path]) => path === farmOptionsPath)).toHaveLength(2),
   );
   await waitFor(() => expect(farm).toHaveValue(""));
-  expect(farm).toHaveAccessibleDescription(/No Farm has stock for this product\./);
+  expect(farm).toHaveAttribute("placeholder", "No Farm has stock for this product.");
+});
+
+it("pays the covered units of a ticked line in CSA points", async () => {
+  pointUnits = 1;
+  const bodies: StoreOrderCreateInput[] = [];
+  stubOrderFetch(async (path, init) => {
+    const body = readBody(init) as StoreOrderCreateInput;
+    if (path === quotePath) return makeQuote(body);
+    bodies.push(body);
+    return created(body);
+  });
+  render(tree());
+  await setupDraft();
+  const points = await screen.findByRole("checkbox", { name: "Use CSA points · Tomato" });
+  expect(points).not.toBeChecked();
+
+  fireEvent.click(points);
+  await screen.findByText(/^1 items use 2 points · /);
+  expect(screen.getByRole("checkbox", { name: "Use CSA points · Tomato" })).toBeChecked();
+  // One of two units is left to pay: 34,000 and the 7,000 fee.
+  expect(screen.getByText(formatStoreMoney("41000", "en"))).toBeInTheDocument();
+
+  submitDraft();
+  const dialog = await screen.findByRole("dialog", { name: "Review order details" });
+  expect(within(dialog).getByText("1 items use 2 points")).toBeInTheDocument();
+  await approveQuote();
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0].lines[0].use_quota).toBe(true);
+});
+
+it("offers no CSA points when the buyer's package does not cover the product", async () => {
+  stubOrderFetch(vi.fn(async () => Response.json({}, { status: 500 })));
+  render(tree());
+  await setupDraft();
+  expect(screen.queryByRole("checkbox", { name: /Use CSA points/ })).not.toBeInTheDocument();
+});
+
+it("unticks CSA points when the recipient changes", async () => {
+  pointUnits = 5;
+  stubOrderFetch(vi.fn(async () => Response.json({}, { status: 500 })));
+  render(tree());
+  await setupDraft();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Use CSA points · Tomato" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Choose guest" }));
+  expect(screen.queryByRole("checkbox", { name: /Use CSA points/ })).not.toBeInTheDocument();
+});
+
+it("spells out what points pay and what is left in cash", async () => {
+  pointUnits = 1;
+  stubOrderFetch(vi.fn(async () => Response.json({}, { status: 500 })));
+  render(tree());
+  await setupDraft();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Use CSA points · Tomato" }));
+  const price = formatStoreMoney("34000", "en");
+  await screen.findByText(`1 items use 2 points · 1 × ${price} = ${price} to pay`);
+
+  pointUnits = 5;
+  fireEvent.change(screen.getByRole("textbox", { name: /Quantity/ }), { target: { value: "3" } });
+  await screen.findByText("3 items use 6 points · nothing to pay");
+  // The price stays editable: cash returns to it when points no longer cover the line.
+  expect(screen.getByRole("textbox", { name: /Unit price/ })).toBeEnabled();
+});
+
+it("says a ticked product the package no longer covers cannot use points", async () => {
+  pointUnits = 5;
+  stubOrderFetch(vi.fn(async () => Response.json({}, { status: 500 })));
+  render(tree());
+  await setupDraft();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Use CSA points · Tomato" }));
+  await screen.findByText("2 items use 4 points · nothing to pay");
+
+  pointUnits = null;
+  fireEvent.change(screen.getByRole("textbox", { name: /Quantity/ }), { target: { value: "3" } });
+  await screen.findByText(/^Points cannot be used · 3 × /);
+  // The tick stays reachable, so the Admin can clear it.
+  expect(screen.getByRole("checkbox", { name: "Use CSA points · Tomato" })).toBeChecked();
 });

@@ -10,6 +10,7 @@ import { RecordDetailField, RecordDetailFields } from "@/components/record-detai
 import {
   StoreOrderAmounts,
   StoreOrderProspectiveStatus,
+  storeOrderPointsText,
 } from "@/components/store-order-create-products";
 import { formatAdminDate, formatAdminDateTime } from "@/lib/admin-date";
 import type { StoreOrderInitialStatus, StoreOrderQuote } from "@/lib/admin-store-order-api";
@@ -114,6 +115,11 @@ export function OrderReviewFields({
                       {copy.farm}: {farm.farm_name}
                     </Text>
                   )}
+                  {Boolean(line.quota_quantity) && (
+                    <Text size="sm" c="dimmed">
+                      {storeOrderPointsText(line, copy.pointsPaid)}
+                    </Text>
+                  )}
                   {different && (
                     <Text size="sm" c="dimmed">
                       {copy.differsFromSuggestion}
@@ -130,8 +136,12 @@ export function OrderReviewFields({
                 >
                   <Text fw={600}>{formatStoreMoney(line.subtotal_vnd ?? "0", locale)}</Text>
                   <Text size="sm" c="dimmed">
-                    {formatCommerceQuantity(line.quantity, line.sale_mode, locale)} ×{" "}
-                    {formatCommercePrice(line.unit_price_vnd ?? "0", locale, line.sale_mode)}
+                    {formatCommerceQuantity(
+                      line.quantity - (line.quota_quantity ?? 0),
+                      line.sale_mode,
+                      locale,
+                    )}{" "}
+                    × {formatCommercePrice(line.unit_price_vnd ?? "0", locale, line.sale_mode)}
                   </Text>
                 </Stack>
               </Group>
