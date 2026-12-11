@@ -75,12 +75,13 @@ function ProductContent({ item, name }: { item: ProductDetail; name: string }) {
     return {
       language,
       name: translation?.name?.trim(),
+      subtitle: translation?.subtitle?.trim(),
       shortDescription: translation?.short_description,
       document: document && descriptionText(document).trim() ? document : null,
     };
   });
   const available = translations.filter(
-    (entry) => entry.name || entry.shortDescription?.trim() || entry.document,
+    (entry) => entry.name || entry.subtitle || entry.shortDescription?.trim() || entry.document,
   );
   const active =
     selected ??
@@ -105,43 +106,50 @@ function ProductContent({ item, name }: { item: ProductDetail; name: string }) {
             <Tabs.Tab value="vi">{t.common.vietnamese}</Tabs.Tab>
             <Tabs.Tab value="en">{t.common.english}</Tabs.Tab>
           </Tabs.List>
-          {translations.map(({ language, name: translatedName, shortDescription, document }) => {
-            const showName = translatedName && translatedName !== name;
-            return (
-              <Tabs.Panel
-                key={language}
-                value={language}
-                pt="sm"
-                style={{ overflowWrap: "anywhere" }}
-              >
-                <Stack gap="xs" lang={language}>
-                  {showName && (
-                    <Title order={3} size="md" fw={600}>
-                      {translatedName}
-                    </Title>
-                  )}
-                  {shortDescription?.trim() && (
-                    <Text style={{ whiteSpace: "pre-wrap" }}>{shortDescription}</Text>
-                  )}
-                  {document && (
-                    <LazyRichTextEditor
-                      readOnly
-                      variant="product"
-                      imageAlt=""
-                      ariaLabel={copy.descriptionLabel}
-                      value={document}
-                      onChange={() => undefined}
-                    />
-                  )}
-                  {!showName && !shortDescription?.trim() && !document && (
-                    <Text size="sm" c="dimmed" lang={locale}>
-                      {copy.productContentMissing}
-                    </Text>
-                  )}
-                </Stack>
-              </Tabs.Panel>
-            );
-          })}
+          {translations.map(
+            ({ language, name: translatedName, subtitle, shortDescription, document }) => {
+              const showName = translatedName && translatedName !== name;
+              return (
+                <Tabs.Panel
+                  key={language}
+                  value={language}
+                  pt="sm"
+                  style={{ overflowWrap: "anywhere" }}
+                >
+                  <Stack gap="xs" lang={language}>
+                    {showName && (
+                      <Title order={3} size="md" fw={600}>
+                        {translatedName}
+                      </Title>
+                    )}
+                    {subtitle && (
+                      <Text size="sm" c="dimmed">
+                        {subtitle}
+                      </Text>
+                    )}
+                    {shortDescription?.trim() && (
+                      <Text style={{ whiteSpace: "pre-wrap" }}>{shortDescription}</Text>
+                    )}
+                    {document && (
+                      <LazyRichTextEditor
+                        readOnly
+                        variant="product"
+                        imageAlt=""
+                        ariaLabel={copy.descriptionLabel}
+                        value={document}
+                        onChange={() => undefined}
+                      />
+                    )}
+                    {!showName && !subtitle && !shortDescription?.trim() && !document && (
+                      <Text size="sm" c="dimmed" lang={locale}>
+                        {copy.productContentMissing}
+                      </Text>
+                    )}
+                  </Stack>
+                </Tabs.Panel>
+              );
+            },
+          )}
         </Tabs>
       </Stack>
     </Paper>
@@ -188,11 +196,10 @@ function ProductDetailContent({ productId }: { productId: string }) {
   }, [productId, retry, isCurrent]);
 
   const item = !loadError && isCurrent() ? loadedItem : null;
-  const name =
-    item?.translations.find((entry) => entry.locale === locale && entry.name.trim())?.name.trim() ??
-    item?.translations.find((entry) => entry.name.trim())?.name.trim() ??
-    item?.sku ??
-    t.breadcrumb.productDetails;
+  const translation =
+    item?.translations.find((entry) => entry.locale === locale && entry.name.trim()) ??
+    item?.translations.find((entry) => entry.name.trim());
+  const name = translation?.name.trim() ?? item?.sku ?? t.breadcrumb.productDetails;
   const breadcrumbItems = useMemo(
     () => [{ label: copy.products, href: listHref }, { label: name }],
     [copy.products, listHref, name],
@@ -359,6 +366,11 @@ function ProductDetailContent({ productId }: { productId: string }) {
                 <Title id={identityHeadingId} order={1} size="h1">
                   {name}
                 </Title>
+                {translation?.subtitle?.trim() && (
+                  <Text size="sm" c="dimmed">
+                    {translation.subtitle}
+                  </Text>
+                )}
                 <Group gap="xs" align="baseline">
                   {name !== item.sku && (
                     <Text size="sm" c="dimmed">

@@ -201,10 +201,10 @@ export function StoreProductList() {
                 </Table.Tr>
               ))
             : items?.map((item) => {
-                const name =
-                  item.translations.find((value) => value.locale === locale)?.name ||
-                  item.translations[0]?.name ||
-                  item.sku;
+                const translation =
+                  item.translations.find((value) => value.locale === locale && value.name) ||
+                  item.translations[0];
+                const name = translation?.name || item.sku;
                 return (
                   <Table.Tr key={item.id}>
                     <Table.Td>
@@ -221,6 +221,11 @@ export function StoreProductList() {
                           >
                             {name}
                           </DataListRecordLink>
+                          {translation?.subtitle?.trim() && (
+                            <Text size="sm" c="dimmed" lineClamp={2}>
+                              {translation.subtitle}
+                            </Text>
+                          )}
                           <Text size="sm" c="dimmed">
                             {item.sku}
                           </Text>

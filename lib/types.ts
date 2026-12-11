@@ -73,7 +73,11 @@ export type StoreProduct = {
   status: ProductStatus;
   capabilities?: ProductCapabilities;
   translations: Array<
-    StoreTranslation & { short_description: string; description_document?: TiptapDocument | null }
+    StoreTranslation & {
+      subtitle?: string;
+      short_description: string;
+      description_document?: TiptapDocument | null;
+    }
   >;
   created_at: string;
   updated_at: string;

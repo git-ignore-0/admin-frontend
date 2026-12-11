@@ -186,6 +186,9 @@ function validateStoreProduct(product: StoreProduct, requireStock = false) {
       typeof translation.name !== "string" ||
       typeof translation.description !== "string" ||
       typeof translation.short_description !== "string" ||
+      (translation.subtitle !== undefined &&
+        (typeof translation.subtitle !== "string" ||
+          Array.from(translation.subtitle).length > 150)) ||
       (translation.description_document != null &&
         (!isApiObject(translation.description_document) ||
           translation.description_document.type !== "doc"))

@@ -190,6 +190,8 @@ function ProductEditorForm({ productId }: { productId?: string }) {
   const csaLocked = capabilities?.edit_csa.allowed === false;
   const selling = status === "active";
   const [content, setContent] = useState(emptyBilingualContent());
+  const [subtitles, setSubtitles] = useState<Record<"vi" | "en", string>>({ vi: "", en: "" });
+  const [contentLocale, setContentLocale] = useState(locale);
   const [longDescriptions, setLongDescriptions] = useState<Record<"vi" | "en", TiptapDocument>>(
     () => ({ vi: descriptionDocument(""), en: descriptionDocument("") }),
   );
@@ -309,9 +311,11 @@ function ProductEditorForm({ productId }: { productId?: string }) {
       setStatus(item.status);
       setCapabilities(item.capabilities);
       const next = emptyBilingualContent();
+      const nextSubtitles = { vi: "", en: "" };
       const full = { vi: descriptionDocument(""), en: descriptionDocument("") };
       originalDescriptions.current = { vi: { text: "" }, en: { text: "" } };
       for (const translation of item.translations) {
+        nextSubtitles[translation.locale] = translation.subtitle ?? "";
         next[translation.locale] = {
           name: translation.name,
           description: translation.short_description,
@@ -326,6 +330,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
         };
       }
       setContent(next);
+      setSubtitles(nextSubtitles);
       setLongDescriptions(full);
     },
     [hydrateSaleConfiguration, hydrateCsa],
@@ -640,6 +645,7 @@ function ProductEditorForm({ productId }: { productId?: string }) {
             {
               locale: language,
               name: value.name.trim(),
+              subtitle: subtitles[language].trim(),
               short_description: value.description.trim(),
               ...descriptionPayload(savedDocument, original.text, original.document),
             },
@@ -658,6 +664,20 @@ function ProductEditorForm({ productId }: { productId?: string }) {
     if (firstInvalid) return fail(copy.invalidForm, firstInvalid);
     if (minimumEditable && byWeight && minimum.value === undefined)
       return fail(weightCopy.quantityError, "min_order_quantity");
+    const tooLongSubtitleLocale = (["vi", "en"] as const).find(
+      (language) => Array.from(subtitles[language].trim()).length > 150,
+    );
+    if (tooLongSubtitleLocale) {
+      setContentLocale(tooLongSubtitleLocale);
+      return fail(copy.subtitleTooLong, `subtitle-${tooLongSubtitleLocale}`);
+    }
+    const unnamedSubtitleLocale = (["vi", "en"] as const).find(
+      (language) => subtitles[language].trim() && !content[language].name.trim(),
+    );
+    if (unnamedSubtitleLocale) {
+      setContentLocale(unnamedSubtitleLocale);
+      return fail(copy.subtitleNameRequired, `subtitle-${unnamedSubtitleLocale}`);
+    }
     if (
       (["vi", "en"] as const).some(
         (language) =>
@@ -1005,11 +1025,32 @@ function ProductEditorForm({ productId }: { productId?: string }) {
                 )}
                 <BilingualContentFields
                   embedded
+                  activeLocale={contentLocale}
+                  onLocaleChange={setContentLocale}
                   busy={busy}
                   completionLabels={{ complete: copy.complete, incomplete: copy.incomplete }}
                   defaultLocale={locale}
                   descriptionLabel={copy.shortDescription}
                   languageLabels={{ vi: t.common.vietnamese, en: t.common.english }}
+                  renderAfterName={(language) => (
+                    <TextInput
+                      data-focus-field={`subtitle-${language}`}
+                      label={copy.subtitle}
+                      disabled={busy}
+                      value={subtitles[language]}
+                      error={
+                        Array.from(subtitles[language].trim()).length > 150
+                          ? copy.subtitleTooLong
+                          : subtitles[language].trim() && !content[language].name.trim()
+                            ? copy.subtitleNameRequired
+                            : undefined
+                      }
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        setSubtitles((current) => ({ ...current, [language]: value }));
+                      }}
+                    />
+                  )}
                   renderAfterDescription={(language) => (
                     <Stack gap="xs" miw={0} className={styles.descriptionEditor}>
                       <Input.Label labelElement="div" size="sm">

@@ -751,6 +751,9 @@ const vi = {
     inactive: "Đã tắt",
     categoryName: "Tên danh mục",
     productName: "Tên sản phẩm",
+    subtitle: "Tiêu đề phụ",
+    subtitleTooLong: "Tiêu đề phụ không được vượt quá 150 ký tự.",
+    subtitleNameRequired: "Nhập tên sản phẩm cho ngôn ngữ có tiêu đề phụ.",
     productContent: "Nội dung sản phẩm",
     productContentMissing: "Chưa có nội dung cho ngôn ngữ này.",
     productDeleteConflict:
@@ -2163,6 +2166,9 @@ const en: AdminDictionary = {
     inactive: "Inactive",
     categoryName: "Category name",
     productName: "Product name",
+    subtitle: "Subtitle",
+    subtitleTooLong: "Subtitle must not exceed 150 characters.",
+    subtitleNameRequired: "Enter a product name for the language with a subtitle.",
     productContent: "Product content",
     productContentMissing: "No content is available in this language.",
     productDeleteConflict:

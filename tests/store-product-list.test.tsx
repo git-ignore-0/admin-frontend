@@ -49,6 +49,51 @@ function renderList(element = <StoreProductList />) {
   });
 }
 
+it("shows the subtitle of the same translation between the name and SKU", async () => {
+  mocks.search = new URLSearchParams();
+  const result = productPage("Rau", 1, 1);
+  mocks.products.mockResolvedValue({
+    ...result,
+    data: [
+      {
+        ...result.data[0],
+        translations: [
+          { locale: "vi", name: "Rau", subtitle: "Canh tác tự nhiên" },
+          { locale: "en", name: "Greens", subtitle: "English subtitle" },
+        ],
+      },
+    ],
+  });
+  renderList();
+  const name = await screen.findByRole("link", { name: "Rau" });
+  const subtitle = screen.getByText("Canh tác tự nhiên");
+  expect(name.compareDocumentPosition(subtitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    subtitle.compareDocumentPosition(screen.getByText("RAU-01")) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.queryByText("English subtitle")).not.toBeInTheDocument();
+});
+
+it("does not independently fallback to another language's subtitle", async () => {
+  mocks.search = new URLSearchParams();
+  const result = productPage("Rau", 1, 1);
+  mocks.products.mockResolvedValue({
+    ...result,
+    data: [
+      {
+        ...result.data[0],
+        translations: [
+          { locale: "vi", name: "Rau", subtitle: " " },
+          { locale: "en", name: "Greens", subtitle: "English subtitle" },
+        ],
+      },
+    ],
+  });
+  renderList();
+  await screen.findByRole("link", { name: "Rau" });
+  expect(screen.queryByText("English subtitle")).not.toBeInTheDocument();
+});
+
 describe("store product filters", () => {
   it("uses a single toolbar create action and preserves the applied list context in record links", async () => {
     mocks.search = new URLSearchParams(

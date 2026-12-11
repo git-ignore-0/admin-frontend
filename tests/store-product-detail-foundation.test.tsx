@@ -130,6 +130,27 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it("shows the matching subtitle below the heading and in the language tabs as plain text", async () => {
+  mocks.load.mockResolvedValue({
+    ...storedProduct,
+    translations: storedProduct.translations.map((row) => ({
+      ...row,
+      subtitle: row.locale === "vi" ? "<b>Canh tác tự nhiên</b>" : "Naturally grown",
+    })),
+  });
+  const { container } = render(page());
+  const heading = await screen.findByRole("heading", { level: 1, name: "Rau muống" });
+  const subtitles = screen.getAllByText("<b>Canh tác tự nhiên</b>");
+  expect(subtitles).toHaveLength(2);
+  expect(
+    heading.compareDocumentPosition(subtitles[0]) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(container.querySelector("b")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "English" }));
+  expect(screen.getByText("Naturally grown")).toBeVisible();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Rau muống");
+});
+
 it("owns the breadcrumb and record heading during loading, viewing and permission loss", async () => {
   mocks.transition.mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
   render(page());

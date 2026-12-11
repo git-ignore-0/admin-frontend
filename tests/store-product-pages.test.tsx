@@ -853,6 +853,116 @@ async function fillBase() {
   fireEvent.change(screen.getByLabelText(/^Giá bán/), { target: { value: "90000" } });
 }
 
+describe("Product subtitles", () => {
+  it.each(["missing name", "too long"])(
+    "opens the invalid language tab for a subtitle: %s",
+    async (problem) => {
+      render(<StoreProductEditor />);
+      await fillBase();
+      fireEvent.change(screen.getByLabelText("Tên sản phẩm"), { target: { value: "Rau" } });
+      fireEvent.click(screen.getByRole("tab", { name: /English/ }));
+      if (problem === "too long")
+        fireEvent.change(screen.getByLabelText("Tên sản phẩm"), { target: { value: "Greens" } });
+      fireEvent.change(screen.getByLabelText("Tiêu đề phụ"), {
+        target: { value: problem === "too long" ? "x".repeat(151) : "No name yet" },
+      });
+      fireEvent.click(screen.getByRole("tab", { name: /Tiếng Việt/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+      expect(screen.getByRole("tab", { name: /English/ })).toHaveAttribute("aria-selected", "true");
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("Tiêu đề phụ")).toHaveAccessibleDescription(
+        problem === "too long" ? /150/ : /tên sản phẩm/i,
+      );
+    },
+  );
+
+  it("replays the original subtitle when creation has an unknown outcome", async () => {
+    mocks.save
+      .mockRejectedValueOnce(new Error("request_timeout"))
+      .mockResolvedValueOnce({ id: "confirmed-product" });
+    render(<StoreProductEditor />);
+    await fillBase();
+    fireEvent.change(screen.getByLabelText("Tên sản phẩm"), { target: { value: "Rau" } });
+    fireEvent.change(screen.getByLabelText("Tiêu đề phụ"), {
+      target: { value: "Original subtitle" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    const warning = await screen.findByRole("alert");
+    const original = mocks.save.mock.calls[0][0];
+    fireEvent.change(screen.getByLabelText("Tiêu đề phụ"), { target: { value: "Changed draft" } });
+    fireEvent.click(
+      within(warning).getByRole("button", {
+        name: adminDictionaries.vi.storeCatalog.productRetryCreate,
+      }),
+    );
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    expect(mocks.save.mock.calls[1][0]).toBe(original);
+    expect(original.translations[0].subtitle).toBe("Original subtitle");
+  });
+
+  it("creates bilingual subtitles and keeps drafts while switching tabs", async () => {
+    render(<StoreProductEditor />);
+    await fillBase();
+    fireEvent.change(screen.getByLabelText("Tên sản phẩm"), { target: { value: "Rau" } });
+    const input = screen.getByLabelText("Tiêu đề phụ");
+    expect(input).not.toBeRequired();
+    fireEvent.change(input, { target: { value: "  Canh tác tự nhiên  " } });
+    fireEvent.click(screen.getByRole("tab", { name: /English/ }));
+    fireEvent.change(screen.getByLabelText("Tên sản phẩm"), { target: { value: "Greens" } });
+    fireEvent.change(screen.getByLabelText("Tiêu đề phụ"), {
+      target: { value: "Naturally grown" },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: /Tiếng Việt/ }));
+    expect(screen.getByLabelText("Tiêu đề phụ")).toHaveValue("  Canh tác tự nhiên  ");
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+    expect(mocks.save.mock.calls[0][0].translations).toEqual([
+      expect.objectContaining({ locale: "vi", name: "Rau", subtitle: "Canh tác tự nhiên" }),
+      expect.objectContaining({ locale: "en", name: "Greens", subtitle: "Naturally grown" }),
+    ]);
+  });
+
+  it("hydrates existing subtitles, clears explicitly and resets on record change", async () => {
+    mocks.product.mockResolvedValue({
+      ...storedProduct,
+      translations: storedProduct.translations.map((row) => ({ ...row, subtitle: "Có sẵn" })),
+    });
+    const view = render(<StoreProductEditor productId="product-1" />);
+    expect(await screen.findByLabelText("Tiêu đề phụ")).toHaveValue("Có sẵn");
+    fireEvent.change(screen.getByLabelText("Tiêu đề phụ"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+    expect(mocks.save.mock.calls[0][0].translations[0].subtitle).toBe("");
+    mocks.product.mockResolvedValue({ ...storedProduct, id: "product-2" });
+    view.rerender(<StoreProductEditor productId="product-2" />);
+    expect(await screen.findByLabelText("Tiêu đề phụ")).toHaveValue("");
+  });
+
+  it("does not silently discard a subtitle without a name", async () => {
+    render(<StoreProductEditor />);
+    await fillBase();
+    fireEvent.change(screen.getByLabelText("Tiêu đề phụ"), { target: { value: "Chưa có tên" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Tiêu đề phụ")).toHaveValue("Chưa có tên");
+  });
+
+  it("counts code points, rejecting 151 and accepting 150 emoji", async () => {
+    mocks.product.mockResolvedValue(storedProduct);
+    render(<StoreProductEditor productId="product-1" />);
+    const input = await screen.findByLabelText("Tiêu đề phụ");
+    fireEvent.change(input, { target: { value: "😀".repeat(151) } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(input).toHaveAccessibleDescription(/150/);
+    fireEvent.change(input, { target: { value: "😀".repeat(150) } });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+    expect(mocks.save.mock.calls[0][0].translations[0].subtitle).toBe("😀".repeat(150));
+  });
+});
+
 function ProductTrail() {
   const items = useAdminBreadcrumbs([]);
   return (

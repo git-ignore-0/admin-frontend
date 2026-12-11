@@ -51,6 +51,55 @@ const productResponse = {
 const capability = { allowed: true, reasons: [] };
 const capabilities = { edit_identity: capability, edit_csa: capability, delete: capability };
 
+describe("Product subtitle contract", () => {
+  it.each([undefined, "", "Dòng phụ"])(
+    "preserves submitted subtitle %# in PATCH",
+    async (subtitle) => {
+      const translation = {
+        ...productResponse.translations[0],
+        locale: "vi" as const,
+        ...(subtitle === undefined ? {} : { subtitle }),
+      };
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ data: { ...productResponse, capabilities } }),
+      );
+      await saveStoreProduct({ version: 1, translations: [translation] }, productId);
+      const [, init] = fetchMock.mock.calls[0];
+      expect(init.method).toBe("PATCH");
+      expect(JSON.parse(init.body).translations).toEqual([translation]);
+    },
+  );
+
+  it.each([undefined, "", "Canh tác tự nhiên", "😀".repeat(150)])(
+    "reads valid subtitle %#",
+    async (subtitle) => {
+      const translation = {
+        ...productResponse.translations[0],
+        ...(subtitle === undefined ? {} : { subtitle }),
+      };
+      const detail = { ...productResponse, translations: [translation], capabilities };
+      fetchMock.mockResolvedValueOnce(Response.json({ data: detail }));
+      await expect(getStoreProduct(productId)).resolves.toEqual(detail);
+    },
+  );
+
+  it.each([null, 42, {}, "á".repeat(151), "😀".repeat(151)])(
+    "rejects invalid subtitle %#",
+    async (subtitle) => {
+      fetchMock.mockResolvedValueOnce(
+        Response.json({
+          data: {
+            ...productResponse,
+            capabilities,
+            translations: [{ ...productResponse.translations[0], subtitle }],
+          },
+        }),
+      );
+      await expect(getStoreProduct(productId)).rejects.toThrow("invalid_response");
+    },
+  );
+});
+
 describe("Product sale mode contract", () => {
   it("preserves the sale mode conflict code from the existing API envelope", async () => {
     fetchMock.mockResolvedValueOnce(
