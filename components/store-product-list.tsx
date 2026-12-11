@@ -25,6 +25,7 @@ import { Pagination } from "@/components/pagination";
 import { ProductLifecycleStatus } from "@/components/product-lifecycle-status";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { RecoveryAlert } from "@/components/recovery-alert";
+import { SortableTh } from "@/components/sortable-th";
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { formatAdminDate } from "@/lib/admin-date";
 import { listStoreCategories, listStoreProducts } from "@/lib/commerce-api";
@@ -32,12 +33,13 @@ import { formatCommercePrice } from "@/lib/commerce-quantity";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { buildCategoryOptions } from "@/lib/store-categories";
 import {
+  DEFAULT_PRODUCT_LIST_SORT,
   DEFAULT_PRODUCT_LIST_STATUS,
   readStoreProductListContext,
   STORE_PRODUCTS_PATH,
   storeProductHref,
 } from "@/lib/store-product-navigation";
-import type { StoreCategory, StoreProduct } from "@/lib/types";
+import type { SortDirection, StoreCategory, StoreProduct, StoreProductSort } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
 
 function booleanFilter(value: string) {
@@ -49,12 +51,14 @@ export function StoreProductList() {
   const copy = t.storeCatalog;
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { search, categoryId, status, csa, page } = readStoreProductListContext(searchParams);
+  const { search, categoryId, status, csa, sort, page } = readStoreProductListContext(searchParams);
+  const nameLocale = sort.startsWith("name_") ? locale : undefined;
   const activeFilterCount = [categoryId, status !== DEFAULT_PRODUCT_LIST_STATUS, csa].filter(
     Boolean,
   ).length;
   const hasAppliedFilters = Boolean(search || activeFilterCount);
   const [query, setQuery] = useState(search);
+  const sortFocus = useRef<string | null>(null);
   const filters = useListFilterDraft({ categoryId, status, csa });
   const [categoryRows, setCategories] = useState<StoreCategory[] | null>(null);
   const [categoryError, setCategoryError] = useState<unknown>(null);
@@ -103,10 +107,12 @@ export function StoreProductList() {
           category_id: categoryId || undefined,
           status: status === DEFAULT_PRODUCT_LIST_STATUS ? undefined : status,
           csa_eligible: booleanFilter(csa),
+          sort: sort === DEFAULT_PRODUCT_LIST_SORT ? undefined : sort,
+          locale: nameLocale,
         },
         signal,
       ),
-    [search, categoryId, status, csa],
+    [search, categoryId, status, csa, sort, nameLocale],
   );
   const getErrorMessage = useCallback(
     (caught: unknown) => {
@@ -123,7 +129,7 @@ export function StoreProductList() {
     getErrorMessage,
     controlledPage: page,
     enabled: !isProtectedDataError(categoryError),
-    requestKey: JSON.stringify([search, categoryId, status, csa]),
+    requestKey: JSON.stringify([search, categoryId, status, csa, sort, nameLocale]),
     onPage: (next) => navigate({ page: next > 1 ? String(next) : "" }),
   });
   const lastPage = meta ? Math.max(1, Math.ceil(meta.total / meta.page_size)) : page;
@@ -161,14 +167,20 @@ export function StoreProductList() {
     };
   }, [categoryRows, locale, copy.all]);
   const initialLoading = items === null && loading;
-  const columns = [
-    copy.productName,
-    copy.category,
-    copy.price,
-    copy.saleType,
-    copy.status,
-    copy.updatedAt,
+  const columns: {
+    label: string;
+    sortColumn?: "name" | "price" | "updated";
+    firstDirection?: SortDirection;
+  }[] = [
+    { label: copy.productName, sortColumn: "name", firstDirection: "asc" },
+    { label: copy.category },
+    { label: copy.price, sortColumn: "price" },
+    { label: copy.saleType },
+    { label: copy.status },
+    { label: copy.updatedAt, sortColumn: "updated" },
   ];
+  const sortBy = (next: StoreProductSort) =>
+    navigate({ sort: next === DEFAULT_PRODUCT_LIST_SORT ? "" : next, page: "" });
   const table = (
     <Table.ScrollContainer
       type="native"
@@ -182,20 +194,34 @@ export function StoreProductList() {
       <Table aria-label={copy.products} aria-busy={loading || undefined} withRowBorders>
         <Table.Thead>
           <Table.Tr>
-            {columns.map((label) => (
-              <Table.Th key={label} scope="col">
-                {label}
-              </Table.Th>
-            ))}
+            {columns.map(({ label, sortColumn, firstDirection = "desc" }) =>
+              sortColumn ? (
+                <SortableTh
+                  key={label}
+                  column={sortColumn}
+                  sort={sort}
+                  firstDirection={firstDirection}
+                  disabled={initialLoading}
+                  focusRef={sortFocus}
+                  onSort={sortBy}
+                >
+                  {label}
+                </SortableTh>
+              ) : (
+                <Table.Th key={label} scope="col">
+                  {label}
+                </Table.Th>
+              ),
+            )}
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {initialLoading
             ? Array.from({ length: 5 }, (_, row) => (
                 <Table.Tr key={row}>
-                  {columns.map((column) => (
-                    <Table.Td key={column}>
-                      <Skeleton height={column === copy.productName ? 48 : 16} width="72%" />
+                  {columns.map(({ label }) => (
+                    <Table.Td key={label}>
+                      <Skeleton height={label === copy.productName ? 48 : 16} width="72%" />
                     </Table.Td>
                   ))}
                 </Table.Tr>

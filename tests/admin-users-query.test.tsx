@@ -81,7 +81,7 @@ it("normalizes an old pending bookmark before fetching and keeps search and page
   const params = new URLSearchParams("status=pending_activation&search=%20garden%20&page=3");
   const context = readAdminUsersListContext(params);
 
-  expect(context).toEqual({ search: "garden", status: "", page: 3 });
+  expect(context).toEqual({ search: "garden", status: "", sort: "created_desc", page: 3 });
   expect(adminUsersListHref(params)).toBe("/users?search=garden&page=3");
   expect(adminUserHref(user.id, context)).toBe(`/users/${user.id}?search=garden&page=3`);
   await fetchAdminUsers(context);
@@ -376,4 +376,18 @@ it("skips invitees while closed and validates the independent owner page", async
   rerender({ open: true, page: 2 });
   await waitFor(() => expect(result.current.error?.message).toBe("invalid_response"));
   expect(result.current.data).toBeUndefined();
+});
+
+it("keeps a chosen user order in links and requests, and drops unknown values", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValue(Response.json({ data: [], meta: { ...meta, total: 0 } }));
+  vi.stubGlobal("fetch", fetcher);
+  expect(readAdminUsersListContext(new URLSearchParams({ sort: "email_asc" })).sort).toBe(
+    "created_desc",
+  );
+  const context = readAdminUsersListContext(new URLSearchParams({ sort: "name_asc" }));
+  expect(adminUserHref(user.id, context)).toBe(`/users/${user.id}?sort=name_asc`);
+  await fetchAdminUsers(context);
+  expect(fetcher.mock.calls[0]?.[0]).toBe("/api/backend/admin/users?page=1&search=&sort=name_asc");
 });

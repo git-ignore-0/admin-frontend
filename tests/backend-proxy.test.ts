@@ -58,6 +58,28 @@ describe("admin backend proxy", () => {
     expect(upstream).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["store-orders", "sort=total_asc", true],
+    ["store-orders", "sort=delivery_date_desc", true],
+    ["store-orders", "sort=status_asc", false],
+    ["users", "sort=name_asc", true],
+    ["users", "sort=email_asc", false],
+    ["store-products", "sort=name_asc&locale=en", true],
+    ["store-products", "sort=sku_asc", false],
+    ["store-products", "sort=price_asc&sort=price_desc", false],
+    ["store-products", "sort=name_asc&locale=fr", false],
+  ])("checks the %s list sort (%s)", async (resource, query, forwarded) => {
+    const path = ["admin", resource];
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", upstream);
+    const response = await GET(
+      pageRequest(`https://admin.example.test/api/backend/${path.join("/")}?${query}`),
+      { params: Promise.resolve({ path }) },
+    );
+    expect(response.status).toBe(forwarded ? 200 : 404);
+    expect(upstream).toHaveBeenCalledTimes(forwarded ? 1 : 0);
+  });
+
   it("forwards delivery fee requests through the existing admin request checks", async () => {
     const path = ["public", "shipping-quotes"];
     const url = `https://admin.example.test/api/backend/${path.join("/")}`;

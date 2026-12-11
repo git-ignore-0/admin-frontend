@@ -31,6 +31,7 @@ import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
+import { SortableTh } from "@/components/sortable-th";
 import { openRecordFromRow } from "@/components/record-row-navigation";
 import {
   StoreOrderInvoiceDialog,
@@ -96,7 +97,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
               : "";
   const [query, setQuery] = useState(search);
   const compactStatusFilter = contentWidth < 880;
-  const filters = useListFilterDraft({ status, paymentStatus, source, overdue, sort });
+  const filters = useListFilterDraft({ status, paymentStatus, source, overdue });
   const [previousCompact, setPreviousCompact] = useState(compactStatusFilter);
   if (previousCompact !== compactStatusFilter) {
     setPreviousCompact(compactStatusFilter);
@@ -105,6 +106,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
   useEffect(() => setQuery(search), [search]);
   const listRoot = useRef<HTMLDivElement>(null);
   const tableScroll = useRef<HTMLDivElement>(null);
+  const sortFocus = useRef<string | null>(null);
   const restoredFrom = useRef<string | null>(null);
   const isCurrentLocation = useCallback(
     () =>
@@ -220,13 +222,11 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
       paymentStatus: "",
       source: "",
       overdue: false,
-      sort: "created_desc",
       page: 1,
     });
   }
 
   const narrowingFilters = Boolean(search || status || paymentStatus || source || overdue);
-  const filtersApplied = narrowingFilters || sort !== "created_desc";
   const initialLoading = loading && items === null;
   const statusOptions = [
     { value: "", label: c.all },
@@ -241,6 +241,14 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
     navigateList({ status, page: 1 });
   }
 
+  const sortProps = {
+    sort,
+    firstDirection: "desc" as const,
+    disabled: initialLoading,
+    focusRef: sortFocus,
+    onSort: (next: StoreOrderSort) => navigateList({ sort: next, page: 1 }),
+  };
+
   const table = (
     <Table.ScrollContainer
       ref={tableScroll}
@@ -254,13 +262,17 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
       <Table aria-label={c.title} aria-busy={loading || undefined} withRowBorders>
         <Table.Thead>
           <Table.Tr>
-            <Table.Th scope="col">{c.orderColumn}</Table.Th>
+            <SortableTh {...sortProps} column="created">
+              {c.orderColumn}
+            </SortableTh>
             <Table.Th scope="col">{c.recipient}</Table.Th>
             <Table.Th scope="col">{c.source}</Table.Th>
-            <Table.Th scope="col">{c.deliveryDate}</Table.Th>
-            <Table.Th scope="col" ta="right">
+            <SortableTh {...sortProps} column="delivery_date">
+              {c.deliveryDate}
+            </SortableTh>
+            <SortableTh {...sortProps} column="total" ta="right">
               {c.total}
-            </Table.Th>
+            </SortableTh>
             <Table.Th scope="col">{c.orderStatus}</Table.Th>
             <Table.Th scope="col">{c.paymentStatus}</Table.Th>
             <Table.Th scope="col" w="1%">
@@ -449,29 +461,20 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
             Number(compactStatusFilter && Boolean(status)) +
             Number(Boolean(paymentStatus)) +
             Number(Boolean(source)) +
-            Number(overdue) +
-            Number(sort !== "created_desc"),
+            Number(overdue),
           clearLabel: t.common.clearFilters,
           onOpen: filters.reset,
           onDismiss: filters.reset,
-          clearDisabled:
-            !status &&
-            !paymentStatus &&
-            !source &&
-            !overdue &&
-            sort === "created_desc" &&
-            !filters.changed,
+          clearDisabled: !status && !paymentStatus && !source && !overdue && !filters.changed,
           onClear: () => {
             const next = {
               status: "" as const,
               paymentStatus: "" as const,
               source: "" as const,
               overdue: false,
-              sort: "created_desc" as const,
             };
             filters.setDraft(next);
-            if (status || paymentStatus || source || overdue || sort !== "created_desc")
-              navigateList({ ...next, page: 1 });
+            if (status || paymentStatus || source || overdue) navigateList({ ...next, page: 1 });
           },
           apply: {
             label: t.users.applyFilters,
@@ -539,16 +542,6 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                   { value: "", label: c.all },
                   { value: "overdue", label: c.overdue },
                 ]}
-              />
-              <FormSelect
-                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
-                label={c.sort}
-                disabled={loading}
-                value={filters.draft.sort}
-                onChange={(value) =>
-                  filters.setDraft((current) => ({ ...current, sort: value as StoreOrderSort }))
-                }
-                data={Object.entries(c.sorts).map(([value, label]) => ({ value, label }))}
               />
             </>
           ),
@@ -619,7 +612,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
               noResults={narrowingFilters ? c.empty : undefined}
               description={scoped && !narrowingFilters ? c.emptyUserOrders : undefined}
               action={
-                filtersApplied && items?.length === 0 ? (
+                narrowingFilters && items?.length === 0 ? (
                   <Button variant="default" onClick={clear}>
                     {t.common.clearFilters}
                   </Button>

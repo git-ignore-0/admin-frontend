@@ -94,6 +94,68 @@ it("does not independently fallback to another language's subtitle", async () =>
   expect(screen.queryByText("English subtitle")).not.toBeInTheDocument();
 });
 
+describe("store product sorting", () => {
+  const copy = adminDictionaries.vi.storeCatalog;
+  const heading = (name: string) => screen.getByRole("columnheader", { name });
+
+  it("asks the server for the chosen order and returns to the first page", async () => {
+    mocks.search = new URLSearchParams("page=2&status=draft");
+    mocks.products.mockResolvedValue(productPage("Rau", 2, 70));
+    const view = renderList();
+    const byName = await screen.findByRole("button", { name: copy.productName });
+    byName.focus();
+    fireEvent.click(byName);
+    expect(mocks.push).toHaveBeenLastCalledWith(
+      "/store-catalog/products?status=draft&sort=name_asc",
+      { scroll: false },
+    );
+
+    mocks.search = new URLSearchParams("status=draft&sort=name_asc");
+    mocks.products.mockResolvedValue(productPage("Rau", 1, 70));
+    view.rerender(<StoreProductList />);
+    const link = await screen.findByRole("link", { name: "Rau" });
+    expect(mocks.products).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sort: "name_asc", locale: "vi", status: "draft", page: 1 }),
+      expect.any(AbortSignal),
+    );
+    expect(link.getAttribute("href")).toContain("sort=name_asc");
+    expect(heading(copy.productName)).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByRole("button", { name: copy.productName })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: copy.productName }));
+    expect(mocks.push).toHaveBeenLastCalledWith(
+      "/store-catalog/products?status=draft&sort=name_desc",
+      { scroll: false },
+    );
+  });
+
+  it("shows the default order and leaves it out of the request", async () => {
+    mocks.search = new URLSearchParams("sort=sku_asc");
+    mocks.products.mockResolvedValue(productPage("Rau", 1, 1));
+    renderList();
+    await screen.findByRole("link", { name: "Rau" });
+    expect(mocks.products).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sort: undefined, locale: undefined }),
+      expect.any(AbortSignal),
+    );
+    expect(heading(copy.updatedAt)).toHaveAttribute("aria-sort", "descending");
+    fireEvent.click(screen.getByRole("button", { name: copy.updatedAt }));
+    expect(mocks.push).toHaveBeenLastCalledWith("/store-catalog/products?sort=updated_asc", {
+      scroll: false,
+    });
+  });
+
+  it("keeps the sort order when filters are cleared", async () => {
+    mocks.search = new URLSearchParams("status=draft&sort=price_asc");
+    renderList();
+    await screen.findByText("70 kết quả");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+    expect(mocks.push).toHaveBeenLastCalledWith("/store-catalog/products?sort=price_asc", {
+      scroll: false,
+    });
+  });
+});
+
 describe("store product filters", () => {
   it("uses a single toolbar create action and preserves the applied list context in record links", async () => {
     mocks.search = new URLSearchParams(

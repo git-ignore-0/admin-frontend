@@ -19,10 +19,13 @@ import { ADMIN_PAGE_SESSION_HEADER, isTrustedAdminRequest } from "@/lib/csrf";
 import { AuthServiceUnavailableError, refreshAccessToken } from "@/lib/oauth";
 import { adminSessionBinding, clearSession, readSession, writeSession } from "@/lib/session";
 import {
+  adminUserSorts,
   adminUserStatuses,
   farmBatchScopes,
   farmSupplyFilters,
   membershipStatuses,
+  storeOrderSorts,
+  storeProductSorts,
 } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -154,7 +157,16 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
 
     const allowed =
       id === undefined
-        ? ["page", "search", "status", "has_csa_membership", "include_csa", "csa_status", "locale"]
+        ? [
+            "page",
+            "search",
+            "status",
+            "sort",
+            "has_csa_membership",
+            "include_csa",
+            "csa_status",
+            "locale",
+          ]
         : action === "invited-users"
           ? ["page"]
           : ["locale"];
@@ -165,12 +177,14 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
     if (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) return true;
     if (id !== undefined) return invalidLocale(params);
     const status = params.get("status");
+    const sort = params.get("sort");
     const history = params.get("has_csa_membership");
     const include = params.get("include_csa");
     const csaStatus = params.get("csa_status");
     return (
       Array.from((params.get("search") ?? "").trim()).length > 254 ||
       (Boolean(status) && !adminUserStatuses.some((value) => value === status)) ||
+      (sort !== null && !adminUserSorts.some((value) => value === sort)) ||
       (history !== null && history !== "true" && history !== "false") ||
       (include !== null && include !== "true" && include !== "false") ||
       ((csaStatus !== null || params.has("locale")) && include !== "true") ||
@@ -205,7 +219,6 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       "cancelled",
     ]);
     const paymentStatuses = new Set(["not_required", "unconfirmed", "received", "refunded"]);
-    const sorts = new Set(["created_desc", "created_asc", "delivery_date_asc", "total_desc"]);
     const positiveIntegerWithin = (key: string, maximum: bigint) => {
       const value = params.get(key) ?? "";
       return /^[1-9]\d*$/u.test(value) && BigInt(value) <= maximum;
@@ -220,7 +233,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       (params.has("source") &&
         !["customer", "admin", "csa_round"].includes(params.get("source") ?? "")) ||
       (params.has("overdue") && !["true", "false"].includes(params.get("overdue") ?? "")) ||
-      (params.has("sort") && !sorts.has(params.get("sort") ?? "")) ||
+      (params.has("sort") && !storeOrderSorts.some((value) => value === params.get("sort"))) ||
       (params.has("user_id") && !UUID_PATH_SEGMENT.test(params.get("user_id") ?? ""))
     );
   }
@@ -261,12 +274,16 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
         "is_published",
         "order_kind",
         "product_ids",
+        "sort",
+        "locale",
       ];
       const orderKind = params.get("order_kind");
       const productIds = params.get("product_ids")?.split(",");
       const page = params.get("page");
       return (
         hasDuplicateQuery(params, ...keys) ||
+        (params.has("sort") && !storeProductSorts.some((value) => value === params.get("sort"))) ||
+        invalidLocale(params) ||
         (hasOrderFilter &&
           ([...params.keys()].some((key) => !keys.includes(key)) ||
             (page !== null && (!/^[1-9]\d*$/u.test(page) || Number(page) > 10_000)) ||

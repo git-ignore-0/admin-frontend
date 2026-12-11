@@ -4,6 +4,7 @@ import {
   isCommerceSaleMode,
   type CommerceSaleMode,
 } from "@/lib/commerce-quantity";
+import type { AdminLocale } from "@/lib/admin-i18n";
 import type { StoreOrderProductKind } from "@/lib/admin-store-order-api";
 import {
   requirePaginatedList,
@@ -27,6 +28,7 @@ import type {
   StoreCategory,
   StoreProduct,
   StoreProductDetail,
+  StoreProductSort,
 } from "@/lib/types";
 
 export type CategoryInput = {
@@ -113,6 +115,9 @@ export type ProductFilters = {
   category_id?: string;
   status?: ProductStatus;
   csa_eligible?: boolean;
+  sort?: StoreProductSort;
+  /** The language whose names a sort by name reads. */
+  locale?: AdminLocale;
   page?: number;
 } & (
   | { order_kind?: undefined; product_ids?: never }
@@ -295,7 +300,7 @@ export function listStoreProducts(query: ProductFilters, signal?: AbortSignal) {
   const params = new URLSearchParams({ page: String(page) });
   if (query.search) params.set("search", query.search);
   if (query.category_id) params.set("category_id", query.category_id);
-  for (const key of ["status", "csa_eligible", "order_kind"] as const) {
+  for (const key of ["status", "csa_eligible", "order_kind", "sort", "locale"] as const) {
     if (query[key] !== undefined) params.set(key, String(query[key]));
   }
   if (productIds) params.set("product_ids", productIds.join(","));

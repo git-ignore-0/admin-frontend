@@ -956,9 +956,9 @@ describe("Store order list", () => {
     fireEvent.click(filters);
     expect(screen.getByRole("combobox", { name: "Trạng thái tiền" })).toBeEnabled();
     selectOption(screen.getByRole("combobox", { name: "Trạng thái tiền" }), "unconfirmed");
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Sắp xếp" })).toBeEnabled());
-    selectOption(screen.getByRole("combobox", { name: "Sắp xếp" }), "total_desc");
+    expect(screen.queryByRole("combobox", { name: "Sắp xếp" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tổng phải trả" }));
 
     await waitFor(() => {
       const path = vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0] as string;
@@ -972,7 +972,7 @@ describe("Store order list", () => {
     await waitFor(() => expect(nextPage).toBeEnabled());
     fireEvent.click(nextPage);
     await waitFor(() => expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("page=2"));
-    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
     const paymentStatus = screen.getByRole("combobox", { name: "Trạng thái tiền" });
     await waitFor(() => expect(paymentStatus).toBeEnabled());
     selectOption(paymentStatus, "");
@@ -987,6 +987,58 @@ describe("Store order list", () => {
       expect(path).toContain("page=1");
       expect(path).not.toContain("payment_status=");
     });
+  });
+
+  it("sorts every page on the server from the column headings", async () => {
+    window.history.replaceState(null, "", "/store-orders?page=3");
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => ({
+      data: [storeOrderFixture()],
+      meta: {
+        page: Number(new URLSearchParams(path.split("?")[1]).get("page")),
+        page_size: 20,
+        total: 100,
+      },
+    }));
+    view();
+    const requested = () =>
+      new URLSearchParams((vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0] as string).split("?")[1]);
+    const heading = (name: string) => screen.getByRole("columnheader", { name });
+    const sortBy = async (name: string) => {
+      const button = await screen.findByRole("button", { name });
+      button.focus();
+      fireEvent.click(button);
+    };
+
+    await screen.findByText("NFV-STORE-001");
+    expect(heading("Đơn hàng")).toHaveAttribute("aria-sort", "descending");
+    expect(heading("Tổng phải trả")).not.toHaveAttribute("aria-sort");
+    for (const [name, sort, direction] of [
+      ["Tổng phải trả", "total_desc", "descending"],
+      ["Tổng phải trả", "total_asc", "ascending"],
+      ["Ngày giao", "delivery_date_desc", "descending"],
+    ]) {
+      await sortBy(name);
+      await waitFor(() => expect(requested().get("sort")).toBe(sort));
+      expect(requested().get("page")).toBe("1");
+      expect(window.location.search).toBe(`?sort=${sort}`);
+      await screen.findByText("NFV-STORE-001");
+      expect(heading(name)).toHaveAttribute("aria-sort", direction);
+      expect(screen.getByRole("button", { name })).toHaveFocus();
+    }
+    // The default order stays out of the URL.
+    await sortBy("Đơn hàng");
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
+  it("keeps the sort order when filters are cleared", async () => {
+    window.history.replaceState(null, "", "/store-orders?search=NFV&sort=total_asc");
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [],
+      meta: { page: 1, page_size: 20, total: 0 },
+    });
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa bộ lọc" }));
+    expect(window.location.search).toBe("?sort=total_asc");
   });
 
   it("labels who created each order and filters by it", async () => {

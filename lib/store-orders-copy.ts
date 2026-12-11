@@ -3,7 +3,6 @@ import type {
   StoreOrderAction,
   StoreOrderSource,
   StorePaymentMethod,
-  StoreOrderSort,
   StoreOrderStatus,
   StorePaymentStatus,
 } from "@/lib/types";
@@ -20,7 +19,6 @@ const copy = {
     searching: "Đang tìm…",
     orderStatus: "Trạng thái",
     paymentStatus: "Trạng thái tiền",
-    sort: "Sắp xếp",
     all: "Tất cả",
     loading: "Đang tải đơn hàng…",
     empty: "Không có đơn hàng phù hợp.",
@@ -207,12 +205,6 @@ const copy = {
       received: "Đã thu tiền",
       refunded: "Đã hoàn tiền",
     } satisfies Record<StorePaymentStatus, string>,
-    sorts: {
-      created_desc: "Mới nhất",
-      created_asc: "Cũ nhất",
-      delivery_date_asc: "Ngày giao gần nhất",
-      total_desc: "Tổng tiền cao nhất",
-    } satisfies Record<StoreOrderSort, string>,
   },
   en: {
     title: "Store orders",
@@ -225,7 +217,6 @@ const copy = {
     searching: "Searching…",
     orderStatus: "Status",
     paymentStatus: "Payment status",
-    sort: "Sort",
     all: "All",
     loading: "Loading Store orders…",
     empty: "No matching Store orders.",
@@ -413,12 +404,6 @@ const copy = {
       received: "Paid",
       refunded: "Refunded",
     } satisfies Record<StorePaymentStatus, string>,
-    sorts: {
-      created_desc: "Newest first",
-      created_asc: "Oldest first",
-      delivery_date_asc: "Nearest delivery date",
-      total_desc: "Highest total",
-    } satisfies Record<StoreOrderSort, string>,
   },
 } as const;
 

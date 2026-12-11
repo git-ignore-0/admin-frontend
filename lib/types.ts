@@ -841,7 +841,34 @@ export type StorePaymentStatus = "not_required" | "unconfirmed" | "received" | "
 
 export type StorePaymentMethod = "cash" | "bank_transfer";
 
-export type StoreOrderSort = "created_desc" | "created_asc" | "delivery_date_asc" | "total_desc";
+export type SortDirection = "asc" | "desc";
+export type ListSort<C extends string = string> = `${C}_${SortDirection}`;
+// The orders Core accepts per list. The BFF and each list's URL reader share these.
+export const storeOrderSorts = [
+  "created_desc",
+  "created_asc",
+  "delivery_date_desc",
+  "delivery_date_asc",
+  "total_desc",
+  "total_asc",
+] as const satisfies readonly ListSort[];
+export const storeProductSorts = [
+  "name_asc",
+  "name_desc",
+  "price_asc",
+  "price_desc",
+  "updated_asc",
+  "updated_desc",
+] as const satisfies readonly ListSort[];
+export const adminUserSorts = [
+  "name_asc",
+  "name_desc",
+  "created_asc",
+  "created_desc",
+] as const satisfies readonly ListSort[];
+export type StoreOrderSort = (typeof storeOrderSorts)[number];
+export type StoreProductSort = (typeof storeProductSorts)[number];
+export type AdminUserSort = (typeof adminUserSorts)[number];
 
 export type StoreOrderLine = {
   price_basis_quantity?: number;

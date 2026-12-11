@@ -23,10 +23,11 @@ import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope } from "@/lib/client-api";
 import { fetchAdminUserMemberships, type MembershipGroup } from "@/lib/csa-customers-query";
 import { invalidApiResponse, isProtectedDataError, type ClientApiError } from "@/lib/client-error";
-import { adminUserStatuses } from "@/lib/types";
+import { adminUserSorts, adminUserStatuses } from "@/lib/types";
 import type {
   AdminUserDetail,
   AdminUserListItem,
+  AdminUserSort,
   AdminUserStatus,
   InvitedAdminUser,
   MembershipStatus,
@@ -35,9 +36,16 @@ import type {
 } from "@/lib/types";
 
 export { adminUserStatuses } from "@/lib/types";
-type ListContext = { search: string; status: AdminUserStatus | ""; page: number };
-type ListQuery = Omit<ListContext, "status"> & {
+export const DEFAULT_ADMIN_USER_SORT = "created_desc";
+type ListContext = {
+  search: string;
+  status: AdminUserStatus | "";
+  sort: AdminUserSort;
+  page: number;
+};
+type ListQuery = Omit<ListContext, "status" | "sort"> & {
   status?: AdminUserStatus | "";
+  sort?: AdminUserSort;
   hasMembership?: boolean;
   csa?: { locale: AdminLocale; status: MembershipStatus | "" };
 };
@@ -59,18 +67,22 @@ function currentUsersSnapshot<T>(cached: UsersCache<T> | undefined, revision: nu
 export function readAdminUsersListContext(params: SearchReader): ListContext {
   const search = (params.get("search") ?? "").trim();
   const status = adminUserStatuses.find((value) => params.get("status") === value) ?? "";
+  const sort =
+    adminUserSorts.find((value) => params.get("sort") === value) ?? DEFAULT_ADMIN_USER_SORT;
   const page = Number(params.get("page"));
   return {
     search,
     status,
+    sort,
     page: Number.isSafeInteger(page) && page > 0 && page <= 10_000 ? page : 1,
   };
 }
 
-function usersListSearch({ search, status, page }: ListContext) {
+function usersListSearch({ search, status, sort, page }: ListContext) {
   const parameters = new URLSearchParams();
   if (search) parameters.set("search", search);
   if (status) parameters.set("status", status);
+  if (sort !== DEFAULT_ADMIN_USER_SORT) parameters.set("sort", sort);
   if (page > 1) parameters.set("page", String(page));
   const value = parameters.toString();
   return value ? `?${value}` : "";
@@ -85,11 +97,12 @@ export function adminUserHref(id: string, context: ListContext) {
 }
 
 export async function fetchAdminUsers(
-  { page, search, status = "", hasMembership, csa }: ListQuery,
+  { page, search, status = "", sort, hasMembership, csa }: ListQuery,
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ page: String(page), search });
   if (status) params.set("status", status);
+  if (sort && sort !== DEFAULT_ADMIN_USER_SORT) params.set("sort", sort);
   if (hasMembership !== undefined) params.set("has_csa_membership", String(hasMembership));
   if (csa) {
     params.set("include_csa", "true");

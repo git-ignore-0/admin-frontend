@@ -528,6 +528,48 @@ describe("users and points", () => {
     expect(window.location.pathname).toBe(`/users/${user.id}`);
   });
 
+  it("sorts users on the server from the column headings, starting at page one", async () => {
+    window.history.replaceState(null, "", "/users?page=2&search=green");
+    vi.mocked(apiEnvelope).mockImplementation(async (path: string) => ({
+      data: [user],
+      meta: { page: path.includes("page=2") ? 2 : 1, page_size: 30, total: 31 },
+    }));
+    providers(<UserDirectory />);
+    await screen.findByRole("navigation", { name: "Page 2/2" });
+    expect(screen.getByRole("columnheader", { name: "Created" })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+    screen.getByRole("button", { name: "Users" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Users" }));
+    expect(window.location.search).toBe("?search=green&sort=name_asc");
+    await waitFor(() =>
+      expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toBe(
+        "admin/users?page=1&search=green&sort=name_asc",
+      ),
+    );
+    await screen.findByRole("link", { name: `View details: ${user.name}` });
+    expect(screen.getByRole("columnheader", { name: "Users" })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    expect(screen.getByRole("button", { name: "Users" })).toHaveFocus();
+  });
+
+  it("keeps the sort order when an out-of-range users page is replaced", async () => {
+    window.history.replaceState(null, "", "/users?page=9&sort=name_desc");
+    vi.mocked(apiEnvelope).mockImplementation(async (path: string) => ({
+      data: [],
+      meta: {
+        page: Number(new URLSearchParams(path.split("?")[1]).get("page")),
+        page_size: 30,
+        total: 31,
+      },
+    }));
+    providers(<UserDirectory />);
+    await waitFor(() => expect(window.location.search).toBe("?sort=name_desc&page=2"));
+  });
+
   it("loads only an applied account-status filter and refreshes the filtered page", async () => {
     window.history.replaceState(null, "", "/users?page=2&search=green");
     vi.mocked(apiEnvelope).mockImplementation(async (path: string) => ({

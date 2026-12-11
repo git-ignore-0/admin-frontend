@@ -13,6 +13,7 @@ import {
   weightDraftText,
 } from "@/lib/commerce-quantity";
 import { csaRoundStatuses } from "@/lib/csa-rounds";
+import { storeOrderSorts } from "@/lib/types";
 import type {
   PaginationMeta,
   StoreOrder,
@@ -74,12 +75,6 @@ const paymentStatuses: StorePaymentStatus[] = [
   "refunded",
 ];
 export const storePaymentMethods = ["cash", "bank_transfer"] as const;
-const storeOrderSorts: StoreOrderSort[] = [
-  "created_desc",
-  "created_asc",
-  "delivery_date_asc",
-  "total_desc",
-];
 
 export type StoreOrderListContext = {
   // undefined means unfiltered; null means a filter was present but invalid.

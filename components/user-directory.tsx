@@ -26,6 +26,7 @@ import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
+import { SortableTh } from "@/components/sortable-th";
 import { openRecordFromRow } from "@/components/record-row-navigation";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { UserAccountDialog } from "@/components/user-account-dialog";
@@ -41,7 +42,7 @@ import {
   useRefreshAdminUsers,
 } from "@/lib/admin-users-query";
 import { requestErrorMessage } from "@/lib/client-error";
-import type { AdminUserListItem } from "@/lib/types";
+import type { AdminUserSort, AdminUserListItem } from "@/lib/types";
 
 function UserRow({
   user,
@@ -122,7 +123,7 @@ export function UserDirectory() {
   const searchParams = useSearchParams();
   const mobile = useMediaQuery("(max-width: 47.99em)");
   const context = readAdminUsersListContext(searchParams ?? new URLSearchParams());
-  const { search, status, page } = context;
+  const { search, status, sort, page } = context;
   const list = useAdminUsersList(context);
   const { canMutate, captureMutationAccess } = useAdminUsersMutationAccess();
   const refreshUsers = useRefreshAdminUsers();
@@ -131,6 +132,7 @@ export function UserDirectory() {
   const [createRevision, setCreateRevision] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
+  const sortFocus = useRef<string | null>(null);
   const opener = useRef<{ element: HTMLElement | null; x: number; y: number } | null>(null);
   const selectedId = pathname?.startsWith("/users/") ? pathname.slice("/users/".length) : undefined;
   const previousSelection = useRef(selectedId);
@@ -179,10 +181,10 @@ export function UserDirectory() {
     if (selectedId || !meta || loading || list.accessDenied) return;
     const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
     if (page > lastPage) {
-      const params = new URLSearchParams({ search, status, page: String(lastPage) });
+      const params = new URLSearchParams({ search, status, sort, page: String(lastPage) });
       window.history.replaceState(null, "", adminUsersListHref(params));
     }
-  }, [list.accessDenied, loading, meta, page, search, selectedId, status]);
+  }, [list.accessDenied, loading, meta, page, search, selectedId, sort, status]);
 
   function rememberOpener(element: HTMLElement | null) {
     opener.current = { element, x: window.scrollX, y: window.scrollY };
@@ -190,16 +192,22 @@ export function UserDirectory() {
 
   function clearSearch() {
     setDraftSearch("");
-    updateContext({ search: "", status, page: 1 });
+    updateContext({ search: "", status, sort, page: 1 });
   }
 
   function changeStatus(value: typeof status) {
     setDraftStatus(value);
-    updateContext({ search, status: value, page: value === status ? page : 1 });
+    updateContext({ search, status: value, sort, page: value === status ? page : 1 });
   }
 
   const noResults = Boolean(search || status);
   const initialLoading = !items && loading && !list.accessDenied;
+  const sortProps = {
+    sort,
+    disabled: initialLoading,
+    focusRef: sortFocus,
+    onSort: (next: AdminUserSort) => updateContext({ search, status, sort: next, page: 1 }),
+  };
   const table = (
     <Table.ScrollContainer
       type="native"
@@ -213,11 +221,15 @@ export function UserDirectory() {
       <Table aria-label={t.common.users} aria-busy={loading || undefined} withRowBorders>
         <Table.Thead>
           <Table.Tr>
-            <Table.Th scope="col">{t.common.users}</Table.Th>
+            <SortableTh {...sortProps} column="name" firstDirection="asc">
+              {t.common.users}
+            </SortableTh>
             <Table.Th scope="col" ta="center">
               {t.common.csa}
             </Table.Th>
-            <Table.Th scope="col">{t.users.created}</Table.Th>
+            <SortableTh {...sortProps} column="created" firstDirection="desc">
+              {t.users.created}
+            </SortableTh>
             <Table.Th scope="col">{t.users.shortStatus}</Table.Th>
           </Table.Tr>
         </Table.Thead>
@@ -280,7 +292,7 @@ export function UserDirectory() {
             onSubmit: (value) => {
               const applied = value.trim();
               if (applied === search && page === 1) void refetch();
-              else updateContext({ search: applied, status, page: 1 });
+              else updateContext({ search: applied, status, sort, page: 1 });
             },
           }}
           filterPopover={{
