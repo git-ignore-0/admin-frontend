@@ -36,8 +36,8 @@ const saved = {
   application_scope: "both",
   discount_type: "fixed",
   discount_value: "30000.00",
-  maximum_discount_amount: null,
-  minimum_amount: null,
+  maximum_discount_amount: null as string | null,
+  minimum_amount: null as string | null,
   usage_limit: 10,
   used_count: 0,
   starts_at: "2026-11-01T00:00:00+07:00",
@@ -75,8 +75,10 @@ function editor(id?: string, item = saved) {
 function fill() {
   fireEvent.change(screen.getByLabelText("Coupon code *"), { target: { value: "NEW30" } });
   fireEvent.change(screen.getByLabelText("Discount value *"), { target: { value: "30" } });
-  fireEvent.change(screen.getByLabelText("Starts on *"), { target: { value: "2026-11-03T00:00" } });
-  fireEvent.change(screen.getByLabelText("Ends on *"), { target: { value: "2026-12-01T00:00" } });
+  expect(screen.getByLabelText("Start time")).toHaveValue("00:00");
+  expect(screen.getByLabelText("End time")).toHaveValue("23:59");
+  fireEvent.change(screen.getByLabelText("Starts on *"), { target: { value: "03/11/2026" } });
+  fireEvent.change(screen.getByLabelText("Ends on *"), { target: { value: "30/11/2026" } });
 }
 it.each(["csa", "store", "both"])(
   "creates %s scope with basic fields and unrestricted CSA conditions",
@@ -84,6 +86,8 @@ it.each(["csa", "store", "both"])(
     editor();
     // The open listbox carries the same label, so name the control by its role.
     const application = await screen.findByRole("combobox", { name: "Application scope *" });
+    for (const name of ["Code details", "Offer", "Validity"])
+      expect(screen.getByRole("heading", { name })).toBeVisible();
     fill();
     selectOption(application, scope);
     expect(screen.queryByText("CSA conditions")).toBeNull();
@@ -100,7 +104,11 @@ it.each(["csa", "store", "both"])(
       .mocked(api)
       .mock.calls.find(([path, init]) => path === "admin/vouchers" && init?.method === "POST");
     const body = JSON.parse(String(call?.[1]?.body));
-    expect(body.application_scope).toBe(scope);
+    expect(body).toMatchObject({
+      application_scope: scope,
+      starts_at: "2026-11-03T00:00:00+07:00",
+      expires_at: "2026-12-01T00:00:00+07:00",
+    });
     if (scope === "store") {
       for (const field of [
         "package_ids",
@@ -118,12 +126,51 @@ it.each(["csa", "store", "both"])(
       });
   },
 );
+it.each([
+  ["29/02/2028", "2028-03-01T00:00:00+07:00"],
+  ["31/12/2026", "2027-01-01T00:00:00+07:00"],
+])("includes the entire last minute of a single-day voucher on %s", async (date, expected) => {
+  editor();
+  fill();
+  for (const label of ["Starts on *", "Ends on *"])
+    fireEvent.change(screen.getByLabelText(label), { target: { value: date } });
+  fireEvent.change(screen.getByLabelText("Start time"), { target: { value: "23:59" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
+  await waitFor(() => expect(api).toHaveBeenCalledWith("admin/vouchers", expect.anything()));
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body)).expires_at).toBe(expected);
+});
+
+it("keeps an explicit midnight expiry on the selected date", async () => {
+  editor();
+  fill();
+  fireEvent.change(screen.getByLabelText("End time"), { target: { value: "00:00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
+  await waitFor(() => expect(api).toHaveBeenCalledWith("admin/vouchers", expect.anything()));
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[0][1]?.body)).expires_at).toBe(
+    "2026-11-30T00:00:00+07:00",
+  );
+});
+
 it("does not infer editable economics from a zero current usage count", async () => {
   editor("voucher");
   await screen.findByDisplayValue("WELCOME");
-  expect(screen.getByRole("combobox", { name: "Application scope *" })).toBeDisabled();
-  expect(screen.getByLabelText("Coupon code *")).toHaveAttribute("readonly");
-  expect(screen.getByText(/does not expose whether this voucher has ever been used/)).toBeVisible();
+  expect(screen.getByLabelText("Coupon code *")).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Application scope *" })).toHaveValue(
+    "CSA packages and Store orders",
+  );
+  for (const select of screen.getAllByRole("combobox")) expect(select).toBeDisabled();
+  for (const field of [
+    "Starts on *",
+    "Ends on *",
+    "Start time",
+    "End time",
+    "Minimum order amount",
+    "Discount value *",
+  ])
+    expect(screen.getByLabelText(field)).toBeDisabled();
+  expect(screen.getByText("Uses so far: 0")).toBeVisible();
+  expect(screen.getByLabelText("Maximum uses *")).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Maximum uses *"), { target: { value: "12" } });
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
@@ -133,6 +180,23 @@ it("does not infer editable economics from a zero current usage count", async ()
     ),
   );
 });
+it("shows a long code, percentage cap and minimum as read-only voucher details", async () => {
+  const code = "A".repeat(64);
+  editor("voucher", {
+    ...saved,
+    code,
+    discount_type: "percent",
+    discount_value: "15.00",
+    minimum_amount: "150000.00",
+    maximum_discount_amount: "25000.00",
+  });
+  expect(await screen.findByDisplayValue(code)).toBeDisabled();
+  expect(screen.getByLabelText("Discount value *")).toHaveValue("15");
+  expect(screen.getByLabelText("Minimum order amount")).toHaveValue("150.000");
+  expect(screen.getByLabelText("Maximum discount")).toHaveValue("25.000");
+  expect(screen.getByLabelText("Maximum discount")).toBeDisabled();
+});
+
 it("renders all scopes, treats old responses as CSA and filters via backend", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({
     data: [
@@ -159,6 +223,17 @@ it("renders all scopes, treats old responses as CSA and filters via backend", as
     expect(vi.mocked(apiEnvelope).mock.lastCall?.[0]).toContain("application_scope=both"),
   );
   expect(vi.mocked(apiEnvelope).mock.lastCall?.[0]).toMatch(/^admin\/vouchers\?/);
+});
+
+it("keeps an unsaved usage limit when activating a voucher", async () => {
+  editor("voucher", { ...saved, is_active: false, status: "inactive" });
+  const limit = await screen.findByLabelText("Maximum uses *");
+  fireEvent.change(limit, { target: { value: "12" } });
+  vi.mocked(api).mockResolvedValue(saved);
+  fireEvent.click(screen.getByRole("button", { name: "Activate" }));
+  await screen.findByRole("button", { name: "Deactivate" });
+  expect(limit).toHaveValue("12");
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
 });
 
 it("activates through the shared API and keeps backend permission errors visible", async () => {

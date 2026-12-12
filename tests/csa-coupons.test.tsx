@@ -7,13 +7,7 @@ import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { CSACouponEditor } from "@/components/csa-coupon-editor";
 import { CSACouponList } from "@/components/csa-coupon-list";
 import { api, apiEnvelope } from "@/lib/client-api";
-import {
-  couponDateInput,
-  couponDateTimeInput,
-  couponDateTimeToApi,
-  couponTimeInput,
-  type AdminCoupon,
-} from "@/lib/csa-coupons";
+import { couponDateTimeInput, couponDateTimeToApi, type AdminCoupon } from "@/lib/csa-coupons";
 
 const navigation = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
@@ -91,9 +85,13 @@ it("never displays a voucher returned for a different ID", async () => {
 });
 
 function chooseCouponDateTime(label: string, value: string) {
-  const input = screen.getByLabelText(label);
-  expect(input).toHaveAttribute("type", "datetime-local");
-  fireEvent.change(input, { target: { value } });
+  const [date, time] = value.split("T");
+  fireEvent.change(screen.getByLabelText(label), {
+    target: { value: date.split("-").reverse().join("/") },
+  });
+  fireEvent.change(screen.getByLabelText(label === "Starts on *" ? "Start time" : "End time"), {
+    target: { value: time },
+  });
 }
 
 afterEach(() => {
@@ -178,10 +176,10 @@ describe("CSA coupon administration", () => {
     expect(screen.getByLabelText("Starts on *")).toHaveClass("mantine-Input-input");
     expect(screen.getByLabelText("Ends on *")).toHaveClass("mantine-Input-input");
     expect(screen.getByRole("button", { name: "Save coupon" })).toHaveClass("mantine-Button-root");
-    expect(screen.getByLabelText("Starts on *")).toHaveAttribute("type", "datetime-local");
-    expect(screen.getByLabelText("Ends on *")).toHaveAttribute("type", "datetime-local");
-    expect(document.querySelectorAll('input[type="datetime-local"]')).toHaveLength(2);
-    expect(document.querySelector('input[type="time"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose start date" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Choose end date" })).toBeEnabled();
+    expect(screen.getByLabelText("Start time")).toHaveAttribute("type", "time");
+    expect(screen.getByLabelText("End time")).toHaveAttribute("type", "time");
     expect(screen.getByRole("button", { name: "Save coupon" })).toBeDisabled();
     expect(screen.queryByRole("heading", { name: "Applies to" })).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
@@ -193,6 +191,16 @@ describe("CSA coupon administration", () => {
     expect(api).not.toHaveBeenCalled();
   });
 
+  it("explains invalid calendar dates and clears the error when corrected", async () => {
+    mockEditorApi();
+    showEditor();
+    const date = await screen.findByLabelText("Starts on *");
+    fireEvent.change(date, { target: { value: "31/02/2026" } });
+    expect(screen.getByText("Choose a valid date and time.")).toBeVisible();
+    fireEvent.change(date, { target: { value: "28/02/2026" } });
+    expect(screen.queryByText("Choose a valid date and time.")).toBeNull();
+  });
+
   it("enables saving only for a complete valid date-time range", async () => {
     mockEditorApi();
     showEditor();
@@ -200,7 +208,7 @@ describe("CSA coupon administration", () => {
     fireEvent.change(screen.getByLabelText("Coupon code *"), { target: { value: "AUTUMN" } });
     fireEvent.change(screen.getByLabelText("Discount value *"), { target: { value: "10" } });
     chooseCouponDateTime("Starts on *", "2026-09-30T10:00");
-    expect(screen.getByLabelText("Ends on *")).toHaveAttribute("min", "2026-09-30T10:00");
+    expect(screen.getByRole("button", { name: "Save coupon" })).toBeDisabled();
     chooseCouponDateTime("Ends on *", "2026-09-29T23:59");
     expect(screen.getByText("The end date cannot be before the start date.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Save coupon" })).toBeDisabled();
@@ -334,9 +342,7 @@ describe("CSA coupon administration", () => {
       starts_at: "2026-09-30T10:00:00+07:00",
       expires_at: "2026-09-30T11:30:00+07:00",
     });
-    expect(couponDateInput(coupon.expires_at, { end: true })).toBe("30/09/2026");
-    expect(couponTimeInput(coupon.expires_at, { end: true })).toBe("23:59");
-    expect(couponDateTimeInput(coupon.expires_at, { end: true })).toBe("2026-09-30T23:59");
+    expect(couponDateTimeInput(coupon.expires_at)).toBe("2026-10-01T00:00");
     expect(couponDateTimeToApi("2026-09-01T09:30")).toBe("2026-09-01T09:30:00+07:00");
     expect(vi.mocked(api).mock.calls.some(([path]) => path === "admin/vouchers/preview")).toBe(
       false,
@@ -414,7 +420,7 @@ describe("CSA coupon administration", () => {
   it("omits unchanged historical fields when saving usage limit", async () => {
     mockEditorApi();
     showEditor(coupon.id);
-    await screen.findByLabelText("Coupon code *");
+    await screen.findByDisplayValue(coupon.code);
     fireEvent.change(screen.getByLabelText("Maximum uses *"), { target: { value: "101" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
@@ -436,8 +442,10 @@ describe("CSA coupon administration", () => {
   it("keeps used coupon history read only, updates only usage limit, and deactivates through a dialog", async () => {
     mockEditorApi({ ...coupon, used_count: 2 });
     showEditor(coupon.id);
-    const code = await screen.findByLabelText("Coupon code *");
-    expect(code).toHaveAttribute("readonly");
+    expect(await screen.findByDisplayValue(coupon.code)).toBeVisible();
+    expect(screen.getByLabelText("Ends on *")).toHaveValue("01/10/2026");
+    expect(screen.getByLabelText("End time")).toHaveValue("00:00");
+    expect(screen.getByText("Uses so far: 2")).toBeVisible();
     expect(screen.getByLabelText("Discount value *")).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Maximum uses *"), { target: { value: "1" } });
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();

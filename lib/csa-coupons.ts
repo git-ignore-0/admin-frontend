@@ -1,5 +1,6 @@
 import type { AdminDictionary, AdminLocale } from "@/lib/admin-i18n";
-import { adminDateInputToIso, formatAdminDate } from "@/lib/admin-date";
+import { adminDateInputToIso } from "@/lib/admin-date";
+import { formatZonedDateTimeInput } from "@/lib/zoned-date-time";
 import { requireResponseEntity } from "@/lib/api-response";
 import { invalidApiResponse, isApiObject, requestErrorMessage } from "@/lib/client-error";
 import { formatMembershipMoney } from "@/lib/membership-format";
@@ -103,27 +104,10 @@ export function couponErrorMessage(error: unknown, t: AdminDictionary): string {
   return requestErrorMessage(error, t);
 }
 
-export function couponDateInput(value: string, { end = false }: { end?: boolean } = {}): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  if (end && date.getUTCHours() === 17 && date.getUTCMinutes() === 0) {
-    date.setUTCDate(date.getUTCDate() - 1);
-  }
-  return formatAdminDate(date.toISOString(), "");
-}
-
-export function couponTimeInput(value: string, { end = false }: { end?: boolean } = {}) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  if (end && date.getUTCHours() === 17 && date.getUTCMinutes() === 0) return "23:59";
-  const local = new Date(date.getTime() + 7 * 60 * 60 * 1000);
-  return `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
-}
-
-export function couponDateTimeInput(value: string, { end = false }: { end?: boolean } = {}) {
-  const date = adminDateInputToIso(couponDateInput(value, { end }));
-  const time = couponTimeInput(value, { end });
-  return date && time ? `${date}T${time}` : "";
+export function couponDateTimeInput(value: string) {
+  return Number.isFinite(Date.parse(value))
+    ? formatZonedDateTimeInput(value, "Asia/Ho_Chi_Minh")
+    : "";
 }
 
 export function couponDateTimeToApi(value: string): string | null {
