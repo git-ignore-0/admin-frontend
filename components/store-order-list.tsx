@@ -12,11 +12,21 @@ import {
   Stack,
   Table,
   Text,
-  Tooltip,
+  Menu,
   VisuallyHidden,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { IconCopy, IconPlus, IconUser, IconX } from "@tabler/icons-react";
+import {
+  IconCopy,
+  IconDots,
+  IconNotes,
+  IconPrinter,
+  IconShare,
+  IconTrash,
+  IconPlus,
+  IconUser,
+  IconX,
+} from "@tabler/icons-react";
 
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
@@ -33,12 +43,14 @@ import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { SortableTh } from "@/components/sortable-th";
 import { openRecordFromRow } from "@/components/record-row-navigation";
+import { StoreOrderInvoiceDialog } from "@/components/store-order-invoice-dialog";
+import { useStoreOrderShare } from "@/components/store-order-share";
+import { StoreOrderListNoteDialog } from "@/components/store-order-note-dialog";
 import {
-  StoreOrderInvoiceDialog,
-  StoreOrderPrintButton,
-} from "@/components/store-order-invoice-dialog";
-import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
-import { useStoreOrderInvoice } from "@/components/use-store-order-invoice";
+  useStoreOrderListDialog,
+  type StoreOrderListDialogKind,
+} from "@/components/use-store-order-list-dialog";
+import { canDeleteStoreOrder, StoreOrderListDelete } from "@/components/store-order-delete";
 import { StoreOrderPaymentStatus } from "@/components/store-order-summary";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
@@ -58,7 +70,7 @@ import {
 } from "@/lib/store-orders";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import { storeOrdersCopy, storeOrderStatusLabel } from "@/lib/store-orders-copy";
-import type { StoreOrderSort, StoreOrderSource, StorePaymentStatus } from "@/lib/types";
+import type { StoreOrder, StoreOrderSort, StoreOrderSource, StorePaymentStatus } from "@/lib/types";
 import { useStoreOrderList } from "@/lib/use-store-order-list";
 
 type StoreOrderOpener = { listHref: string; orderId: string; x: number; y: number; left: number };
@@ -143,12 +155,13 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
   });
   const { items, meta } = list;
   const { shareOrder, sharingOrderId } = useStoreOrderShare(publicOrigin, items ? listHref : "");
-  const {
-    openInvoice,
-    invoice,
-    loadingOrderId: loadingInvoiceId,
-    closeInvoice,
-  } = useStoreOrderInvoice(items ? listHref : "");
+  const { openDialog, dialog, loadingOrderId, closeDialog } = useStoreOrderListDialog(
+    items ? listHref : "",
+  );
+  function unavailable(reason: "access" | "missing", message: string) {
+    if (reason === "access") list.retireAccess(message);
+    else list.reload();
+  }
   const loading = list.loading || (scoped && !owner && !ownerError);
   const error = list.error || ownerError;
   const ownerLabel =
@@ -359,56 +372,17 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                     <StoreOrderPaymentStatus status={item.payment_status} />
                   </Table.Td>
                   <Table.Td>
-                    <Group gap={4} justify="flex-end" wrap="nowrap">
-                      <Tooltip label={c.duplicateOrder}>
-                        <ActionIcon
-                          component={AdminNavigationLink}
-                          href={duplicateStoreOrderHref(item.id)}
-                          prefetch={false}
-                          aria-label={c.duplicateOrder}
-                          aria-describedby={orderLinkId}
-                          variant="subtle"
-                        >
-                          <IconCopy size={17} aria-hidden />
-                        </ActionIcon>
-                      </Tooltip>
-                      <StoreOrderPrintButton
-                        variant="subtle"
-                        describedBy={orderLinkId}
-                        loading={loadingInvoiceId === item.id}
-                        disabled={
-                          !canPrintStoreOrder(item) ||
-                          (loadingInvoiceId !== null && loadingInvoiceId !== item.id)
-                        }
-                        onClick={(opener) =>
-                          void openInvoice(
-                            item.id,
-                            opener,
-                            (reason, message) => {
-                              if (reason === "access") list.retireAccess(message);
-                              else list.reload();
-                            },
-                            isCurrentLocation,
-                          )
-                        }
-                      />
-                      <StoreOrderShareButton
-                        variant="subtle"
-                        describedBy={orderLinkId}
-                        loading={sharingOrderId === item.id}
-                        disabled={sharingOrderId !== null && sharingOrderId !== item.id}
-                        onClick={() =>
-                          void shareOrder(
-                            item.id,
-                            (reason, message) => {
-                              if (reason === "access") list.retireAccess(message);
-                              else list.reload();
-                            },
-                            isCurrentLocation,
-                          )
-                        }
-                      />
-                    </Group>
+                    <OrderMenu
+                      order={item}
+                      describedBy={orderLinkId}
+                      busy={loadingOrderId === item.id || sharingOrderId === item.id}
+                      disabled={loadingOrderId !== null}
+                      sharing={sharingOrderId !== null}
+                      onShare={() => void shareOrder(item.id, unavailable, isCurrentLocation)}
+                      onOpen={(kind, opener) =>
+                        void openDialog(kind, item.id, opener, unavailable, isCurrentLocation)
+                      }
+                    />
                   </Table.Td>
                 </Table.Tr>
               );
@@ -421,11 +395,39 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
 
   return (
     <Stack ref={contentRef} component="section" aria-busy={loading} gap="md" miw={0}>
-      {invoice && (
+      {dialog?.kind === "print" && (
         <StoreOrderInvoiceDialog
-          order={invoice.order}
-          opener={invoice.opener}
-          onClose={closeInvoice}
+          order={dialog.order}
+          opener={dialog.opener}
+          onClose={closeDialog}
+        />
+      )}
+      {dialog?.kind === "note" && (
+        <StoreOrderListNoteDialog
+          key={dialog.order.id}
+          order={dialog.order}
+          returnFocusRef={{ current: dialog.opener }}
+          isCurrentLocation={isCurrentLocation}
+          onClose={closeDialog}
+          onSaved={closeDialog}
+          onReload={() => {
+            closeDialog();
+            void openDialog("note", dialog.order.id, dialog.opener, unavailable, isCurrentLocation);
+          }}
+          onUnavailable={(reason, message) => {
+            closeDialog();
+            unavailable(reason, message);
+          }}
+        />
+      )}
+      {dialog?.kind === "delete" && (
+        <StoreOrderListDelete
+          key={dialog.order.id}
+          order={dialog.order}
+          opener={dialog.opener}
+          onClose={closeDialog}
+          isCurrentLocation={isCurrentLocation}
+          onUnavailable={unavailable}
         />
       )}
       {!compactStatusFilter && (
@@ -649,5 +651,89 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
         )}
       </DataListPaper>
     </Stack>
+  );
+}
+
+function OrderMenu({
+  order,
+  describedBy,
+  busy,
+  disabled,
+  sharing,
+  onShare,
+  onOpen,
+}: {
+  order: StoreOrder;
+  describedBy: string;
+  busy: boolean;
+  disabled: boolean;
+  sharing: boolean;
+  onShare: () => void;
+  onOpen: (kind: StoreOrderListDialogKind, opener: HTMLButtonElement) => void;
+}) {
+  const { locale } = useAdminI18n();
+  const c = storeOrdersCopy(locale);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <Menu position="bottom-end" returnFocus>
+      <Menu.Target>
+        <ActionIcon
+          ref={trigger}
+          variant="subtle"
+          color="gray"
+          type="button"
+          aria-label={c.actions}
+          aria-describedby={describedBy}
+          loading={busy}
+          disabled={disabled}
+        >
+          <IconDots size={18} aria-hidden />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown onClick={(event) => event.stopPropagation()}>
+        <Menu.Item
+          component={AdminNavigationLink}
+          href={duplicateStoreOrderHref(order.id)}
+          prefetch={false}
+          leftSection={<IconCopy size={16} aria-hidden />}
+        >
+          {c.duplicateOrder}
+        </Menu.Item>
+        <Menu.Item
+          disabled={sharing}
+          onClick={onShare}
+          leftSection={<IconShare size={16} aria-hidden />}
+        >
+          {c.share}
+        </Menu.Item>
+        <Menu.Item
+          disabled={!canPrintStoreOrder(order)}
+          onClick={() => trigger.current && onOpen("print", trigger.current)}
+          leftSection={<IconPrinter size={16} aria-hidden />}
+        >
+          {c.printInvoice}
+        </Menu.Item>
+        {order.allowed_actions.includes("edit_note") && (
+          <Menu.Item
+            onClick={() => trigger.current && onOpen("note", trigger.current)}
+            leftSection={<IconNotes size={16} aria-hidden />}
+          >
+            {c.adminNote}
+          </Menu.Item>
+        )}
+        {canDeleteStoreOrder(order) && (
+          <>
+            <Menu.Divider />
+            <Menu.Item
+              color="danger"
+              onClick={() => trigger.current && onOpen("delete", trigger.current)}
+              leftSection={<IconTrash size={16} aria-hidden />}
+            >
+              {c.deleteOrder}
+            </Menu.Item>
+          </>
+        )}
+      </Menu.Dropdown>
+    </Menu>
   );
 }

@@ -5,6 +5,7 @@ import { IconTrash } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useState } from "react";
 
+import { useToast } from "@/components/toast-provider";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
@@ -30,6 +31,7 @@ import {
   storeOrderListRevisionKey,
 } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
+import { useStoreOrderMutation } from "@/lib/use-store-order-mutation";
 import type { StoreOrder } from "@/lib/types";
 
 /** What Core returns to stock: a cancelled order already gave everything back. */
@@ -42,10 +44,10 @@ export function storeOrderDeleteReturns(order: StoreOrder) {
   });
 }
 
-/**
- * Deletes an order an Admin created by mistake. Core hides it everywhere and returns
- * the stock it still holds; the confirmation says which batch each part goes back to.
- */
+export function canDeleteStoreOrder(order: StoreOrder) {
+  return order.source === "admin" && order.allowed_actions.includes("delete");
+}
+
 type DeleteReread = { order: StoreOrder; startedAt: number };
 type DeleteIntent = StoreOrderDeleteRecovery & {
   reread: DeleteReread | "checked" | null;
@@ -58,7 +60,7 @@ type DeleteOutcome = { kind: "deleted"; code: string } | { kind: "denied"; error
  * may only check again and the page holds the other order actions. A confirmed delete is
  * kept until the page showing that order drops it, wherever the request was sent from.
  */
-export function useStoreOrderDeleteIntent(orderId: string) {
+export function useStoreOrderDeleteIntent(orderId: string, order: StoreOrder | null) {
   const client = useQueryClient();
   const { intent, controls } = useAdminMutationIntent<DeleteIntent, DeleteOutcome>(
     "store-order-delete",
@@ -88,6 +90,17 @@ export function useStoreOrderDeleteIntent(orderId: string) {
     intent?.phase === "unknown" && intent.payload.reread !== "checked"
       ? intent.payload.reread
       : null;
+  // A fresh detail can resolve a saved delete when Core no longer offers
+  // deletion. Never discard an in-flight attempt or an unconsumed reread.
+  useLayoutEffect(() => {
+    if (
+      order?.id.toLowerCase() !== orderId.toLowerCase() ||
+      order.source !== "admin" ||
+      canDeleteStoreOrder(order)
+    )
+      return;
+    if (intent?.phase === "unknown" && !reread && controls.read() === intent) clear();
+  }, [clear, controls, intent, order, orderId, reread]);
   const uncertain = intent?.phase === "unknown" && intent.payload.reread === null;
   const outcome = intent?.phase === "confirmed" ? intent.receipt : null;
   const confirmDeleted = useCallback(
@@ -112,17 +125,137 @@ export function useStoreOrderDeleteIntent(orderId: string) {
     outcome,
     storageUnavailable,
     restoreRecovery,
-    locked: storageUnavailable || intent?.phase === "pending" || uncertain || outcome !== null,
+    locked:
+      (storageUnavailable && (!order || canDeleteStoreOrder(order))) ||
+      intent?.phase === "pending" ||
+      uncertain ||
+      outcome !== null,
   };
+}
+
+type ListOrderContext = {
+  order: StoreOrder;
+  onClose: () => void;
+  isCurrentLocation: () => boolean;
+  onUnavailable: (reason: "access" | "missing", message: string) => void;
+};
+
+export function useStoreOrderListDeletion({
+  order,
+  onClose,
+  isCurrentLocation,
+  onUnavailable,
+}: ListOrderContext) {
+  const [currentOrder, setCurrentOrder] = useState(order);
+  const deletion = useStoreOrderDeleteIntent(order.id, currentOrder);
+  const { controls, outcome, clear, reread } = deletion;
+  const { locale, t } = useAdminI18n();
+  const c = storeOrdersCopy(locale);
+  const toast = useToast();
+  // A previous dialog may have left a recovery snapshot in the session.
+  // Only reads started by this dialog can replace the detail fetched when opening it.
+  const [openedAt] = useState(() => performance.now());
+  useLayoutEffect(() => {
+    if (!isCurrentLocation()) return;
+    if (outcome) {
+      if (controls.read()?.phase !== "confirmed") return;
+      clear();
+      onClose();
+      if (outcome.kind === "deleted") toast(c.deleted.replace("{code}", outcome.code));
+      else onUnavailable("access", requestErrorMessage(outcome.error, t));
+      return;
+    }
+    if (reread) {
+      const attempt = controls.read();
+      if (attempt?.phase === "unknown" && attempt.payload.reread === reread) {
+        controls.settle(attempt, {
+          ...attempt,
+          payload: { ...attempt.payload, reread: "checked" },
+        });
+        if (reread.startedAt >= openedAt && canDeleteStoreOrder(order))
+          setCurrentOrder(reread.order);
+      }
+    }
+  }, [
+    c,
+    clear,
+    controls,
+    isCurrentLocation,
+    onClose,
+    onUnavailable,
+    openedAt,
+    order,
+    outcome,
+    reread,
+    t,
+    toast,
+  ]);
+  return { currentOrder, deletion };
+}
+
+export function StoreOrderListDelete(props: ListOrderContext & { opener: HTMLButtonElement }) {
+  const { order, opener, onClose, isCurrentLocation, onUnavailable } = props;
+  const { currentOrder, deletion } = useStoreOrderListDeletion(props);
+  const { outcome, reread } = deletion;
+  const mutation = useStoreOrderMutation(order.id.toLowerCase());
+  const { controls, intent: action } = mutation;
+  const { locale } = useAdminI18n();
+  const c = storeOrdersCopy(locale);
+  const toast = useToast();
+  const deletable = canDeleteStoreOrder(currentOrder);
+  useLayoutEffect(() => {
+    if (!isCurrentLocation() || outcome || reread) return;
+    if (!deletable) {
+      onClose();
+      toast(c.deleteUnavailable, "error");
+      onUnavailable("missing", c.deleteUnavailable);
+    } else if (action && controls.read() === action) {
+      onClose();
+      toast(
+        action.phase === "confirmed"
+          ? c.mutationConfirmedReload
+          : action.phase === "retired"
+            ? c.mutationRetired
+            : c.mutationUncertain,
+        "error",
+      );
+    }
+  }, [
+    action,
+    controls,
+    c,
+    deletable,
+    isCurrentLocation,
+    onClose,
+    onUnavailable,
+    outcome,
+    reread,
+    toast,
+  ]);
+
+  if (!deletable || action || outcome) return null;
+  return (
+    <StoreOrderDelete
+      order={currentOrder}
+      disabled={Boolean(reread)}
+      mutation={mutation}
+      deletion={deletion}
+      listDialog={{ onClose, isCurrentLocation, opener }}
+    />
+  );
 }
 
 export function StoreOrderDelete({
   order,
   disabled,
+  mutation,
   deletion,
+  listDialog,
 }: {
+  listDialog?: { onClose: () => void; isCurrentLocation: () => boolean; opener: HTMLButtonElement };
   order: StoreOrder;
   disabled: boolean;
+  mutation: ReturnType<typeof useStoreOrderMutation>;
   deletion: ReturnType<typeof useStoreOrderDeleteIntent>;
 }) {
   const { locale, t } = useAdminI18n();
@@ -206,8 +339,10 @@ export function StoreOrderDelete({
 
   const confirm = async () => {
     const sameRecord = scope.capture();
-    const current = () => sameRecord() && isStoreOrderDetailLocation(order.id);
-    if (disabled || !current()) return;
+    const current = () =>
+      sameRecord() &&
+      (listDialog ? listDialog.isCurrentLocation() : isStoreOrderDetailLocation(order.id));
+    if (locked || mutation.controls.read() || !current()) return;
     const farmIds = returns.map((item) => item.farmId);
     if (!restoreRecovery()) return;
     const previous = controls.read();
@@ -263,7 +398,8 @@ export function StoreOrderDelete({
   };
 
   // Core decides whether the order can still be deleted; say why when it cannot.
-  const deletable = order.allowed_actions.includes("delete");
+  const deletable = canDeleteStoreOrder(order);
+  const locked = disabled || !deletable || Boolean(mutation.intent);
   const unavailable =
     order.payment_status === "received" || order.payment_status === "refunded"
       ? c.deletePaid
@@ -271,35 +407,40 @@ export function StoreOrderDelete({
 
   return (
     <>
-      <Tooltip label={deletable ? c.deleteOrder : unavailable}>
-        <span>
-          <ActionIcon
-            variant="outline"
-            color="danger"
-            aria-label={c.deleteOrder}
-            disabled={disabled || !deletable}
-            onClick={() => {
-              setError(uncertain ? c.deleteUncertain : "");
-              setOpen(true);
-            }}
-            type="button"
-          >
-            <IconTrash size={17} aria-hidden />
-          </ActionIcon>
-        </span>
-      </Tooltip>
-      {open && (
+      {!listDialog && (
+        <Tooltip label={deletable ? c.deleteOrder : unavailable}>
+          <span>
+            <ActionIcon
+              variant="outline"
+              color="danger"
+              aria-label={c.deleteOrder}
+              disabled={locked}
+              onClick={() => {
+                setError(uncertain ? c.deleteUncertain : "");
+                setOpen(true);
+              }}
+              type="button"
+            >
+              <IconTrash size={17} aria-hidden />
+            </ActionIcon>
+          </span>
+        </Tooltip>
+      )}
+      {(listDialog || open) && (
         <ConfirmationDialog
+          fallbackFocusRef={listDialog ? { current: listDialog.opener } : undefined}
           title={c.deleteTitle.replace("{code}", order.reference_code)}
           cancelLabel={c.cancelButton}
           confirmLabel={storageUnavailable || uncertain ? c.deleteCheckAgain : c.deleteOrder}
           busyLabel={storageUnavailable || uncertain ? c.deleteChecking : c.deleting}
           busy={busy}
-          confirmDisabled={disabled}
+          confirmDisabled={locked}
           danger
-          error={storageUnavailable ? c.deleteRecoveryReadFailed : error}
+          error={!deletable ? unavailable : storageUnavailable ? c.deleteRecoveryReadFailed : error}
           onCancel={() => {
-            if (!busy) setOpen(false);
+            if (busy) return;
+            if (listDialog) listDialog.onClose();
+            else setOpen(false);
           }}
           onConfirm={() => void confirm()}
         >

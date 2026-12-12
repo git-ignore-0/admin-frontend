@@ -171,6 +171,7 @@ describe("backend API target", () => {
       "record-payment",
       "cancel",
       "delivery-date",
+      "edit-note",
       "delete",
     ])
       expect(isAllowedBackendRequest("POST", [...base, id, action])).toBe(true);

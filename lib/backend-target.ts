@@ -219,6 +219,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
         "record-payment",
         "cancel",
         "delivery-date",
+        "edit-note",
         "delete",
       ].includes(action)
     );

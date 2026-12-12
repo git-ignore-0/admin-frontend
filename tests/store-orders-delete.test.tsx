@@ -768,3 +768,46 @@ it.each([
     expect(deleteCalls()).toHaveLength(1);
   },
 );
+
+it("locks an open delete confirmation if reconciliation reports payment and releases notes", async () => {
+  const row = adminOrder({ admin_note: "Old", allowed_actions: ["edit_note", "delete"] });
+  view(row);
+  const dialog = await openDelete();
+  vi.mocked(api)
+    .mockRejectedValueOnce(new Error("network_error"))
+    .mockResolvedValueOnce({
+      ...row,
+      payment_status: "received",
+      payment_method: "bank_transfer",
+      allowed_actions: ["edit_note"],
+    });
+  const confirm = within(dialog).getByRole("button", { name: "Xóa đơn" });
+  fireEvent.click(confirm);
+  await within(dialog).findByText(
+    "Đơn đã ghi nhận thanh toán nên không xóa được. Chỉ có thể hủy đơn.",
+  );
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  expect(deleteCalls()).toHaveLength(1);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ghi chú nội bộ" })).toBeEnabled());
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it("releases notes on reload when a saved unknown deletion is no longer allowed", async () => {
+  const order = adminOrder({ admin_note: "Old", allowed_actions: ["delete", "edit_note"] });
+  const original = view(order);
+  await leaveUnknown(await openDelete());
+  original.unmount();
+  view({
+    ...order,
+    payment_status: "received",
+    payment_method: "bank_transfer",
+    allowed_actions: ["edit_note"],
+  });
+  const note = await screen.findByRole("button", { name: "Ghi chú nội bộ" });
+  await waitFor(() => expect(note).toBeEnabled());
+  expect(screen.getByRole("button", { name: "Xóa đơn" })).toBeDisabled();
+  expect(deleteCalls()).toHaveLength(1);
+  expect(window.sessionStorage.length).toBe(0);
+});

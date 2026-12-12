@@ -13,6 +13,10 @@ import { ToastProvider } from "@/components/toast-provider";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation";
 import { api, apiEnvelope } from "@/lib/client-api";
+import {
+  readStoreOrderDeleteRecovery,
+  writeStoreOrderDeleteRecovery,
+} from "@/lib/store-order-delete-recovery";
 import type { AdminUserDetail } from "@/lib/types";
 import { adminDeliveredStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
@@ -57,6 +61,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.body.removeAttribute("data-admin-session");
+  window.sessionStorage.clear();
   vi.mocked(window.history.replaceState).mockRestore();
   vi.unstubAllGlobals();
   contentWidth = 1024;
@@ -83,11 +89,12 @@ function view(locale: "vi" | "en" = "vi") {
   return render(scene(locale));
 }
 
-it("puts duplicate and share icons at the end of each row and shares the clicked order", async () => {
-  const first = storeOrderFixture({ status: "pending_delivery" });
+it("groups actions in a row menu and shares only the clicked order", async () => {
+  const first = storeOrderFixture({ status: "pending_delivery", allowed_actions: ["edit_note"] });
   const second = adminDeliveredStoreOrderFixture({
     id: "99999999-9999-4999-8999-999999999999",
     reference_code: "NFV-STORE-002",
+    allowed_actions: ["delete", "edit_note"],
   });
   vi.mocked(apiEnvelope).mockResolvedValue({
     data: [first, second],
@@ -106,14 +113,27 @@ it("puts duplicate and share icons at the end of each row and shares the clicked
         name: new RegExp(`^${order.reference_code}:`),
       });
       const lastCell = within(record.closest("tr")!).getAllByRole("cell").at(-1)!;
-      const duplicate = within(lastCell).getByRole("link", { name: "Duplicate order" });
-      const share = within(lastCell).getByRole("button", { name: "Share" });
-      expect(duplicate).toHaveAttribute("href", `/store-orders/new?duplicate=${order.id}`);
-      expect(duplicate).not.toHaveTextContent("Duplicate order");
-      expect(share).not.toHaveTextContent("Share");
-      expect(duplicate).toHaveAccessibleDescription(order.reference_code);
-      expect(share).toHaveAccessibleDescription(order.reference_code);
-      if (order === second) fireEvent.click(share);
+      const trigger = within(lastCell).getByRole("button", { name: "Order actions" });
+      expect(trigger).toHaveAccessibleDescription(order.reference_code);
+      expect(screen.queryByRole("menu")).toBeNull();
+      fireEvent.click(trigger);
+      const menu = within(await screen.findByRole("menu"));
+      expect(menu.getAllByRole("menuitem").map((node) => node.textContent)).toEqual([
+        "Duplicate order",
+        "Share",
+        "Print invoice",
+        "Internal note",
+        ...(order === second ? ["Delete order"] : []),
+      ]);
+      expect(menu.getByRole("menuitem", { name: "Duplicate order" })).toHaveAttribute(
+        "href",
+        `/store-orders/new?duplicate=${order.id}`,
+      );
+      if (order === second) fireEvent.click(menu.getByRole("menuitem", { name: "Share" }));
+      else {
+        fireEvent.click(trigger);
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      }
     }
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledExactlyOnceWith(
@@ -145,14 +165,10 @@ it("opens the invoice for the clicked row and restores focus on Escape", async (
 
   const record = await screen.findByRole("link", { name: /^NFV-STORE-002:/ });
   const lastCell = within(record.closest("tr")!).getAllByRole("cell").at(-1)!;
-  const buttons = within(lastCell).getAllByRole("button");
-  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Print invoice",
-    "Share",
-  ]);
-  const opener = buttons[0];
+  const opener = within(lastCell).getByRole("button", { name: "Order actions" });
   opener.focus();
   fireEvent.click(opener);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print invoice" }));
 
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
@@ -174,7 +190,8 @@ it("shows an error and no invoice when loading the order fails", async () => {
   vi.mocked(api).mockRejectedValue(new Error("network_error"));
   view("en");
 
-  fireEvent.click(await screen.findByRole("button", { name: "Print invoice" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print invoice" }));
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -194,9 +211,10 @@ it("disables other print buttons while one invoice loads", async () => {
   view("en");
 
   const [firstButton, secondButton] = await screen.findAllByRole("button", {
-    name: "Print invoice",
+    name: "Order actions",
   });
   fireEvent.click(firstButton);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print invoice" }));
   await waitFor(() => expect(secondButton).toBeDisabled());
   await act(async () => pending.resolve(first));
   expect(await screen.findByRole("dialog")).toBeVisible();
@@ -1268,3 +1286,409 @@ it("shows the seven order states as filters", async () => {
     expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=completed"),
   );
 });
+
+it("checks the current order before confirming deletion and refreshes the list", async () => {
+  document.body.dataset.adminSession = "list-delete-test";
+  const order = adminDeliveredStoreOrderFixture();
+  const path = `admin/store-orders/${order.id}`;
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce({
+      data: [order],
+      meta: { page: 1, page_size: 20, total: 1 },
+    })
+    .mockImplementationOnce(async (url, init) => {
+      expect(url).toBe(path + "/delete");
+      const { idempotency_key } = JSON.parse(String(init?.body));
+      return {
+        data: { id: order.id, deleted: true },
+        meta: {
+          action_receipt: {
+            order_id: order.id,
+            action: "delete",
+            idempotency_key,
+          },
+        },
+      };
+    })
+    .mockResolvedValue({ data: [], meta: { page: 1, page_size: 20, total: 0 } });
+  vi.mocked(api).mockResolvedValue(order);
+  view("en");
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete order" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent(order.reference_code);
+  expect(apiEnvelope).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api).mock.calls[0][0]).toBe(path);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete order" }));
+  await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(3));
+  expect(
+    window.sessionStorage.getItem(`nfv-admin-store-order-delete:v1:list-delete-test:${order.id}`),
+  ).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("button", { name: "Order actions" })).toBeNull();
+  expect(navigation.push).not.toHaveBeenCalled();
+});
+
+it("withholds deletion when the fresh order no longer allows it", async () => {
+  const order = adminDeliveredStoreOrderFixture();
+  const fresh = { ...order, allowed_actions: [] };
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce({
+      data: [order],
+      meta: { page: 1, page_size: 20, total: 1 },
+    })
+    .mockResolvedValue({ data: [fresh], meta: { page: 1, page_size: 20, total: 1 } });
+  vi.mocked(api).mockResolvedValue(fresh);
+  view("en");
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete order" }));
+  await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(vi.mocked(apiEnvelope).mock.calls.some(([url]) => url.endsWith("/delete"))).toBe(false);
+});
+
+it("opens the current note from the menu and saves it without navigating", async () => {
+  const row = storeOrderFixture({ allowed_actions: ["edit_note"] });
+  const detail = { ...row, admin_note: "Giao sáng", updated_at: "2026-11-01T08:00:00Z" };
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce({
+      data: [row],
+      meta: { page: 1, page_size: 20, total: 1 },
+    })
+    .mockImplementationOnce(async (_, init) => {
+      const { idempotency_key } = JSON.parse(String(init?.body));
+      return {
+        data: { ...detail, admin_note: "Giao chiều" },
+        meta: {
+          action_receipt: {
+            order_id: row.id,
+            action: "edit_note",
+            idempotency_key,
+          },
+        },
+      };
+    });
+  vi.mocked(api).mockResolvedValue(detail);
+  view();
+  fireEvent.click(await screen.findByRole("button", { name: "Thao tác đơn hàng" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Ghi chú nội bộ" }));
+  const dialog = await screen.findByRole("dialog");
+  const input = within(dialog).getByRole("textbox");
+  expect(input).toHaveValue("Giao sáng");
+  await waitFor(() => expect(input).toHaveFocus());
+  expect(input).toHaveProperty("selectionStart", detail.admin_note.length);
+  expect(input).toHaveProperty("selectionEnd", detail.admin_note.length);
+  expect(vi.mocked(api).mock.calls[0][0]).toBe(`admin/store-orders/${row.id}`);
+  fireEvent.change(input, { target: { value: " Giao chiều " } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Lưu ghi chú" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const [url, init] = vi.mocked(apiEnvelope).mock.calls[1];
+  expect(url).toBe(`admin/store-orders/${row.id}/edit-note`);
+  expect(JSON.parse(String(init?.body))).toEqual({
+    admin_note: "Giao chiều",
+    expected_updated_at: detail.updated_at,
+    idempotency_key: expect.any(String),
+  });
+  expect(navigation.push).not.toHaveBeenCalled();
+});
+
+it("reloads a conflicting note and checks the latest capability before saving", async () => {
+  const row = storeOrderFixture({ allowed_actions: ["edit_note"], admin_note: "Old" });
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce({
+      data: [row],
+      meta: { page: 1, page_size: 20, total: 1 },
+    })
+    .mockRejectedValueOnce(Object.assign(new Error("store_order_state_conflict"), { status: 409 }));
+  vi.mocked(api)
+    .mockResolvedValueOnce(row)
+    .mockResolvedValueOnce({ ...row, admin_note: "Updated", allowed_actions: [] });
+  view("en");
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Internal note" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "My edit" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save note" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load latest state" }));
+  expect(await screen.findByDisplayValue("Updated")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save note" })).toBeDisabled();
+  expect(apiEnvelope).toHaveBeenCalledTimes(2);
+});
+
+async function openNote() {
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Internal note" }));
+  return within(await screen.findByRole("dialog"));
+}
+
+it("keeps the original note request when reopening after a lost response", async () => {
+  const row = storeOrderFixture({ allowed_actions: ["edit_note"], admin_note: "Old" });
+  const retry = deferred<void>();
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce({
+      data: [row],
+      meta: { page: 1, page_size: 20, total: 1 },
+    })
+    .mockRejectedValueOnce(new Error("network_error"))
+    .mockImplementationOnce(async (_, init) => {
+      await retry.promise;
+      const { idempotency_key } = JSON.parse(String(init?.body));
+      return {
+        data: { ...row, admin_note: "" },
+        meta: {
+          action_receipt: {
+            order_id: row.id,
+            action: "edit_note",
+            idempotency_key,
+          },
+        },
+      };
+    });
+  vi.mocked(api).mockResolvedValue(row);
+  view("en");
+  const first = await openNote();
+  fireEvent.change(first.getByRole("textbox"), { target: { value: "" } });
+  fireEvent.click(first.getByRole("button", { name: "Save note" }));
+  await first.findByRole("alert");
+  fireEvent.click(first.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const next = await openNote();
+  expect(next.getByRole("textbox")).toBeDisabled();
+  expect(next.getByRole("textbox")).toHaveValue("");
+  fireEvent.click(next.getByRole("button", { name: /Retry/ }));
+  await next.findByRole("button", { name: "Processing…" });
+  expect(next.getByRole("textbox")).toHaveValue("");
+  await act(async () => retry.resolve());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(vi.mocked(apiEnvelope).mock.calls[2][1]?.body).toBe(
+    vi.mocked(apiEnvelope).mock.calls[1][1]?.body,
+  );
+});
+
+it.each([
+  "before reopening",
+  "during the read",
+  "after the read",
+  "during the read with a failed refresh",
+  "during the read before leaving",
+])("uses a fresh note when the previous save finishes %s", async (timing) => {
+  const row = storeOrderFixture({ allowed_actions: ["edit_note"], admin_note: "Old" });
+  const updated = { ...row, admin_note: "Saved", updated_at: "2026-11-02T00:00:00Z" };
+  const page = { data: [row], meta: { page: 1, page_size: 20, total: 1 } };
+  const pending = deferred<void>();
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce(page)
+    .mockImplementationOnce(async (_, init) => {
+      await pending.promise;
+      const { idempotency_key } = JSON.parse(String(init?.body));
+      return {
+        data: updated,
+        meta: { action_receipt: { order_id: row.id, action: "edit_note", idempotency_key } },
+      };
+    })
+    .mockResolvedValue(page);
+  const stale = deferred<typeof row>();
+  vi.mocked(api).mockResolvedValueOnce(row);
+  if (timing !== "before reopening") vi.mocked(api).mockReturnValueOnce(stale.promise);
+  const fails = timing === "during the read with a failed refresh";
+  const leaves = timing === "during the read before leaving";
+  if (fails) vi.mocked(api).mockRejectedValueOnce(new Error("network_error"));
+  vi.mocked(api).mockResolvedValue(updated);
+  const { rerender } = view("en");
+  const first = await openNote();
+  fireEvent.change(first.getByRole("textbox"), { target: { value: "Saved" } });
+  fireEvent.click(first.getByRole("button", { name: "Save note" }));
+  rerender(scene("en", false));
+  if (timing === "before reopening") await act(async () => pending.resolve());
+  rerender(scene("en"));
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Internal note" }));
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+  if (timing.startsWith("during")) {
+    await act(async () => pending.resolve());
+    if (leaves) rerender(scene("en", false));
+    await act(async () => stale.resolve(row));
+    if (fails || leaves) {
+      expect(api).toHaveBeenCalledTimes(leaves ? 2 : 3);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      if (leaves) rerender(scene("en"));
+      await openNote();
+    }
+  } else if (timing === "after the read") {
+    await act(async () => stale.resolve(row));
+    const waiting = within(await screen.findByRole("dialog"));
+    expect(waiting.getByRole("textbox")).toBeDisabled();
+    await act(async () => pending.resolve());
+    const reload = await waiting.findByRole("button", { name: "Load latest state" });
+    expect(waiting.getByRole("textbox")).toBeDisabled();
+    fireEvent.click(reload);
+  }
+  const input = await screen.findByDisplayValue("Saved");
+  await waitFor(() => expect(input).toBeEnabled());
+  expect(api).toHaveBeenCalledTimes(timing === "before reopening" ? 2 : fails ? 4 : 3);
+  expect(
+    vi.mocked(apiEnvelope).mock.calls.filter(([, init]) => init?.method === "POST"),
+  ).toHaveLength(1);
+});
+
+it.each(["delete", "note"])(
+  "uses fresh permissions for %s after a previous delete recovery read",
+  async (kind) => {
+    document.body.dataset.adminSession = "list-delete-test";
+    const order = adminDeliveredStoreOrderFixture({
+      allowed_actions: ["delete", "edit_note"],
+      admin_note: "Old",
+    });
+    const page = { data: [order], meta: { page: 1, page_size: 20, total: 1 } };
+    const fresh = { ...order, allowed_actions: ["edit_note"], admin_note: "Latest" };
+    const recovery = deferred<typeof order>();
+    vi.mocked(apiEnvelope)
+      .mockResolvedValueOnce(page)
+      .mockRejectedValueOnce(new Error("network_error"))
+      .mockResolvedValueOnce(page)
+      .mockResolvedValue({ ...page, data: [fresh] });
+    vi.mocked(api)
+      .mockResolvedValueOnce(order)
+      .mockReturnValueOnce(recovery.promise)
+      .mockResolvedValueOnce(fresh);
+    const { rerender } = view("en");
+    async function openDeleteMenuItem() {
+      fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Delete order" }));
+    }
+    await openDeleteMenuItem();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete order" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    rerender(scene("en", false));
+    await act(async () => recovery.resolve(order));
+    rerender(scene("en"));
+    if (kind === "note") {
+      const modal = await openNote();
+      await waitFor(() => expect(modal.getByRole("textbox")).toBeEnabled());
+      expect(modal.getByRole("textbox")).toHaveValue("Latest");
+      expect(readStoreOrderDeleteRecovery(order.id)).toBeNull();
+    } else {
+      await openDeleteMenuItem();
+      await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(4));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    expect(
+      vi.mocked(apiEnvelope).mock.calls.filter(([url]) => url.endsWith("/delete")),
+    ).toHaveLength(1);
+  },
+);
+
+it("lets a newly authorized list detail reopen the note after a denied save", async () => {
+  const row = storeOrderFixture({ allowed_actions: ["edit_note"] });
+  const page = { data: [row], meta: { page: 1, page_size: 20, total: 1 } };
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(Object.assign(new Error("forbidden"), { status: 403 }))
+    .mockResolvedValue(page);
+  vi.mocked(api)
+    .mockResolvedValueOnce({ ...row, admin_note: "Old" })
+    .mockResolvedValue({ ...row, admin_note: "Latest" });
+  const { rerender } = view("en");
+  const first = await openNote();
+  fireEvent.change(first.getByRole("textbox"), { target: { value: "Unsaved" } });
+  fireEvent.click(first.getByRole("button", { name: "Save note" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  rerender(scene("en", false));
+  rerender(scene("en"));
+  const next = await openNote();
+  await waitFor(() => expect(next.getByRole("textbox")).toBeEnabled());
+  expect(next.getByRole("textbox")).toHaveValue("Latest");
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("blocks list deletion after access was denied on a retry with unknown outcome", async () => {
+  document.body.dataset.adminSession = "list-retry";
+  const row = adminDeliveredStoreOrderFixture({
+    admin_note: "Old",
+    allowed_actions: ["edit_note", "delete"],
+  });
+  const page = { data: [row], meta: { page: 1, page_size: 20, total: 1 } };
+  vi.mocked(apiEnvelope)
+    .mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(new Error("network_error"))
+    .mockRejectedValueOnce(Object.assign(new Error("forbidden"), { status: 403 }))
+    .mockResolvedValue(page);
+  vi.mocked(api).mockResolvedValue(row);
+  const { rerender } = view("en");
+  const first = await openNote();
+  fireEvent.change(first.getByRole("textbox"), { target: { value: "new" } });
+  fireEvent.click(first.getByRole("button", { name: "Save note" }));
+  fireEvent.click(await first.findByRole("button", { name: /Retry previous/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  rerender(scene("en", false));
+  rerender(scene("en"));
+  const next = await openNote();
+  expect(next.getByRole("textbox")).toBeDisabled();
+  expect(next.getByRole("alert")).toHaveTextContent("locked for this session");
+  fireEvent.click(next.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete order" }));
+  await screen.findByText(/locked for this session/);
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(vi.mocked(apiEnvelope).mock.calls.some(([url]) => url.endsWith("/delete"))).toBe(false);
+});
+
+it("allows notes when a fresh paid order can no longer retry a saved deletion", async () => {
+  document.body.dataset.adminSession = "list-paid";
+  const row = adminDeliveredStoreOrderFixture({
+    admin_note: "Latest",
+    allowed_actions: ["edit_note"],
+    status: "completed",
+    payment_status: "received",
+    payment_received_at: "2026-11-01T10:00:00Z",
+    payment_method: "cash",
+  });
+  expect(
+    writeStoreOrderDeleteRecovery(row.id, {
+      key: "00000000-0000-4000-8000-000000000201",
+      code: row.reference_code,
+      farmIds: [],
+    }),
+  ).toBe(true);
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [row],
+    meta: { page: 1, page_size: 20, total: 1 },
+  });
+  vi.mocked(api).mockResolvedValue(row);
+  view("en");
+  const modal = await openNote();
+  await waitFor(() => expect(modal.getByRole("textbox")).toBeEnabled());
+  expect(readStoreOrderDeleteRecovery(row.id)).toBeNull();
+});
+
+it.each(["My draft", ""])(
+  "retains the submitted note %j on conflict after a reopened retry",
+  async (draft) => {
+    const row = storeOrderFixture({ allowed_actions: ["edit_note"], admin_note: "Old" });
+    vi.mocked(apiEnvelope)
+      .mockResolvedValueOnce({ data: [row], meta: { page: 1, page_size: 20, total: 1 } })
+      .mockRejectedValueOnce(new Error("network_error"))
+      .mockRejectedValueOnce(
+        Object.assign(new Error("store_order_state_conflict"), { status: 409 }),
+      );
+    vi.mocked(api)
+      .mockResolvedValueOnce(row)
+      .mockResolvedValue({ ...row, admin_note: "Latest", updated_at: "2026-11-02T00:00:00Z" });
+    view("en");
+    const first = await openNote();
+    fireEvent.change(first.getByRole("textbox"), { target: { value: draft } });
+    fireEvent.click(first.getByRole("button", { name: "Save note" }));
+    await first.findByRole("alert");
+    fireEvent.click(first.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const next = await openNote();
+    fireEvent.click(next.getByRole("button", { name: /Retry previous/ }));
+    await next.findByRole("button", { name: "Load latest state" });
+    expect(next.getByRole("textbox")).toHaveValue(draft);
+    expect(next.getByRole("textbox")).toHaveAttribute("readonly");
+    expect(next.getByRole("button", { name: "Save note" })).toBeDisabled();
+  },
+);

@@ -87,16 +87,10 @@ export function StoreOrderInvoiceDialog({
 }
 
 export function StoreOrderPrintButton({
-  loading,
   disabled,
-  describedBy,
-  variant = "default",
   onClick,
 }: {
-  loading: boolean;
   disabled?: boolean;
-  describedBy?: string;
-  variant?: "default" | "subtle";
   onClick: (opener: HTMLButtonElement) => void;
 }) {
   const { locale } = useAdminI18n();
@@ -104,12 +98,9 @@ export function StoreOrderPrintButton({
   return (
     <Tooltip label={printInvoice}>
       <ActionIcon
-        variant={variant}
+        variant="default"
         type="button"
         aria-label={printInvoice}
-        aria-describedby={describedBy}
-        aria-busy={loading}
-        loading={loading}
         disabled={disabled}
         onClick={(event) => onClick(event.currentTarget)}
       >

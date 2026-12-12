@@ -228,3 +228,129 @@ it("cancels unprepared goods with only a cancellation reason", async () => {
     reason: "Không có hàng",
   });
 });
+
+it("edits an internal note on a customer order using the version opened", async () => {
+  const item = row({ admin_note: "Cũ", allowed_actions: ["edit_note"] });
+  vi.mocked(api)
+    .mockResolvedValueOnce(item)
+    .mockResolvedValueOnce({ ...item, admin_note: "Giao chiều" });
+  render(tree(item.id));
+  expect(await screen.findByText("Cũ")).toBeVisible();
+  const icon = screen.getByRole("button", { name: "Ghi chú nội bộ" });
+  expect(icon).toHaveTextContent(/^$/);
+  expect(icon.querySelector("svg")).toBeTruthy();
+  const modal = await dialog("Ghi chú nội bộ");
+  const input = within(modal).getByRole("textbox");
+  expect(input).toHaveValue("Cũ");
+  fireEvent.change(input, { target: { value: "  Giao chiều " } });
+  fireEvent.click(within(modal).getByRole("button", { name: "Lưu ghi chú" }));
+  await screen.findByText("Giao chiều");
+  const [path, init] = vi.mocked(api).mock.calls[1];
+  expect(path).toBe(`admin/store-orders/${item.id}/edit-note`);
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    admin_note: "Giao chiều",
+    expected_updated_at: item.updated_at,
+  });
+});
+
+it("clears the internal note on a cancelled order without sending a payment note", async () => {
+  const item = row({
+    status: "cancelled",
+    cancellation_reason: "buyer_cancelled",
+    admin_note: "Cần gọi lại",
+    allowed_actions: ["edit_note"],
+  });
+  vi.mocked(api)
+    .mockResolvedValueOnce(item)
+    .mockResolvedValueOnce({ ...item, admin_note: "" });
+  render(tree(item.id));
+  const modal = await dialog("Ghi chú nội bộ");
+  const save = within(modal).getByRole("button", { name: "Lưu ghi chú" });
+  expect(save).toBeDisabled();
+  fireEvent.change(within(modal).getByRole("textbox"), { target: { value: "" } });
+  fireEvent.click(save);
+  expect(await screen.findByText("Chưa có ghi chú")).toBeVisible();
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toEqual({
+    idempotency_key: expect.any(String),
+    admin_note: "",
+    expected_updated_at: item.updated_at,
+  });
+});
+
+it("places the caret at the end on each open and respects subsequent cursor moves", async () => {
+  const note = "Gọi trước\nGiao chiều 🌿";
+  const item = row({ admin_note: note, allowed_actions: ["edit_note"] });
+  vi.mocked(api).mockResolvedValue(item);
+  render(tree(item.id));
+  for (let i = 0; i < 2; i++) {
+    const modal = await dialog("Ghi chú nội bộ");
+    const input = within(modal).getByRole<HTMLTextAreaElement>("textbox");
+    await waitFor(() => expect(input).toHaveFocus());
+    expect([input.selectionStart, input.selectionEnd]).toEqual([note.length, note.length]);
+    input.setSelectionRange(2, 2);
+    input.blur();
+    input.focus();
+    expect(input.selectionStart).toBe(2);
+    fireEvent.click(within(modal).getByRole("button", { name: "Đóng" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+});
+
+async function rejectNoteSave(status: 403 | 409) {
+  const order = row({ admin_note: "Ghi chú cũ", allowed_actions: ["edit_note", "confirm"] });
+  const fresh = {
+    ...order,
+    admin_note: "Ghi chú mới",
+    updated_at: "2026-11-01T08:00:00Z",
+    allowed_actions: ["edit_note"],
+  };
+  const code = status === 403 ? "forbidden" : "store_order_state_conflict";
+  vi.mocked(api)
+    .mockResolvedValueOnce(order)
+    .mockRejectedValueOnce(Object.assign(new Error(code), { status }))
+    .mockResolvedValue(fresh);
+  render(tree(order.id));
+  const modal = within(await dialog("Ghi chú nội bộ"));
+  fireEvent.change(modal.getByRole("textbox"), { target: { value: "Bản nháp" } });
+  fireEvent.click(modal.getByRole("button", { name: "Lưu ghi chú" }));
+  await screen.findByRole("alert");
+  return modal;
+}
+
+it("restores only newly verified actions after a denied note save", async () => {
+  await rejectNoteSave(403);
+  expect(screen.queryByText("Ghi chú cũ")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ghi chú nội bộ" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+  await screen.findByText("Ghi chú mới");
+  expect(screen.queryByRole("button", { name: "Xác nhận đơn" })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ghi chú nội bộ" })).toBeEnabled());
+  const modal = within(await dialog("Ghi chú nội bộ"));
+  expect(modal.getByRole("textbox")).toHaveValue("Ghi chú mới");
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
+it("keeps the detail locked after dismissing a note conflict until a fresh read succeeds", async () => {
+  const modal = await rejectNoteSave(409);
+  expect(modal.getByRole("button", { name: "Lưu ghi chú" })).toBeDisabled();
+  fireEvent.click(modal.getByRole("button", { name: "Đóng" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Xác nhận đơn" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Ghi chú nội bộ" })).toBeDisabled();
+  vi.mocked(api).mockRejectedValueOnce(new Error("network_error"));
+  fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+  expect(screen.getByRole("button", { name: "Xác nhận đơn" })).toBeDisabled();
+  fireEvent.click(await screen.findByRole("button", { name: "Thử lại" }));
+  await screen.findByText("Ghi chú mới");
+  expect(screen.getByRole("button", { name: "Ghi chú nội bộ" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Xác nhận đơn" })).toBeNull();
+});
+
+it("can reload directly from the note conflict dialog", async () => {
+  const modal = await rejectNoteSave(409);
+  fireEvent.click(modal.getByRole("button", { name: "Tải trạng thái mới" }));
+  await screen.findByText("Ghi chú mới");
+  expect(screen.getByRole("button", { name: "Ghi chú nội bộ" })).toBeEnabled();
+  expect(api).toHaveBeenCalledTimes(3);
+});

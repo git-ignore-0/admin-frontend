@@ -1062,6 +1062,7 @@ export type StoreOrderAction =
   | "deliver"
   | "record_payment"
   | "cancel"
+  | "edit_note"
   | "change_delivery_date";
 
 export type MediaAsset = {

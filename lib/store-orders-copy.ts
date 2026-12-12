@@ -7,6 +7,8 @@ import type {
   StorePaymentStatus,
 } from "@/lib/types";
 
+type WorkflowAction = Exclude<StoreOrderAction, "edit_note">;
+
 const copy = {
   vi: {
     title: "Đơn hàng Store",
@@ -39,6 +41,8 @@ const copy = {
     paymentMethodBankTransfer: "Chuyển khoản",
     paymentMethodCash: "Tiền mặt",
     adminNote: "Ghi chú nội bộ",
+    emptyAdminNote: "Chưa có ghi chú",
+    saveNote: "Lưu ghi chú",
     source: "Nguồn đơn",
     sources: {
       customer: "Đơn khách",
@@ -126,7 +130,7 @@ const copy = {
       record_payment: "Ghi nhận thanh toán",
       cancel: "Hủy đơn",
       change_delivery_date: "Đổi ngày giao",
-    } satisfies Record<StoreOrderAction, string>,
+    } satisfies Record<WorkflowAction, string>,
     actionTitles: {
       confirm: "Xác nhận đơn hàng",
       prepare: "Chốt số lượng và nguồn hàng",
@@ -135,7 +139,7 @@ const copy = {
       record_payment: "Ghi nhận đã nhận đủ tiền",
       cancel: "Hủy đơn hàng",
       change_delivery_date: "Đổi ngày giao",
-    } satisfies Record<StoreOrderAction, string>,
+    } satisfies Record<WorkflowAction, string>,
     cancelRestocks: "Hàng đã xuất kho sẽ tự hoàn về đúng lô cũ.",
     cancelReason: "Lý do hủy",
     refundConfirm:
@@ -167,6 +171,8 @@ const copy = {
     actionTextInvalid: "Nội dung chứa ký tự không hợp lệ.",
     deliveredConfirm: "Tôi xác nhận khách đã nhận hàng.",
     mutationSuccess: "Đã cập nhật đơn hàng.",
+    mutationRetired:
+      "Chưa xác định được kết quả yêu cầu trước. Các thao tác cập nhật đơn đã bị khóa trong phiên này.",
     mutationUncertain:
       "Chưa xác định được kết quả. Nếu thử lại, hệ thống sẽ gửi lại đúng yêu cầu trước.",
     prepareUncertain:
@@ -239,6 +245,8 @@ const copy = {
     paymentMethodBankTransfer: "Bank transfer",
     paymentMethodCash: "Cash",
     adminNote: "Internal note",
+    emptyAdminNote: "No notes yet",
+    saveNote: "Save note",
     source: "Order source",
     sources: {
       customer: "Customer order",
@@ -326,7 +334,7 @@ const copy = {
       record_payment: "Record payment",
       cancel: "Cancel order",
       change_delivery_date: "Change delivery date",
-    } satisfies Record<StoreOrderAction, string>,
+    } satisfies Record<WorkflowAction, string>,
     actionTitles: {
       confirm: "Confirm the order",
       prepare: "Finalize quantities and sources",
@@ -335,7 +343,7 @@ const copy = {
       record_payment: "Record that the full payment was received",
       cancel: "Cancel order",
       change_delivery_date: "Change the delivery date",
-    } satisfies Record<StoreOrderAction, string>,
+    } satisfies Record<WorkflowAction, string>,
     cancelRestocks: "Stock already taken out returns to its original batches.",
     cancelReason: "Cancellation reason",
     refundConfirm:
@@ -369,6 +377,8 @@ const copy = {
     actionTextInvalid: "The text contains an unsupported character.",
     deliveredConfirm: "I confirm the customer received the order.",
     mutationSuccess: "Order updated.",
+    mutationRetired:
+      "The previous request is unconfirmed. Changes to this order are locked for this session.",
     mutationUncertain: "The result is unconfirmed. Retrying will send the same request.",
     prepareUncertain:
       "The result of finalizing quantities is unconfirmed. Retrying will send the same request.",
@@ -426,11 +436,11 @@ export function storeOrderStatusLabel(status: StoreOrderStatus, locale: AdminLoc
   return storeOrdersCopy(locale).statuses[status];
 }
 
-export function storeOrderActionLabel(action: StoreOrderAction, locale: AdminLocale) {
+export function storeOrderActionLabel(action: WorkflowAction, locale: AdminLocale) {
   return storeOrdersCopy(locale).actionLabels[action];
 }
 
-export function storeOrderActionTitle(action: StoreOrderAction, locale: AdminLocale) {
+export function storeOrderActionTitle(action: WorkflowAction, locale: AdminLocale) {
   return storeOrdersCopy(locale).actionTitles[action];
 }
 

@@ -112,15 +112,9 @@ export function useStoreOrderShare(publicOrigin: string | null, scopeKey: string
 
 export function StoreOrderShareButton({
   loading,
-  disabled,
-  describedBy,
-  variant = "default",
   onClick,
 }: {
   loading: boolean;
-  disabled?: boolean;
-  describedBy?: string;
-  variant?: "default" | "subtle";
   onClick: () => void;
 }) {
   const { locale } = useAdminI18n();
@@ -128,13 +122,11 @@ export function StoreOrderShareButton({
   return (
     <Tooltip label={share}>
       <ActionIcon
-        variant={variant}
+        variant="default"
         type="button"
         aria-label={share}
-        aria-describedby={describedBy}
         aria-busy={loading}
         loading={loading}
-        disabled={disabled}
         onClick={onClick}
       >
         <IconShare size={17} aria-hidden />

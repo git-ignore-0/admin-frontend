@@ -389,6 +389,8 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     (order.buyer_user_id != null && !isUuid(order.buyer_user_id)) ||
     (order.locale !== "vi" && order.locale !== "en") ||
     !isTimestamp(order.server_time) ||
+    (order.allowed_actions.includes("edit_note") &&
+      (typeof order.admin_note !== "string" || !isTimestamp(order.updated_at))) ||
     !stringFields(order.shipping_address, ["province_code", "ward_code", "address"]) ||
     ![
       order.subtotal_vnd,
@@ -564,6 +566,7 @@ const storeOrderActionPaths: Record<StoreOrderAction, string> = {
   record_payment: "record-payment",
   cancel: "cancel",
   change_delivery_date: "delivery-date",
+  edit_note: "edit-note",
 };
 
 /** Every Admin action of the lifecycle, in the order the buttons appear. */
@@ -631,6 +634,9 @@ export function reflectsStoreOrderAction(
       return isTimestamp(order.payment_received_at);
     case "cancel":
       return isTimestamp(order.cancelled_at);
+    case "edit_note":
+      // The matching receipt proves the save. A later edit may already have replaced it.
+      return typeof order.admin_note === "string";
     case "change_delivery_date":
       return order.delivery_date === deliveryDate;
   }

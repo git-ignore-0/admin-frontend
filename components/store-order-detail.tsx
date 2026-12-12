@@ -18,7 +18,7 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { IconCopy, IconRefresh } from "@tabler/icons-react";
+import { IconCopy, IconNotes, IconRefresh } from "@tabler/icons-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -50,13 +50,9 @@ import {
   formatAdminDateTime,
   isoDateToAdminInput,
 } from "@/lib/admin-date";
-import { useAdminMutationIntent } from "@/lib/admin-mutation-intent";
+import { useStoreOrderMutation } from "@/lib/use-store-order-mutation";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
-import {
-  isProtectedDataError,
-  isUncertainMutationError,
-  requestErrorMessage,
-} from "@/lib/client-error";
+import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import {
   duplicateStoreOrderHref,
@@ -69,14 +65,12 @@ import {
   inspectStorePrepareDraft,
   isStoreOrderDetailLocation,
   isStoreOrderMissing,
-  mutateStoreOrder,
   previewStorePreparedTotals,
   readStoreOrderListContext,
   reconcileStorePrepareDraft,
   reflectsStoreOrderAction,
   storeOrderListHref,
   storePaymentMethods,
-  type StoreOrderConfirmation,
   type StorePrepareDraft,
   canPrintStoreOrder,
 } from "@/lib/store-orders";
@@ -88,53 +82,16 @@ import {
   storeOrdersCopy,
   storePaymentMethodLabel,
 } from "@/lib/store-orders-copy";
-import type {
-  StoreOrder,
-  StoreOrderAction,
-  StorePaymentMethod,
-  StorePrepareLine,
-} from "@/lib/types";
+import type { StoreOrder, StoreOrderAction, StorePaymentMethod } from "@/lib/types";
+import { StoreOrderNoteDialog } from "@/components/store-order-note-dialog";
+import {
+  actionTextError,
+  trimActionText,
+  STORE_REASON_MAX_LENGTH,
+  STORE_NOTE_MAX_LENGTH,
+  type StoreOrderActionPayload,
+} from "@/lib/store-order-action";
 import styles from "./store-order-detail.module.css";
-
-type StoreOrderActionPayload = {
-  reason?: string;
-  note?: string;
-  payment_method?: StorePaymentMethod;
-  refund_confirmed?: boolean;
-  lines?: StorePrepareLine[];
-  delivery_date?: string;
-};
-
-type StoreOrderIntent = {
-  orderId: string;
-  action: StoreOrderAction;
-  payload: StoreOrderActionPayload & { idempotency_key: string };
-  confirmation: StoreOrderConfirmation;
-};
-
-const STORE_REASON_MAX_LENGTH = 1000;
-const STORE_NOTE_MAX_LENGTH = 2000;
-
-function trimActionText(value: string) {
-  // Keep the existing UI trim and account for whitespace stripped by DRF.
-  return value
-    .trim()
-    .replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, "");
-}
-
-function actionTextError(
-  value: string,
-  max: number,
-  copy: ReturnType<typeof storeOrdersCopy>,
-  requiredMessage?: string,
-) {
-  const text = trimActionText(value);
-  if (text.includes("\0") || /\p{Cs}/u.test(text)) return copy.actionTextInvalid;
-  if (!text) return requiredMessage;
-  if (Array.from(text).length > max) {
-    return copy.actionTextTooLong.replace("{max}", String(max));
-  }
-}
 
 export function StoreOrderDetail({
   orderId,
@@ -180,11 +137,10 @@ function StoreOrderDetailContent({
   latestCopy.current = { t, c, locale };
   const mounted = useRef(false);
   const isMounted = useCallback(() => mounted.current && isSessionCurrent(), [isSessionCurrent]);
-  const { intent: savedIntent, controls } = useAdminMutationIntent<
-    StoreOrderIntent,
-    StoreOrderConfirmation
-  >("store-order", orderId);
-  const deletion = useStoreOrderDeleteIntent(orderId);
+  const mutation = useStoreOrderMutation(orderId);
+  const { intent: savedIntent, controls } = mutation;
+  const [order, setOrder] = useState<StoreOrder | null>(null);
+  const deletion = useStoreOrderDeleteIntent(orderId, order);
   const {
     controls: deleteControls,
     clear: clearDeleteIntent,
@@ -197,7 +153,6 @@ function StoreOrderDetailContent({
   const prepareInFlight =
     (savedIntent?.phase === "pending" || savedIntent?.phase === "unknown") &&
     savedIntent.payload.action === "prepare";
-  const [order, setOrder] = useState<StoreOrder | null>(null);
   const deleteLocked = Boolean(order?.source === "admin" && deletion.locked);
   const orderLabel = order?.reference_code ?? t.breadcrumb.orderDetails;
   const breadcrumbs = useMemo(() => {
@@ -448,10 +403,10 @@ function StoreOrderDetailContent({
 
   const currentOrder = order;
   const actions = getStoreOrderActions(currentOrder);
-  const visibleActions = [...actions];
+  const visibleActions = actions.filter((item) => item !== "edit_note");
   // An unresolved request may be replayed, but is not a new permission on this snapshot.
   const recoveryAction =
-    pendingIntent && !visibleActions.includes(pendingIntent.action) ? pendingIntent.action : null;
+    pendingIntent && !actions.includes(pendingIntent.action) ? pendingIntent.action : null;
   const replaying = pendingIntent?.orderId === orderId && pendingIntent.action === action;
   const recoveryDialog =
     action !== null && (recoveryAction === action || (action === "prepare" && replaying));
@@ -596,74 +551,44 @@ function StoreOrderDetailContent({
       },
       confirmation: { action, deliveryDate: payload.delivery_date },
     };
-    const attempt = controls.begin(intent);
-    if (!attempt) return;
-    discardPendingReads();
-    submitting.current = true;
-    setActionError("");
-    setActionConflict(false);
     try {
-      const sent = attempt.payload;
-      const updated = await mutateStoreOrder(sent.orderId, sent.action, sent.payload, {
-        shouldRedirectToLogin: isMounted,
+      const result = await mutation.submit(intent, isMounted, () => {
+        discardPendingReads();
+        submitting.current = true;
+        setActionError("");
+        setActionConflict(false);
       });
-      const usable = updated && reflectsStoreOrderAction(updated, sent.confirmation);
-      if (
-        !isSessionCurrent() ||
-        !controls.settle(
-          attempt,
-          usable && isMounted()
-            ? null
-            : {
-                phase: "confirmed",
-                receipt: sent.confirmation,
-              },
-        ) ||
-        !isMounted()
-      )
-        return;
+      if (!result || !isMounted()) return;
       discardPendingReads();
-      idempotencyKeys.current.clear(action);
-      setAction(null);
-      setError("");
-      if (updated && usable) {
-        applyOrder(updated);
-        setReloadConflictGate(false);
-        toast(latestCopy.current.c.mutationSuccess);
-      }
-    } catch (caught) {
-      const { message, status } = (caught ?? {}) as { message?: string; status?: number };
-      const denied =
-        (message !== "csrf_rejected" && isProtectedDataError(caught)) || status === 404;
-      const unknownResult =
-        !denied && (isUncertainMutationError(caught) || (replaying && message === "csrf_rejected"));
-      if (
-        !isSessionCurrent() ||
-        !controls.settle(
-          attempt,
-          denied ? { phase: "retired" } : unknownResult ? { ...attempt, phase: "unknown" } : null,
-        ) ||
-        !isMounted()
-      )
+      if (result.kind === "saved") {
+        idempotencyKeys.current.clear(action);
+        setAction(null);
+        setError("");
+        if (result.order) {
+          applyOrder(result.order);
+          setReloadConflictGate(false);
+          toast(latestCopy.current.c.mutationSuccess);
+        }
         return;
-      if (denied) {
+      }
+      const { error: caught, kind } = result;
+      if (kind === "access" || kind === "missing") {
         retireOrder(true);
         setError(requestErrorMessage(caught, latestCopy.current.t));
         return;
       }
-      discardPendingReads();
-      if (!unknownResult && status === 409) {
+      if (kind === "conflict") {
         setReloadConflictGate(true);
         setActionConflict(true);
-        setActionError(storeOrderConflictMessage(message, latestCopy.current.locale));
+        setActionError(storeOrderConflictMessage(caught.message, latestCopy.current.locale));
       } else {
         const { t: dictionary, c: copy } = latestCopy.current;
         const feedback =
-          status === 408
+          caught.status === 408
             ? dictionary.common.requestTimeout
             : requestErrorMessage(caught, dictionary);
         const uncertain = action === "prepare" ? copy.prepareUncertain : copy.mutationUncertain;
-        setActionError(unknownResult ? `${feedback} ${uncertain}` : feedback);
+        setActionError(kind === "unknown" ? `${feedback} ${uncertain}` : feedback);
       }
     } finally {
       submitting.current = false;
@@ -681,7 +606,7 @@ function StoreOrderDetailContent({
   const feedback = confirmedAction
     ? c.mutationConfirmedReload
     : intentRetired
-      ? c.mutationUncertain
+      ? c.mutationRetired
       : error
         ? `${error} ${c.staleSnapshot}`
         : c.conflictReloadRequired;
@@ -733,8 +658,24 @@ function StoreOrderDetailContent({
               <IconCopy size={17} aria-hidden />
             </ActionIcon>
           </Tooltip>
+          {actions.includes("edit_note") && (
+            <Tooltip label={c.adminNote}>
+              <ActionIcon
+                variant="default"
+                type="button"
+                aria-label={c.adminNote}
+                disabled={
+                  actionLocked ||
+                  deleteLocked ||
+                  (pendingIntent !== null && pendingIntent.action !== "edit_note")
+                }
+                onClick={() => openAction("edit_note")}
+              >
+                <IconNotes size={17} aria-hidden />
+              </ActionIcon>
+            </Tooltip>
+          )}
           <StoreOrderPrintButton
-            loading={false}
             disabled={actionBusy || !canPrintStoreOrder(order)}
             onClick={setInvoiceOpener}
           />
@@ -753,7 +694,8 @@ function StoreOrderDetailContent({
           />
           <StoreOrderDelete
             order={currentOrder}
-            disabled={actionLocked || pendingIntent !== null}
+            disabled={actionLocked}
+            mutation={mutation}
             deletion={deletion}
           />
           {recoveryAction && (
@@ -884,7 +826,29 @@ function StoreOrderDetailContent({
         </Grid.Col>
       </Grid>
 
-      {action ? (
+      {action === "edit_note" ? (
+        <StoreOrderNoteDialog
+          order={order}
+          mutation={mutation}
+          deletion={deletion}
+          disabled={loading || Boolean(error) || reloadRequired}
+          returnFocusRef={refreshControl}
+          isCurrentLocation={isMounted}
+          onClose={() => setAction(null)}
+          onConflict={() => setReloadConflictGate(true)}
+          onReload={() => void reloadConflict()}
+          onSaved={(updated) => {
+            discardPendingReads();
+            setAction(null);
+            if (updated) applyOrder(updated);
+            else void load();
+          }}
+          onUnavailable={(_, message) => {
+            retireOrder(true);
+            setError(message);
+          }}
+        />
+      ) : action ? (
         <ConfirmationDialog
           busy={actionBusy}
           busyLabel={c.saving}

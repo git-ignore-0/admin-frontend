@@ -203,9 +203,6 @@ function StoreRecipientSummary({ order }: { order: StoreOrder }) {
           {storePaymentMethodLabel(order.payment_method, locale)}
         </RecordDetailField>
       )}
-      {order.admin_note && (
-        <RecordDetailField label={c.adminNote}>{order.admin_note}</RecordDetailField>
-      )}
     </RecordDetailFields>
   );
 }
@@ -231,6 +228,20 @@ export function StoreOrderSummary({ order }: { order: StoreOrder }) {
           </Title>
           <StoreRecipientSummary order={order} />
         </Stack>
+        {(order.admin_note || order.allowed_actions.includes("edit_note")) && (
+          <Paper withBorder p="sm">
+            <Text size="sm" fw={600} mb={4}>
+              {c.adminNote}
+            </Text>
+            <Text
+              size="sm"
+              c={order.admin_note ? undefined : "dimmed"}
+              style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+            >
+              {order.admin_note || c.emptyAdminNote}
+            </Text>
+          </Paper>
+        )}
       </Stack>
     </Paper>
   );
