@@ -234,11 +234,23 @@ function hasOrderDiscount(order: StoreOrder) {
   );
 }
 
+function isOptionalInvoiceTranslation(value: unknown) {
+  return (
+    value === undefined ||
+    (isApiObject(value) &&
+      Object.entries(value).every(
+        ([locale, text]) => (locale === "vi" || locale === "en") && typeof text === "string",
+      ))
+  );
+}
+
 function hasOrderLine(value: unknown): value is StoreOrder["lines"][number] {
   return (
     isApiObject(value) &&
     isUuid(value.id) &&
     isUuid(value.product_id) &&
+    isOptionalInvoiceTranslation(value.names) &&
+    isOptionalInvoiceTranslation(value.unit_labels) &&
     stringFields(value, [
       "sku",
       "name",

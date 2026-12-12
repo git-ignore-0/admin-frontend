@@ -1132,8 +1132,17 @@
     margin: 16mm;
   }
 
-  body:has(> .store-order-invoice-portal) {
+  /* Keep the document on one named page type, including the space after the portal. */
+  html:has(> body > .store-order-invoice-portal) {
     page: store-order-invoice;
+    scrollbar-gutter: auto;
+  }
+
+  /* Outrank the body[data-scroll-locked] rule Mantine injects when the dialog opens. */
+  html > body:has(> .store-order-invoice-portal) {
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   body:has(> .store-order-invoice-portal) > :not(.store-order-invoice-portal) {

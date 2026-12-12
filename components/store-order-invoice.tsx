@@ -1,8 +1,9 @@
 "use client";
 
-import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { formatAdminDate } from "@/lib/admin-date";
+import type { AdminLocale } from "@/lib/admin-i18n";
 import { formatCommerceQuantity, formatCommercePrice } from "@/lib/commerce-quantity";
+import { formatVietnamPhone } from "@/lib/phone-number";
 import {
   storeOrderInvoiceCopy,
   storeOrderInvoiceSeller,
@@ -11,29 +12,27 @@ import {
 import { formatStoreMoney } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
-import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 
 import styles from "./store-order-invoice.module.css";
 
-export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
-  const { locale } = useAdminI18n();
+export function StoreOrderInvoice({
+  order,
+  locale,
+  location,
+}: {
+  order: StoreOrder;
+  locale: AdminLocale;
+  location: string;
+}) {
   const c = storeOrderInvoiceCopy(locale);
   const { quotaUsage, statuses } = storeOrdersCopy(locale);
   const seller = storeOrderInvoiceSeller;
   const recipient = order.shipping_address;
-  const { provinceName, wardName } = useAdministrativeUnitNames(
-    recipient.province_code,
-    recipient.ward_code,
-    locale,
-  );
-  const location = [wardName ?? recipient.ward_code, provinceName ?? recipient.province_code]
-    .filter(Boolean)
-    .join(", ");
   const total = formatStoreMoney(order.total_vnd, locale);
   const money = (value: string) => formatStoreMoney(value, locale);
 
   return (
-    <article className={styles.invoice}>
+    <article className={styles.invoice} lang={locale}>
       <header className={styles.header}>
         <h2 className={styles.title}>{c.title}</h2>
         {/* eslint-disable-next-line @next/next/no-img-element -- print document, fixed small asset */}
@@ -69,20 +68,16 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
           <p>{seller.name}</p>
           {seller.address && <p>{seller.address}</p>}
           {seller.email && <p>{seller.email}</p>}
-          {seller.phone && <p>{seller.phone}</p>}
+          {seller.phone && <p>{formatVietnamPhone(seller.phone)}</p>}
         </section>
         <section className={styles.party}>
           <h3 className={styles.partyTitle}>{c.billTo}</h3>
           <p>{recipient.recipient_name}</p>
-          <p>{recipient.phone_number}</p>
+          <p>{formatVietnamPhone(recipient.phone_number)}</p>
           {recipient.address && <p>{recipient.address}</p>}
           {location && <p className={styles.sub}>{location}</p>}
         </section>
       </div>
-
-      <p className={styles.orderTotal}>
-        {c.orderTotal}: {total}
-      </p>
 
       <table className={styles.table}>
         <thead>
@@ -97,10 +92,10 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
           {order.lines.map((line) => (
             <tr key={line.id}>
               <td>
-                {line.name}
+                {line.names?.[locale] || line.name}
                 {line.sale_mode !== "weight" && (
                   <div className={styles.sub}>
-                    {line.unit_size} {line.unit_label}
+                    {line.unit_size} {line.unit_labels?.[locale] || line.unit_label}
                   </div>
                 )}
                 {line.quota_quantity > 0 && (
@@ -136,7 +131,7 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
           </tr>
           {order.coupon && (
             <tr>
-              <th scope="row">{`${c.discount} (${order.coupon.code})`}</th>
+              <th scope="row">{c.discount}</th>
               <td>−{money(order.discount_amount_vnd)}</td>
             </tr>
           )}

@@ -45,13 +45,7 @@ const plain = (value: string | null | undefined) => (value ?? "").replace(/\s/gu
 const money = (value: string) => plain(formatStoreMoney(value, "vi"));
 
 function invoice(order: StoreOrder, locale: "vi" | "en" = "vi") {
-  return render(
-    <AdminQueryProvider>
-      <AdminI18nProvider initialLocale={locale}>
-        <StoreOrderInvoice order={order} />
-      </AdminI18nProvider>
-    </AdminQueryProvider>,
-  );
+  return render(<StoreOrderInvoice order={order} locale={locale} location="" />);
 }
 
 function dialogView(order = storeOrderFixture(), onClose = vi.fn()) {
@@ -74,7 +68,7 @@ describe("Store order invoice", () => {
     expect(screen.getByRole("contentinfo")).toHaveTextContent(order.reference_code);
     expect(screen.getByText("Natural Farming Vietnam")).toBeVisible();
     expect(screen.getByText("Nguyễn An")).toBeVisible();
-    expect(screen.getByText("+84901234567")).toBeVisible();
+    expect(screen.getByText("0901234567")).toBeVisible();
     expect(screen.getByText("Rau muống")).toBeVisible();
     expect(screen.getByRole("img", { name: "Natural Farming Vietnam" })).toHaveAttribute(
       "src",
@@ -98,12 +92,16 @@ describe("Store order invoice", () => {
     expect(screen.queryByText(/Giảm giá/)).not.toBeInTheDocument();
   });
 
-  it("subtracts the discount between the goods and the total", () => {
-    invoice(storeOrderFixture(discountedOrderFields));
-    const totals = screen.getAllByRole("table")[1];
-    expect(
-      plain(within(totals).getByText("Giảm giá (SALE10)").nextElementSibling?.textContent),
-    ).toBe(`−${money("9000")}`);
+  it.each([
+    ["vi", "Giảm giá"],
+    ["en", "Discount"],
+  ] as const)("shows the discount without the coupon code in %s", (locale, label) => {
+    invoice(storeOrderFixture(discountedOrderFields), locale);
+    expect(screen.getByRole("article")).not.toHaveTextContent("SALE10");
+    const discount = screen.getByRole("rowheader", { name: label });
+    expect(plain(discount.nextElementSibling?.textContent)).toBe(
+      `−${plain(formatStoreMoney("9000", locale))}`,
+    );
   });
 
   it("explains the quantities on a fully quota-paid line", () => {
@@ -163,20 +161,29 @@ describe("Store order invoice", () => {
     expect(screen.queryByRole("img", { name: "Mã QR chuyển khoản" })).not.toBeInTheDocument();
   });
 
-  it("labels the amount on a paid order as the order total", () => {
-    invoice(
-      adminDeliveredStoreOrderFixture({
-        status: "completed",
-        payment_status: "received",
-        payment_method: "cash",
-        payment_received_at: "2026-10-29T10:00:00Z",
-      }),
-    );
+  it.each([
+    ["vi", "Đã thanh toán", "Tổng cộng"],
+    ["en", "Paid", "Total"],
+  ] as const)(
+    "keeps the paid %s total in the summary without a second heading",
+    (locale, paid, total) => {
+      invoice(
+        adminDeliveredStoreOrderFixture({
+          status: "completed",
+          payment_status: "received",
+          payment_method: "cash",
+          payment_received_at: "2026-10-29T10:00:00Z",
+        }),
+        locale,
+      );
 
-    expect(screen.getByText("Đã thanh toán")).toBeVisible();
-    expect(screen.getByText(/Tổng đơn hàng:/)).toBeVisible();
-    expect(screen.queryByText(/Tổng phải trả:/)).not.toBeInTheDocument();
-  });
+      expect(screen.getByText(paid)).toBeVisible();
+      expect(screen.getByRole("rowheader", { name: total })).toBeVisible();
+      expect(
+        screen.queryByText(/Tổng đơn hàng:|Order total:|Tổng phải trả:/),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it.each([
     ["vi", "Trạng thái đơn hàng", "Đã hủy", "Chưa thanh toán"],
@@ -188,7 +195,7 @@ describe("Store order invoice", () => {
     expect(screen.getByText(payment)).toBeVisible();
   });
 
-  it("follows the admin locale, not the order locale", () => {
+  it("uses the selected invoice language independently of the order locale", () => {
     const order = storeOrderFixture({ locale: "en" });
     invoice(order, "vi");
     expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
@@ -199,6 +206,27 @@ describe("Store order invoice", () => {
     expect(screen.getByText("Bill to")).toBeVisible();
   });
 
+  it("keeps the saved name when the requested translation is missing", () => {
+    const order = storeOrderFixture();
+    order.lines[0].names = { vi: "Rau muống" };
+    order.lines[0].unit_labels = {};
+    invoice(order, "en");
+    expect(screen.getByText("0.5 kg")).toBeVisible();
+    expect(screen.getByText("Rau muống")).toBeVisible();
+  });
+
+  it.each(["vi", "en"] as const)(
+    "prints the saved CSA name in %s when its language is unknown",
+    (locale) => {
+      const order = storeOrderFixture({ source: "csa_round" });
+      order.lines[0].names = {};
+      order.lines[0].unit_labels = { vi: "kg", en: "kg" };
+      invoice(order, locale);
+      expect(screen.getByText("Rau muống")).toBeVisible();
+      expect(screen.getByText("0.5 kg")).toBeVisible();
+    },
+  );
+
   it("omits unset seller fields", () => {
     const order = storeOrderFixture();
     invoice(order);
@@ -208,6 +236,39 @@ describe("Store order invoice", () => {
 });
 
 describe("Store order invoice dialog", () => {
+  it("switches the invoice language while keeping the dialog in Vietnamese", async () => {
+    const order = storeOrderFixture();
+    order.lines[0].names = { vi: "Rau muống", en: "Water spinach" };
+    order.lines[0].unit_size = "1";
+    order.lines[0].unit_label = "bó";
+    order.lines[0].unit_labels = { vi: "bó", en: "bunch" };
+    render(dialogView(order));
+    expect(screen.getByRole("radio", { name: "Tiếng Việt" })).toBeChecked();
+    await screen.findByText("Phường Bến Nghé, Thành phố Hồ Chí Minh");
+    vi.mocked(getAdministrativeProvinces).mockResolvedValue([
+      { code: "79", name: "Ho Chi Minh City" },
+    ]);
+    vi.mocked(getAdministrativeWards).mockResolvedValue([{ code: "26734", name: "Ben Nghe Ward" }]);
+
+    fireEvent.click(screen.getByRole("radio", { name: "English" }));
+    expect(screen.getByRole("article")).toHaveAttribute("lang", "en");
+    expect(screen.getByText("Water spinach")).toBeVisible();
+    expect(screen.getByText("1 bunch")).toBeVisible();
+    expect(screen.getByText("0901234567")).toBeVisible();
+    expect(screen.getByRole("article")).not.toHaveTextContent("+84");
+    expect(order.shipping_address.phone_number).toBe("+84901234567");
+    expect(screen.queryByText("Rau muống")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Invoice" })).toBeVisible();
+    expect(await screen.findByText("Ben Nghe Ward, Ho Chi Minh City")).toBeVisible();
+    expect(screen.getByRole("button", { name: "In" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
+    expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+    expect(screen.getByText("Rau muống")).toBeVisible();
+    expect(screen.getByText("1 bó")).toBeVisible();
+    expect(screen.getByText("Phường Bến Nghé, Thành phố Hồ Chí Minh")).toBeVisible();
+  });
+
   it("prints the ward and province names once they are known, not their codes", async () => {
     const print = vi.fn();
     vi.stubGlobal("print", print);
@@ -237,11 +298,16 @@ describe("Store order invoice dialog", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Rau muống")).toBeVisible();
+    const preview = within(dialog).getByRole("article").parentElement;
     const button = within(dialog).getByRole("button", { name: "In" });
+    const actions = button.closest("footer");
+    expect(actions).toBeInTheDocument();
+    expect(within(dialog).queryByText("Đóng")).not.toBeInTheDocument();
+    expect(preview).not.toContainElement(actions);
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     expect(print).toHaveBeenCalledOnce();
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Đóng" })[0]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
 

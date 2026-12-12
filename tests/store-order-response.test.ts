@@ -64,6 +64,15 @@ it("rejects v2 order lines without a sale mode and still recognizes the write re
   await expect(mutateStoreOrder(order.id, "cancel", cancelPayload)).resolves.toBeNull();
 });
 
+it("accepts partial invoice translations on a detail response", async () => {
+  const data = {
+    ...order,
+    lines: [{ ...order.lines[0], names: { vi: "Rau muống" }, unit_labels: {} }],
+  };
+  vi.mocked(api).mockResolvedValueOnce(data);
+  await expect(getStoreOrder(order.id)).resolves.toBe(data);
+});
+
 it("normalizes the requested order UUID and verifies the response against it", async () => {
   vi.mocked(api).mockResolvedValueOnce({ ...order, id: order.id.toUpperCase() });
   expect((await getStoreOrder(order.id.toUpperCase())).id.toLowerCase()).toBe(order.id);
@@ -78,6 +87,11 @@ it.each([
   ["payment state", { payment_status: "invalid" }],
   ["customer address", { shipping_address: { ...order.shipping_address, address: null } }],
   ["line", { lines: [{ ...order.lines[0], quantity: "3" }] }],
+  ["product translation", { lines: [{ ...order.lines[0], names: { vi: {} } }] }],
+  ["unknown invoice locale", { lines: [{ ...order.lines[0], names: { fr: "Tomate" } }] }],
+  ["null invoice names", { lines: [{ ...order.lines[0], names: null }] }],
+  ["unit translation", { lines: [{ ...order.lines[0], unit_labels: { en: 123 } }] }],
+  ["unit label array", { lines: [{ ...order.lines[0], unit_labels: [] }] }],
   ["allocation", { allocations: [{ id: "bad" }] }],
   ["suggestion", { allocation_suggestion: [{ line_id: other, batch_id: other, quantity: 1 }] }],
   ["inventory", { source_inventory: { ...order.source_inventory, candidates: [null] } }],

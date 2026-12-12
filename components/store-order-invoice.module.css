@@ -55,13 +55,8 @@
   overflow-wrap: anywhere;
 }
 
-.orderTotal {
-  margin: 28px 0 20px;
-  font-size: 20px;
-  font-weight: 700;
-}
-
 .table {
+  margin-top: 16px;
   width: 100%;
   border-collapse: collapse;
 }
@@ -144,6 +139,9 @@
   }
 
   .printContent {
+    display: block !important;
+    transform: none !important;
+    transition: none !important;
     max-height: none !important;
     overflow: visible !important;
     box-shadow: none !important;

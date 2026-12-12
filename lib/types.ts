@@ -879,6 +879,8 @@ export type StoreProductSort = (typeof storeProductSorts)[number];
 export type AdminUserSort = (typeof adminUserSorts)[number];
 
 export type StoreOrderLine = {
+  names?: Partial<Record<Locale, string>>;
+  unit_labels?: Partial<Record<Locale, string>>;
   price_basis_quantity?: number;
   sale_mode?: CommerceSaleMode;
   id: string;

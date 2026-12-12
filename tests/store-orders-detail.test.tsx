@@ -198,7 +198,7 @@ describe("Store order detail", () => {
     expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
     expect(print).toHaveBeenCalledOnce();
-    const closeButton = within(dialog).getAllByRole("button", { name: "Close" })[0];
+    const closeButton = within(dialog).getByRole("button", { name: "Close" });
     closeButton.focus();
     fireEvent.click(closeButton);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
