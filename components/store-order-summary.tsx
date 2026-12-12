@@ -1,10 +1,10 @@
-import { commerceLineSubtotalVnd } from "@/lib/commerce-quantity";
 import { Anchor, Box, Divider, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useId, type ReactNode } from "react";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { Status } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
+import { couponOffer } from "@/lib/csa-coupons";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import {
   formatStoreDeliveryDate,
@@ -26,34 +26,25 @@ const paymentStatusColors = {
   refunded: "neutral",
 } satisfies Record<StorePaymentStatus, string>;
 
-function listedSubtotal(order: StoreOrder) {
-  return order.lines
-    .reduce(
-      (total, line) =>
-        total + commerceLineSubtotalVnd(line.sale_mode, line.quantity, BigInt(line.unit_price_vnd)),
-      0n,
-    )
-    .toString();
-}
-
-function quotaCovered(order: StoreOrder) {
-  return order.lines
-    .reduce((total, line) => total + BigInt(line.unit_price_vnd) * BigInt(line.quota_quantity), 0n)
-    .toString();
-}
-
 export function PaymentRow({
   label,
   children,
   emphasis = false,
+  caption,
 }: {
   label: string;
   children: ReactNode;
   emphasis?: boolean;
+  caption?: string;
 }) {
   const weight = emphasis ? 600 : undefined;
   return (
-    <Group justify="space-between" align="center" gap="xs">
+    <Group
+      justify="space-between"
+      align="center"
+      gap="xs"
+      style={caption ? { rowGap: 4 } : undefined}
+    >
       <Text component="dt" size="sm" c={emphasis ? undefined : "dimmed"} fw={weight}>
         {label}
       </Text>
@@ -68,6 +59,18 @@ export function PaymentRow({
       >
         {children}
       </Box>
+      {caption && (
+        <Text
+          component="dd"
+          m={0}
+          w="100%"
+          size="sm"
+          c="dimmed"
+          style={{ overflowWrap: "anywhere" }}
+        >
+          {caption}
+        </Text>
+      )}
     </Group>
   );
 }
@@ -86,7 +89,12 @@ export function StoreOrderPaymentStatus({ status }: { status: StorePaymentStatus
 function StoreOrderTotals({ order }: { order: StoreOrder }) {
   const { locale } = useAdminI18n();
   const c = storeOrdersCopy(locale);
-  const covered = quotaCovered(order);
+  // Core's cash subtotal already includes per-line weight rounding.
+  const covered = order.lines.reduce(
+    (total, line) => total + BigInt(line.unit_price_vnd) * BigInt(line.quota_quantity),
+    0n,
+  );
+  const goods = BigInt(order.subtotal_vnd) + covered;
   const shippingBenefit =
     order.shipping_discount_reason === "csa_companion_delivery" && order.shipping_benefit;
 
@@ -97,16 +105,20 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
           <StoreOrderPaymentStatus status={order.payment_status} />
         </PaymentRow>
         <PaymentRow label={c.listedSubtotal}>
-          {formatStoreMoney(listedSubtotal(order), locale)}
+          {formatStoreMoney(goods.toString(), locale)}
         </PaymentRow>
-        {BigInt(covered) > 0n && (
-          <PaymentRow label={c.quotaCovered}>−{formatStoreMoney(covered, locale)}</PaymentRow>
+        {covered > 0n && (
+          <PaymentRow label={c.quotaCovered}>
+            −{formatStoreMoney(covered.toString(), locale)}
+          </PaymentRow>
         )}
         {order.coupon && (
-          <PaymentRow label={`${c.discount} (${order.coupon.code})`}>
-            {order.ordered_discount_amount_vnd !== order.discount_amount_vnd &&
-              `−${formatStoreMoney(order.ordered_discount_amount_vnd, locale)} → `}
-            −{formatStoreMoney(order.discount_amount_vnd, locale)}
+          <PaymentRow
+            label={`${c.discount} (${couponOffer(order.coupon, locale)})`}
+            caption={`${c.discountCode}: ${order.coupon.code}`}
+          >
+            {BigInt(order.discount_amount_vnd) > 0n && "−"}
+            {formatStoreMoney(order.discount_amount_vnd, locale)}
           </PaymentRow>
         )}
         <PaymentRow label={c.shippingFee}>

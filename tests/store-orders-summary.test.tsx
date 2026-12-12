@@ -421,7 +421,7 @@ describe("Store order summary discount", () => {
   // Intl currency output uses non-breaking spaces; compare with plain spaces.
   const value = () =>
     screen
-      .getByText("Discount (SALE10)", { selector: "dt" })
+      .getByText("Discount (10%)", { selector: "dt" })
       .nextElementSibling?.textContent?.replace(/\s/gu, " ");
   const money = (amount: string) => formatStoreMoney(amount, "en").replace(/\s/gu, " ");
 
@@ -432,10 +432,11 @@ describe("Store order summary discount", () => {
 
   it("shows the code and what it takes off", () => {
     summary(discountedOrderFields);
+    expect(screen.getByText("Code: SALE10")).toBeVisible();
     expect(value()).toBe(`−${money("9000")}`);
   });
 
-  it("shows the ordered discount once preparation changed it", () => {
+  it("shows only the current discount after preparation", () => {
     summary({
       ...discountedOrderFields,
       lines: storeOrderFixture().lines.map((line) => ({
@@ -448,6 +449,21 @@ describe("Store order summary discount", () => {
       discount_amount_vnd: "6000",
       total_vnd: "69000",
     });
-    expect(value()).toBe(`−${money("9000")} → −${money("6000")}`);
+    expect(value()).toBe(`−${money("6000")}`);
+  });
+
+  it("keeps a long fixed voucher code separate from the amount", () => {
+    const code = "A".repeat(64);
+    summary({
+      ...discountedOrderFields,
+      coupon: {
+        ...discountedOrderFields.coupon,
+        code,
+        discount_type: "fixed",
+        discount_value: "9000.00",
+      },
+    });
+    expect(screen.getByText(`Code: ${code}`)).toBeVisible();
+    expect(screen.getByText(`Discount (${money("9000")})`, { selector: "dt" })).toBeVisible();
   });
 });
