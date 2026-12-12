@@ -1,3 +1,4 @@
+import type { AdminCoupon } from "@/lib/csa-coupons";
 import type { CommerceSaleMode } from "@/lib/commerce-quantity";
 export type Locale = "vi" | "en";
 
@@ -964,6 +965,11 @@ export type StoreOrderPaymentQr = {
   };
 };
 
+export type StoreOrderCoupon = Pick<
+  AdminCoupon,
+  "code" | "discount_type" | "discount_value" | "maximum_discount_amount"
+>;
+
 export type StoreOrder = {
   buyer_user_id?: string | null;
   /** Present on Admin-created orders only. */
@@ -998,6 +1004,10 @@ export type StoreOrder = {
   };
   subtotal_vnd: string;
   ordered_subtotal_vnd: string;
+  /** The discount code's terms when the order was placed; null without a code. */
+  coupon: StoreOrderCoupon | null;
+  discount_amount_vnd: string;
+  ordered_discount_amount_vnd: string;
   shipping_fee_vnd: string;
   delivery_date?: string | null;
   shipping_benefit?: {

@@ -111,6 +111,9 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
     shipping_discount_reason: null,
     total_vnd: "105000",
     ordered_total_vnd: "105000",
+    coupon: null,
+    discount_amount_vnd: "0",
+    ordered_discount_amount_vnd: "0",
     server_time: "2026-10-31T10:00:00Z",
     is_overdue: false,
     confirmed_at: null,
@@ -187,3 +190,17 @@ function allowedActions(order: StoreOrder) {
     .map(([action]) => action)
     .concat(order.source === "admin" ? ["delete"] : []);
 }
+
+/** 10% off the fixture's 90.000đ of goods, ordered and not yet changed. */
+export const discountedOrderFields = {
+  coupon: {
+    code: "SALE10",
+    discount_type: "percent" as const,
+    discount_value: "10.00",
+    maximum_discount_amount: null,
+  },
+  discount_amount_vnd: "9000",
+  ordered_discount_amount_vnd: "9000",
+  total_vnd: "96000",
+  ordered_total_vnd: "96000",
+};

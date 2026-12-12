@@ -14,6 +14,7 @@ import { api } from "@/lib/client-api";
 import {
   couponDateTimeInput,
   couponDateTimeToApi,
+  applicationScopes,
   couponErrorMessage,
   requireAdminCoupon,
   type AdminCoupon,
@@ -424,9 +425,10 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                     setDraft((current) => ({ ...current, application_scope: scope }));
                     setFieldErrors({});
                   }}
-                  data={Array.from(
-                    new Set<CouponApplicationScope>(["csa", draft.application_scope]),
-                  ).map((value) => ({ value, label: copy.applicationScopes[value] }))}
+                  data={applicationScopes.map((value) => ({
+                    value,
+                    label: copy.applicationScopes[value],
+                  }))}
                 />
                 <FormField label={`${copy.code} *`} error={fieldErrors.code}>
                   <FormInput

@@ -209,6 +209,31 @@ function isVnd(value: unknown): value is string {
   return typeof value === "string" && /^\d+$/u.test(value);
 }
 
+function hasOrderDiscount(order: StoreOrder) {
+  const coupon: unknown = order.coupon;
+  return (
+    isVnd(order.discount_amount_vnd) &&
+    isVnd(order.ordered_discount_amount_vnd) &&
+    [
+      [order.subtotal_vnd, order.discount_amount_vnd, order.total_vnd],
+      [order.ordered_subtotal_vnd, order.ordered_discount_amount_vnd, order.ordered_total_vnd],
+    ].every(
+      ([subtotal, discount, total]) =>
+        BigInt(discount) <= BigInt(subtotal) &&
+        (coupon !== null || BigInt(discount) === 0n) &&
+        BigInt(total) === BigInt(subtotal) - BigInt(discount) + BigInt(order.shipping_fee_vnd),
+    ) &&
+    (coupon === null ||
+      (isApiObject(coupon) &&
+        typeof coupon.code === "string" &&
+        coupon.code !== "" &&
+        (coupon.discount_type === "percent" || coupon.discount_type === "fixed") &&
+        typeof coupon.discount_value === "string" &&
+        /^\d+(\.\d{1,2})?$/u.test(coupon.discount_value) &&
+        (coupon.maximum_discount_amount === null || isVnd(coupon.maximum_discount_amount))))
+  );
+}
+
 function hasOrderLine(value: unknown): value is StoreOrder["lines"][number] {
   return (
     isApiObject(value) &&
@@ -372,6 +397,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
       order.total_vnd,
       order.ordered_total_vnd,
     ].every(isVnd) ||
+    !hasOrderDiscount(order) ||
     ![
       "delivery_date",
       "shipping_discount_reason",
@@ -803,12 +829,26 @@ export function formatStoreShippingBenefitDate(order: Pick<StoreOrder, "shipping
   return formatAdminDate(benefit?.delivery_date ?? benefit?.delivery_at);
 }
 
+/** What a code takes off these goods, by Core's rule: half up, capped, never above the goods. */
+export function storeDiscountVnd(coupon: StoreOrder["coupon"], subtotal: bigint) {
+  if (!coupon) return 0n;
+  const [whole, fraction = ""] = coupon.discount_value.split(".");
+  const hundredths = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+  let discount = hundredths / 100n;
+  if (coupon.discount_type === "percent") {
+    discount = (subtotal * hundredths + 5000n) / 10000n;
+    const maximum = coupon.maximum_discount_amount;
+    if (maximum !== null && discount > BigInt(maximum)) discount = BigInt(maximum);
+  }
+  return discount < subtotal ? discount : subtotal;
+}
+
 /**
  * The totals an order would have once prepared, mirroring Core: quota-covered units are
  * kept and the cash part is reduced first. Core recalculates and has the final word.
  */
 export function previewStorePreparedTotals(
-  order: Pick<StoreOrder, "lines" | "shipping_fee_vnd">,
+  order: Pick<StoreOrder, "lines" | "shipping_fee_vnd" | "coupon">,
   lines: readonly Pick<StorePrepareLine, "line_id" | "quantity">[],
 ) {
   const quantities = new Map(
@@ -825,5 +865,11 @@ export function previewStorePreparedTotals(
     return { line, quantity, cash };
   });
   const subtotal = rows.reduce((total, row) => total + row.cash, 0n);
-  return { rows, subtotal, total: subtotal + BigInt(order.shipping_fee_vnd) };
+  const discount = storeDiscountVnd(order.coupon, subtotal);
+  return {
+    rows,
+    subtotal,
+    discount,
+    total: subtotal - discount + BigInt(order.shipping_fee_vnd),
+  };
 }

@@ -78,36 +78,46 @@ function fill() {
   fireEvent.change(screen.getByLabelText("Starts on *"), { target: { value: "2026-11-03T00:00" } });
   fireEvent.change(screen.getByLabelText("Ends on *"), { target: { value: "2026-12-01T00:00" } });
 }
-it("creates a CSA voucher with basic fields and unrestricted CSA conditions", async () => {
-  editor();
-  await screen.findByRole("combobox", { name: "Application scope *" });
-  fill();
-  expect(screen.queryByText("CSA conditions")).toBeNull();
-  expect(screen.queryByRole("heading", { name: "Voucher preview" })).toBeNull();
-  expect(api).not.toHaveBeenCalledWith("admin/vouchers/options");
-  fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
-  await waitFor(() =>
-    expect(api).toHaveBeenCalledWith("admin/vouchers", expect.objectContaining({ method: "POST" })),
-  );
-  const call = vi
-    .mocked(api)
-    .mock.calls.find(([path, init]) => path === "admin/vouchers" && init?.method === "POST");
-  expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-    application_scope: "csa",
-    package_ids: [],
-    price_option_ids: [],
-    payment_types: [],
-    installment_counts: [],
-  });
-});
-it("offers no Store scope when creating a voucher", async () => {
-  editor();
-  await screen.findByRole("combobox", { name: "Application scope *" });
-  fireEvent.click(screen.getByRole("combobox", { name: "Application scope *" }));
-  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-    "CSA packages",
-  ]);
-});
+it.each(["csa", "store", "both"])(
+  "creates %s scope with basic fields and unrestricted CSA conditions",
+  async (scope) => {
+    editor();
+    // The open listbox carries the same label, so name the control by its role.
+    const application = await screen.findByRole("combobox", { name: "Application scope *" });
+    fill();
+    selectOption(application, scope);
+    expect(screen.queryByText("CSA conditions")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Voucher preview" })).toBeNull();
+    expect(api).not.toHaveBeenCalledWith("admin/vouchers/options");
+    fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        "admin/vouchers",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    const call = vi
+      .mocked(api)
+      .mock.calls.find(([path, init]) => path === "admin/vouchers" && init?.method === "POST");
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body.application_scope).toBe(scope);
+    if (scope === "store") {
+      for (const field of [
+        "package_ids",
+        "price_option_ids",
+        "payment_types",
+        "installment_counts",
+      ])
+        expect(body).not.toHaveProperty(field);
+    } else
+      expect(body).toMatchObject({
+        package_ids: [],
+        price_option_ids: [],
+        payment_types: [],
+        installment_counts: [],
+      });
+  },
+);
 it("does not infer editable economics from a zero current usage count", async () => {
   editor("voucher");
   await screen.findByDisplayValue("WELCOME");
@@ -138,8 +148,8 @@ it("renders all scopes, treats old responses as CSA and filters via backend", as
     </AdminI18nProvider>,
   );
   await screen.findByText("WELCOME");
-  expect(screen.getByRole("cell", { name: /Store no longer applies/ })).toBeVisible();
-  expect(screen.getByRole("cell", { name: "Store orders (no longer applies)" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: /CSA packages and Store orders/ })).toBeVisible();
+  expect(screen.getByRole("cell", { name: "Store orders" })).toBeVisible();
   expect(screen.getAllByRole("cell", { name: /CSA packages/ }).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: "Filter" }));
   selectOption(screen.getByRole("combobox", { name: "Filter application scope" }), "both");

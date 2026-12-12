@@ -7,7 +7,8 @@ import { formatMembershipMoney } from "@/lib/membership-format";
 export type CouponStatus = "active" | "inactive" | "scheduled" | "expired" | "exhausted";
 export type CouponDiscountType = "percent" | "fixed";
 export type CouponPaymentType = "full" | "installment";
-export type CouponApplicationScope = "csa" | "store" | "both";
+export const applicationScopes = ["csa", "store", "both"] as const;
+export type CouponApplicationScope = (typeof applicationScopes)[number];
 
 export type AdminCoupon = {
   id: string;
@@ -44,8 +45,7 @@ export function requireAdminCoupon(row: AdminCoupon, id?: string) {
     typeof row.code !== "string" ||
     !["percent", "fixed"].includes(row.discount_type) ||
     !["active", "inactive", "scheduled", "expired", "exhausted"].includes(row.status) ||
-    (row.application_scope !== undefined &&
-      !["csa", "store", "both"].includes(row.application_scope)) ||
+    (row.application_scope !== undefined && !applicationScopes.includes(row.application_scope)) ||
     typeof row.is_active !== "boolean" ||
     !money(row.discount_value) ||
     (row.maximum_discount_amount !== null && !money(row.maximum_discount_amount)) ||

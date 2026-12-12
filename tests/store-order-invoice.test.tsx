@@ -9,7 +9,11 @@ import { StoreOrderInvoiceDialog } from "@/components/store-order-invoice-dialog
 import { getAdministrativeProvinces, getAdministrativeWards } from "@/lib/administrative-units";
 import { formatStoreMoney } from "@/lib/store-orders";
 import type { StoreOrder } from "@/lib/types";
-import { adminDeliveredStoreOrderFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
+import {
+  adminDeliveredStoreOrderFixture,
+  discountedOrderFields,
+  storeOrderFixture,
+} from "@/tests/store-orders-fixture";
 
 vi.mock("@/lib/administrative-units", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/administrative-units")>()),
@@ -89,9 +93,17 @@ describe("Store order invoice", () => {
     expect(screen.queryByText(/VAT/)).not.toBeInTheDocument();
   });
 
-  it("has no discount row, since Store vouchers no longer exist", () => {
+  it("has no discount row for an order without a code", () => {
     invoice(storeOrderFixture());
     expect(screen.queryByText(/Giảm giá/)).not.toBeInTheDocument();
+  });
+
+  it("subtracts the discount between the goods and the total", () => {
+    invoice(storeOrderFixture(discountedOrderFields));
+    const totals = screen.getAllByRole("table")[1];
+    expect(
+      plain(within(totals).getByText("Giảm giá (SALE10)").nextElementSibling?.textContent),
+    ).toBe(`−${money("9000")}`);
   });
 
   it("explains the quantities on a fully quota-paid line", () => {

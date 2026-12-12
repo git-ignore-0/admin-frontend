@@ -134,6 +134,12 @@ export function StoreOrderInvoice({ order }: { order: StoreOrder }) {
             <th scope="row">{c.subtotal}</th>
             <td>{money(order.subtotal_vnd)}</td>
           </tr>
+          {order.coupon && (
+            <tr>
+              <th scope="row">{`${c.discount} (${order.coupon.code})`}</th>
+              <td>−{money(order.discount_amount_vnd)}</td>
+            </tr>
+          )}
           <tr>
             <th scope="row">{c.shippingFee}</th>
             <td>{money(order.shipping_fee_vnd)}</td>

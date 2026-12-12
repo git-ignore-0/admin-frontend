@@ -112,7 +112,22 @@ describe("Store order actions", () => {
   });
 
   it("prepares a zero-total order without recording payment", async () => {
-    view(preparing({ total_vnd: "0", payment_status: "not_required" }));
+    view(
+      preparing({
+        coupon: {
+          code: "FREE",
+          discount_type: "percent",
+          discount_value: "100.00",
+          maximum_discount_amount: null,
+        },
+        discount_amount_vnd: "90000",
+        ordered_discount_amount_vnd: "90000",
+        shipping_fee_vnd: "0",
+        total_vnd: "0",
+        ordered_total_vnd: "0",
+        payment_status: "not_required",
+      }),
+    );
     const dialog = await open("Chuẩn bị hàng");
     expect(within(dialog).getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Ghi nhận thanh toán" })).not.toBeInTheDocument();

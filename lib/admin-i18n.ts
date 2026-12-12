@@ -162,8 +162,8 @@ const vi = {
     applicationScope: "Phạm vi áp dụng",
     applicationScopes: {
       csa: "Mua gói CSA",
-      store: "Mua hàng Store (không còn áp dụng)",
-      both: "Mua gói CSA và Store (Store không còn áp dụng)",
+      store: "Mua hàng Store",
+      both: "Mua gói CSA và Store",
     },
     historyUnknown:
       "API chưa cung cấp thông tin mã đã từng được dùng hay chưa. Tạm khóa cấu hình kinh tế và phạm vi của mã đã lưu; vẫn có thể sửa giới hạn lượt và bật/tắt.",
@@ -1586,8 +1586,8 @@ const en: AdminDictionary = {
     applicationScope: "Application scope",
     applicationScopes: {
       csa: "CSA packages",
-      store: "Store orders (no longer applies)",
-      both: "CSA packages and Store orders (Store no longer applies)",
+      store: "Store orders",
+      both: "CSA packages and Store orders",
     },
     historyUnknown:
       "The API does not expose whether this voucher has ever been used. Economic settings and scope of saved vouchers are temporarily read only; usage limit and activation remain available.",

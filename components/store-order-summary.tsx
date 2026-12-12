@@ -102,6 +102,13 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
         {BigInt(covered) > 0n && (
           <PaymentRow label={c.quotaCovered}>−{formatStoreMoney(covered, locale)}</PaymentRow>
         )}
+        {order.coupon && (
+          <PaymentRow label={`${c.discount} (${order.coupon.code})`}>
+            {order.ordered_discount_amount_vnd !== order.discount_amount_vnd &&
+              `−${formatStoreMoney(order.ordered_discount_amount_vnd, locale)} → `}
+            −{formatStoreMoney(order.discount_amount_vnd, locale)}
+          </PaymentRow>
+        )}
         <PaymentRow label={c.shippingFee}>
           {formatStoreMoney(order.shipping_fee_vnd, locale)}
         </PaymentRow>

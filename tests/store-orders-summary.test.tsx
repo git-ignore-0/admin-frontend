@@ -10,7 +10,8 @@ import { api } from "@/lib/client-api";
 import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 import { storeShippingDiscountReason } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
-import { storeOrderFixture } from "@/tests/store-orders-fixture";
+import { formatStoreMoney } from "@/lib/store-orders";
+import { discountedOrderFields, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 vi.mock("@/lib/use-administrative-unit-names", () => ({
   useAdministrativeUnitNames: vi.fn(() => ({ provinceName: null, wardName: null })),
@@ -51,6 +52,8 @@ function csaSummaryOrder(revision = 2): StoreOrder {
     shipping_discount_reason: "csa_round",
     shipping_fee_vnd: "0",
     subtotal_vnd: "0",
+    ordered_subtotal_vnd: "0",
+    ordered_total_vnd: "0",
     total_vnd: "0",
     payment_status: "not_required",
     server_time: serverTime,
@@ -406,4 +409,45 @@ it.each([
   expect(
     within(screen.getByText("Tổng phải trả").parentElement!).getByText(/105.000/),
   ).toBeVisible();
+});
+
+describe("Store order summary discount", () => {
+  const summary = (overrides: Partial<StoreOrder>) =>
+    render(
+      <AdminI18nProvider initialLocale="en">
+        <StoreOrderSummary order={storeOrderFixture(overrides)} />
+      </AdminI18nProvider>,
+    );
+  // Intl currency output uses non-breaking spaces; compare with plain spaces.
+  const value = () =>
+    screen
+      .getByText("Discount (SALE10)", { selector: "dt" })
+      .nextElementSibling?.textContent?.replace(/\s/gu, " ");
+  const money = (amount: string) => formatStoreMoney(amount, "en").replace(/\s/gu, " ");
+
+  it("is absent without a code", () => {
+    summary({});
+    expect(screen.queryByText(/Discount/)).toBeNull();
+  });
+
+  it("shows the code and what it takes off", () => {
+    summary(discountedOrderFields);
+    expect(value()).toBe(`−${money("9000")}`);
+  });
+
+  it("shows the ordered discount once preparation changed it", () => {
+    summary({
+      ...discountedOrderFields,
+      lines: storeOrderFixture().lines.map((line) => ({
+        ...line,
+        quantity: 2,
+        cash_quantity: 2,
+        cash_subtotal_vnd: "60000",
+      })),
+      subtotal_vnd: "60000",
+      discount_amount_vnd: "6000",
+      total_vnd: "69000",
+    });
+    expect(value()).toBe(`−${money("9000")} → −${money("6000")}`);
+  });
 });

@@ -15,10 +15,15 @@ import {
   inspectStorePrepareDraft,
   previewStorePreparedTotals,
   reconcileStorePrepareDraft,
+  storeDiscountVnd,
 } from "@/lib/store-orders";
 import { storeCancellationReason, storeShippingDiscountReason } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
-import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
+import {
+  discountedOrderFields,
+  sourceLineFixture,
+  storeOrderFixture,
+} from "@/tests/store-orders-fixture";
 
 function order(overrides: Partial<StoreOrder> = {}) {
   return storeOrderFixture(overrides);
@@ -247,7 +252,32 @@ describe("Store order admin domain", () => {
     });
   });
 
+  // The same cases as Core's test_store_discount, so the preview matches what Core charges.
+  it.each([
+    ["percent", "10", null, 400_000n, 40_000n],
+    ["percent", "10", null, 333_335n, 33_334n],
+    ["percent", "12.50", null, 100_000n, 12_500n],
+    ["percent", "50", "30000", 100_000n, 30_000n],
+    ["fixed", "50000", null, 40_000n, 40_000n],
+    ["percent", "10", null, 0n, 0n],
+  ] as const)("takes %s %s (max %s) off %s", (type, value, maximum, subtotal, want) => {
+    const coupon = {
+      code: "A",
+      discount_type: type,
+      discount_value: value,
+      maximum_discount_amount: maximum,
+    };
+    expect(storeDiscountVnd(coupon, subtotal)).toBe(want);
+  });
+
   describe("prepared totals", () => {
+    it("takes the discount on the prepared goods", () => {
+      const item = order(discountedOrderFields);
+      const totals = previewStorePreparedTotals(item, [{ line_id: item.lines[0].id, quantity: 1 }]);
+      expect(totals.discount).toBe(totals.subtotal / 10n);
+      expect(totals.total).toBe(totals.subtotal - totals.discount + BigInt(item.shipping_fee_vnd));
+    });
+
     it("lowers the cash part of a line before its CSA quota part", () => {
       const base = order();
       const line = {

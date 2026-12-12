@@ -3,6 +3,7 @@ import { api, apiEnvelope } from "@/lib/client-api";
 import { getStoreOrder, getStoreOrderShareToken, mutateStoreOrder } from "@/lib/store-orders";
 import {
   adminDeliveredStoreOrderFixture,
+  discountedOrderFields,
   sourceLineFixture,
   storeOrderFixture,
 } from "./store-orders-fixture";
@@ -288,4 +289,25 @@ it("accepts a payment QR only while the payment is unconfirmed and matches the o
     vi.mocked(api).mockResolvedValueOnce(bad);
     await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
   }
+});
+
+it("accepts an order discounted by a code", async () => {
+  vi.mocked(api).mockResolvedValueOnce({ ...order, ...discountedOrderFields });
+  await expect(getStoreOrder(order.id)).resolves.toMatchObject({ discount_amount_vnd: "9000" });
+});
+
+it.each([
+  { coupon: null },
+  { total_vnd: "105000" },
+  { ordered_total_vnd: "105000" },
+  { discount_amount_vnd: "90001", total_vnd: "14999" },
+  { ordered_discount_amount_vnd: "90001", ordered_total_vnd: "14999" },
+  { discount_amount_vnd: undefined },
+  { ordered_discount_amount_vnd: 9000 },
+  { coupon: undefined },
+  { coupon: { ...discountedOrderFields.coupon, discount_type: "other" } },
+  { coupon: { ...discountedOrderFields.coupon, discount_value: "ten" } },
+])("rejects a malformed discount %o", async (bad) => {
+  vi.mocked(api).mockResolvedValueOnce({ ...order, ...discountedOrderFields, ...bad });
+  await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
 });

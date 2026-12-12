@@ -19,6 +19,7 @@ import { Pagination } from "@/components/pagination";
 import { formatAdminDate } from "@/lib/admin-date";
 import { apiEnvelope } from "@/lib/client-api";
 import {
+  applicationScopes,
   couponErrorMessage,
   couponOffer,
   couponScopeSummary,
@@ -34,7 +35,6 @@ import styles from "./csa-coupon-list.module.css";
 
 const statuses: CouponStatus[] = ["active", "inactive", "scheduled", "expired", "exhausted"];
 const discountTypes: CouponDiscountType[] = ["percent", "fixed"];
-const applicationScopes: CouponApplicationScope[] = ["csa", "store", "both"];
 
 export function CSACouponList() {
   const { locale, t } = useAdminI18n();
