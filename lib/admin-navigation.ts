@@ -1,5 +1,5 @@
 import type { IconName } from "@/components/admin-icon";
-import type { AdminDictionary } from "@/lib/admin-i18n";
+import { adminDictionaries, type AdminDictionary } from "@/lib/admin-i18n";
 
 export const ADMIN_HOME_PATH = "/dashboard";
 
@@ -22,31 +22,58 @@ export type AdminNavigationSection = {
 /** The last item is the current screen. Ancestor hrefs may carry caller-owned list state. */
 export type AdminBreadcrumbItem = { label: string; href?: string };
 
-export function isInternalAdminHref(href: string) {
+function internalPathname(href: string) {
   if (!href.startsWith("/") || /[\\\s\p{Cc}]/u.test(href)) return false;
   try {
     const path = href.split(/[?#]/, 1)[0];
     // Encoded separators are valid filter text, but must never change the path structure.
     if (/%(?:2f|5c|25)/i.test(path) || /\p{Cc}/u.test(decodeURIComponent(href))) return false;
     const url = new URL(href, "https://admin.invalid");
-    return (
-      url.origin === "https://admin.invalid" &&
-      !url.pathname.startsWith("//") &&
-      !href.startsWith("//")
-    );
+    if (
+      url.origin !== "https://admin.invalid" ||
+      url.pathname.startsWith("//") ||
+      href.startsWith("//")
+    )
+      return false;
+    return url.pathname;
   } catch {
     return false;
   }
 }
 
+export function isInternalAdminHref(href: string) {
+  return internalPathname(href) !== false;
+}
+
+function isAdminReturnPath(href: string) {
+  const normalized = internalPathname(href);
+  if (!normalized || normalized !== href.split(/[?#]/, 1)[0]) return false;
+  const path = normalized.replace(/\/$/, "");
+  if (!/^\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+$/i.test(path)) return false;
+  if (process.env.NODE_ENV !== "production" && atOrBelow(path, "/dev/ui-foundation")) return true;
+  // Contextual pages and legacy aliases don't all have their own sidebar item.
+  if (/^\/(?:memberships|points|tracker-farms)(?:\/[^/]+)?$/.test(path)) return true;
+  if (/^\/csa-rounds\/(?:configurations\/)?[^/]+(?:\/edit)?$/.test(path)) return true;
+  const pathname = navigationPath(path);
+  const t = adminDictionaries.vi;
+  const item = activeAdminSection(pathname, adminNavigation(t))?.items.find(({ href }) =>
+    atOrBelow(pathname, href),
+  );
+  if (!item) return false;
+  if (pathname === item.href)
+    return path === pathname || path === "/store-catalog" || path === "/membership-catalog";
+  // Only recognized child screens add a breadcrumb below the root.
+  return pathname === path && resolveAdminBreadcrumbs(path, item, t).length > 1;
+}
+
 export function adminReturnPath(value: unknown) {
-  return typeof value === "string" && isInternalAdminHref(value) ? value : ADMIN_HOME_PATH;
+  return typeof value === "string" && isAdminReturnPath(value) ? value : ADMIN_HOME_PATH;
 }
 
 export function loginHref(returnTo?: string, error?: "oauth" | "forbidden") {
   const query = new URLSearchParams();
   if (error) query.set("error", error);
-  if (returnTo && isInternalAdminHref(returnTo)) query.set("returnTo", returnTo);
+  if (returnTo && isAdminReturnPath(returnTo)) query.set("returnTo", returnTo);
   return query.size ? `/login?${query}` : "/login";
 }
 

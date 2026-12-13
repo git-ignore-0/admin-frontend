@@ -456,6 +456,8 @@ it("drops destinations from missing, mismatched and expired OAuth flows", async 
 });
 it.each([
   ["/users", "/users"],
+  ["/api/auth/logout", "/dashboard"],
+  ["/login", "/dashboard"],
   ["/users/..//example.org", "/dashboard"],
   ["//example.org", "/dashboard"],
   [filtered, filtered],
@@ -466,4 +468,49 @@ it.each([
   await expect(
     request(browser, () => Login({ searchParams: Promise.resolve({ returnTo }) })),
   ).rejects.toMatchObject({ digest: expect.stringContaining(";" + target + ";") });
+});
+
+it.each([
+  "/api/auth/logout",
+  "/api/auth/callback",
+  "/api/backend/admin/dashboard",
+  "/login?returnTo=/login",
+  "/_next/static/chunk.js",
+  "/favicon.ico",
+  "/users/%2e%2e/api/auth/logout",
+  "/users/../dashboard",
+  "/users/%5Cbad",
+  "/users/%252f",
+  "/bad%",
+  "/users/abc/unsupported",
+  "/users//bad",
+  "/settings.json",
+])("rejects non-page destination %s through OAuth", async (path) => {
+  const browser: Jar = new Map();
+  const state = await begin(browser, path);
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(Response.json({ data: session("A").user })),
+  );
+  expect((await complete(browser, state, "code=fixture")).href).toBe(base + "/dashboard");
+});
+
+it.each([
+  "/users/one",
+  "/stock/products/one",
+  "/csa-rounds/configurations/one/edit",
+  "/store-catalog",
+  "/points/one",
+  "/memberships/assign",
+  "/farms/one/products/two",
+  "/csa-customers?membership_status=active",
+])("retains the admin page %s on OAuth retry", async (path) => {
+  const browser: Jar = new Map();
+  const state = await begin(browser, path);
+  expect((await complete(browser, state, "error=access_denied")).searchParams.get("returnTo")).toBe(
+    path,
+  );
 });

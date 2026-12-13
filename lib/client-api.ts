@@ -1,3 +1,4 @@
+import { affectsDashboard, DASHBOARD_CHANGED_EVENT } from "@/lib/admin-dashboard-cache";
 import { loginHref } from "@/lib/admin-navigation";
 import { COMMERCE_CONTRACT_HEADER, usesCommerceContract } from "@/lib/commerce-contract";
 import {
@@ -5,6 +6,7 @@ import {
   isApiObject,
   isNativeRequestTimeout,
   isRequestCanceled,
+  isUncertainMutationError,
 } from "@/lib/client-error";
 import { ADMIN_PAGE_SESSION_HEADER } from "@/lib/csrf";
 
@@ -170,10 +172,8 @@ async function fetchApiResponse(path: string, init?: RequestInit, options?: ApiO
   const mutatesData = !["GET", "HEAD", "OPTIONS"].includes(method);
   const binding = pageSessionBinding();
   const headers = new Headers(init?.headers);
-  if (
-    !headers.has(COMMERCE_CONTRACT_HEADER) &&
-    usesCommerceContract(path.split("?")[0].split("/"))
-  ) {
+  const segments = path.replace(/^\//, "").split("?")[0].split("/");
+  if (!headers.has(COMMERCE_CONTRACT_HEADER) && usesCommerceContract(segments)) {
     headers.set(COMMERCE_CONTRACT_HEADER, "2");
   }
   if (!headers.has("content-type") && !(init?.body instanceof FormData)) {
@@ -181,7 +181,25 @@ async function fetchApiResponse(path: string, init?: RequestInit, options?: ApiO
   }
   if (mutatesData) headers.set("x-nfv-admin-request", "1");
   applySessionHeader(headers, binding);
-  return fetchBackend(path, { ...init, headers }, binding, options);
+  const request = fetchBackend(path, { ...init, headers }, binding, options);
+  if (!mutatesData || !binding || !affectsDashboard(segments)) return request;
+  function changed() {
+    if (binding === renderedSessionBinding())
+      window.dispatchEvent(new Event(DASHBOARD_CHANGED_EVENT));
+  }
+  try {
+    const response = await request;
+    changed();
+    return response;
+  } catch (error) {
+    // Core can commit expiry before returning the business conflict.
+    if (
+      isUncertainMutationError(error) ||
+      (error instanceof Error && error.message === "csa_purchase_request_expired")
+    )
+      changed();
+    throw error;
+  }
 }
 
 export function apiEnvelope<T, M = Record<string, unknown>>(

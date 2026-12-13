@@ -1,6 +1,13 @@
-import { onlineManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { DASHBOARD_CHANGED_EVENT } from "@/lib/admin-dashboard-cache";
+import { api } from "@/lib/client-api";
 import { AdminI18nProvider, useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import Dashboard from "@/app/(admin)/dashboard/page";
@@ -44,6 +51,8 @@ function tree(session = "a", visible = true, concurrent = false) {
 }
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
   onlineManager.setOnline(true);
   vi.unstubAllGlobals();
   fetcher.mockReset();
@@ -187,13 +196,15 @@ it("relabels a retained snapshot at midnight in Vietnam", async () => {
     vi.useRealTimers();
   }
 });
-it("refetches on return and shows the scheduled selection time", async () => {
+it("refetches on stale return and shows the scheduled selection time", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   const d = snapshot();
   d.csa.rounds[0].status = "scheduled";
   d.csa.rounds[0].name = "Spring";
   fetcher.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok(d));
   const view = open();
   await screen.findByText("Harvest");
+  vi.setSystemTime(Date.now() + 31000);
   view.rerender(tree("a", false));
   view.rerender(tree());
   await screen.findByText("Spring");
@@ -599,3 +610,173 @@ it.each([
       expect(tooltip).toHaveTextContent("₫" + BigInt(value).toLocaleString("en-US"));
   },
 );
+it("reuses fresh results on remount, focus and reconnect but refreshes when stale", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  fetcher.mockImplementation(async () => ok());
+  const view = open();
+  await screen.findByText("Harvest");
+  vi.setSystemTime(Date.now() + 5000);
+  view.rerender(tree("a", false));
+  view.rerender(tree());
+  async function focus() {
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+  }
+  vi.setSystemTime(Date.now() + 5000);
+  await focus();
+  await act(async () => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  vi.setSystemTime(Date.now() + 20001);
+  await focus();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(Date.now() + 31000);
+  await act(async () => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+  });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it.each(["success", "timeout", "invalid", "quote", "unrelated"])(
+  "handles inactive Dashboard after %s",
+  async (mode) => {
+    fetcher.mockResolvedValueOnce(ok());
+    const view = open();
+    await screen.findByText("Ginger");
+    view.rerender(tree("a", false));
+    if (mode === "timeout") fetcher.mockRejectedValueOnce(new TypeError("lost"));
+    else
+      fetcher.mockResolvedValueOnce(
+        mode === "invalid" ? new Response(null, { status: 400 }) : ok(),
+      );
+    const path =
+      mode === "quote"
+        ? "admin/store-orders/quote"
+        : mode === "unrelated"
+          ? "admin/site-settings"
+          : "admin/store-orders/id/confirm";
+    const write = api(path, { method: "POST" });
+    if (mode === "timeout" || mode === "invalid") await expect(write).rejects.toThrow();
+    else await write;
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    fetcher.mockResolvedValueOnce(ok());
+    await act(async () => view.rerender(tree()));
+    expect(fetcher).toHaveBeenCalledTimes(mode === "success" || mode === "timeout" ? 3 : 2);
+  },
+);
+
+it("does not lose a write while the first Dashboard read is pending", async () => {
+  const finish = pending();
+  open();
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  fetcher
+    .mockResolvedValueOnce(ok())
+    .mockResolvedValueOnce(ok({ ...snapshot(), users: { total: 102 } }));
+  await act(async () => {
+    await api("admin/users", { method: "POST" });
+  });
+  await finish(ok());
+  await screen.findByText("102");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it.each([true, false])(
+  "fetches once at midnight even on delayed visibility (offline %s)",
+  async (offline) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-07T16:59:50Z"));
+    fetcher.mockImplementation(async () => ok());
+    open();
+    await screen.findByText("Orders today");
+    if (offline) onlineManager.setOnline(false);
+    vi.setSystemTime(new Date("2026-01-07T17:00:05Z"));
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(screen.queryByText("Orders today")).toBeNull();
+    if (offline) {
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Waiting for a network connection.",
+      );
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await act(async () => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Ginger")).toBeVisible();
+  },
+);
+it.each(["en", "vi"])(
+  "shows %s limits only at capacity and explains gross receipts",
+  async (locale) => {
+    const full = snapshot();
+    full.csa.rounds = Array.from({ length: 3 }, (_, i) => ({
+      ...full.csa.rounds[0],
+      id: full.csa.rounds[0].id.slice(0, -1) + i,
+    }));
+    const products = full.stock.out_of_stock_products;
+    full.stock.out_of_stock_products = Array.from({ length: 5 }, (_, i) => ({
+      ...products[0],
+      product_id: products[0].product_id.slice(0, -1) + i,
+    }));
+    fetcher.mockImplementation(async () => ok(full));
+    open();
+    if (locale === "vi") fireEvent.click(screen.getByText("VI"));
+    const rounds = locale === "vi" ? "Hiển thị tối đa 3 đợt." : "Showing up to 3 rounds.";
+    const stock = locale === "vi" ? "Hiển thị tối đa 5 sản phẩm." : "Showing up to 5 products.";
+    expect(await screen.findByText(rounds)).toBeVisible();
+    expect(screen.getByText(stock)).toBeVisible();
+    expect(screen.getByText(locale === "vi" ? "Trước hoàn tiền" : "Before refunds")).toBeVisible();
+    fetcher.mockResolvedValueOnce(ok());
+    fireEvent.click(screen.getByRole("button", { name: locale === "vi" ? "Làm mới" : "Refresh" }));
+    await waitFor(() => expect(screen.queryByText(rounds)).toBeNull());
+    expect(screen.queryByText(stock)).toBeNull();
+  },
+);
+
+it("invalidates a resolved first read even before TanStack writes it to cache", async () => {
+  const read = vi.spyOn(dashboardApi, "fetchAdminDashboard");
+  try {
+    read
+      .mockImplementationOnce(() => {
+        const previous = Promise.resolve(dashboardApi.parseAdminDashboard(snapshot()));
+        // Resolve the retryer, then notify before Query commits the resolved value.
+        void previous.then(() =>
+          queueMicrotask(() =>
+            queueMicrotask(() => window.dispatchEvent(new Event(DASHBOARD_CHANGED_EVENT))),
+          ),
+        );
+        return previous;
+      })
+      .mockResolvedValueOnce(
+        dashboardApi.parseAdminDashboard({ ...snapshot(), users: { total: 102 } }),
+      );
+    open();
+    await screen.findByText("102");
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("invalidates both locales while away and waits for reconnect", async () => {
+  fetcher.mockImplementation(async () => ok());
+  const view = open();
+  await screen.findByText("Ginger");
+  fireEvent.click(screen.getByText("VI"));
+  await screen.findByText("Ginger");
+  view.rerender(tree("a", false));
+  await api("admin/csa-purchase-requests/id/payments/1/confirm", { method: "POST" });
+  onlineManager.setOnline(false);
+  view.rerender(tree());
+  await screen.findByRole("status");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  await act(async () => onlineManager.setOnline(true));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
+  fireEvent.click(screen.getByText("EN"));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(5));
+});

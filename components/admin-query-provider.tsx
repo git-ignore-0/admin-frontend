@@ -1,5 +1,6 @@
 "use client";
 
+import { DASHBOARD_CHANGED_EVENT, invalidateDashboard } from "@/lib/admin-dashboard-cache";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createContext,
@@ -109,14 +110,19 @@ export function AdminQueryProvider({
 
   useLayoutEffect(() => {
     mounted.current = true;
+    function changed() {
+      if (isCurrent()) void invalidateDashboard(client);
+    }
+    window.addEventListener(DASHBOARD_CHANGED_EVENT, changed);
     return () => {
+      window.removeEventListener(DASHBOARD_CHANGED_EVENT, changed);
       mounted.current = false;
       // StrictMode immediately reconnects the same scope after its rehearsal cleanup.
       queueMicrotask(() => {
         if (!mounted.current) retire();
       });
     };
-  }, [retire]);
+  }, [client, isCurrent, retire]);
 
   return (
     <QueryClientProvider client={client}>
