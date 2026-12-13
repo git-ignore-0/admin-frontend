@@ -106,6 +106,8 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
     return codes.length !== 1 || !PROVINCE_CODE.test(codes[0]);
   }
   const [, resource, id, action, extra] = path;
+  if (resource === "dashboard")
+    return invalidLocale(params) || [...params.keys()].some((key) => key !== "locale");
   const farmReceipt = isFarmReceiptPath(path);
   if (params.has("creation_key") || (farmReceipt && request.method === "GET")) {
     const collectionReceipt =

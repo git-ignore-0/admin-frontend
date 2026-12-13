@@ -12,6 +12,8 @@ import { adminSessionBinding, readSession, type AdminSession } from "@/lib/sessi
 const { loadShowcase } = vi.hoisted(() => ({ loadShowcase: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/dev/ui-foundation",
+  useSearchParams: () => new URLSearchParams("page=2"),
   notFound: () => {
     throw new Error("NOT_FOUND");
   },
@@ -84,7 +86,11 @@ describe("UI Foundation development route", () => {
   it("requires the existing protected layout even in development", async () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.mocked(readSession).mockResolvedValue(null);
-    await expect(ProtectedLayout({ children: null })).rejects.toThrow("REDIRECT /login");
+    const layout = await ProtectedLayout({ children: <div>Protected</div> });
+    expect(() => render(layout)).toThrow(
+      "REDIRECT /login?returnTo=%2Fdev%2Fui-foundation%3Fpage%3D2",
+    );
+    expect(screen.queryByText("Protected")).toBeNull();
   });
 
   it("renders the development Showcase under the normal session-bound shell", async () => {

@@ -137,6 +137,15 @@ describe("foundation breadcrumbs", () => {
     "//example.com/users",
     "/\\example.com/users",
     "/%2fexample.com/users",
+    "/users/..//example.com",
+    "/%2e%2e//example.com",
+    "/users/%5cfoo",
+    "/users/%2Ffoo",
+    "/users/%",
+    "/users/%00",
+    "/users/%ZZ",
+    "/users/%C3",
+    "/users/%252Ffoo",
     "/\n/example.com/users",
   ])("rejects unsafe or unqualified ancestor destinations (%s)", (href) => {
     expect(isInternalAdminHref(href)).toBe(false);

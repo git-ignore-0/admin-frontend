@@ -309,7 +309,9 @@ describe("admin requests scoped to the rendered session", () => {
     const response = await request(browser, () =>
       callback(new NextRequest(`${base}/api/auth/callback?state=${oldState}&error=access_denied`)),
     );
-    expect(response.headers.get("location")).toBe(`${base}/login?error=oauth`);
+    expect(response.headers.get("location")).toBe(
+      `${base}/login?error=oauth&returnTo=%2Fstore-orders`,
+    );
     expect(upstream).not.toHaveBeenCalled();
     const current = await request(browser, readSession);
     expect(current && adminSessionBinding(current)).toBe(b);
@@ -320,7 +322,9 @@ describe("admin requests scoped to the rendered session", () => {
   });
 
   it.each([
-    ["/store-orders", ""],
+    ["/dashboard", ""],
+    ["/dashboard", "?returnTo=%2F%2Fevil.example"],
+    ["/store-orders?status=shipping", "?returnTo=%2Fstore-orders%3Fstatus%3Dshipping"],
     ["/users", "?returnTo=%2Fusers"],
   ])("redirects through Core authorization and returns to %s", async (returnTo, query) => {
     const browser: Jar = new Map();
@@ -384,4 +388,82 @@ describe("admin requests scoped to the rendered session", () => {
     expect((await signOut(b)).status).toBe(303);
     expect(await request(browser, readSession)).toBeNull();
   });
+});
+
+const filtered = "/store-orders?status=shipping&search=An+Nguy%E1%BB%85n%2F%25&page=2";
+const tokenResponse = () =>
+  Response.json({ access_token: "fixture", expires_in: 120, token_type: "Bearer" });
+async function begin(browser: Jar, returnTo: string) {
+  const response = await request(browser, () =>
+    login(new NextRequest(base + "/api/auth/login?" + new URLSearchParams({ returnTo }))),
+  );
+  return new URL(response.headers.get("location")!).searchParams.get("state")!;
+}
+async function complete(browser: Jar, state: string, query: string) {
+  const response = await request(browser, () =>
+    callback(
+      new NextRequest(base + "/api/auth/callback?state=" + state + "&returnTo=/users&" + query),
+    ),
+  );
+  return new URL(response.headers.get("location")!);
+}
+it.each(["error", "missing", "exchange", "forbidden"])(
+  "retries OAuth after %s with only the verified destination",
+  async (mode) => {
+    const browser: Jar = new Map();
+    const state = await begin(browser, filtered);
+    const upstream = vi.fn();
+    vi.stubGlobal("fetch", upstream);
+    if (mode === "exchange") upstream.mockResolvedValueOnce(new Response(null, { status: 400 }));
+    if (mode === "forbidden")
+      upstream
+        .mockResolvedValueOnce(tokenResponse())
+        .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const failed = await complete(
+      browser,
+      state,
+      mode === "error" ? "error=access_denied" : mode === "missing" ? "" : "code=fixture",
+    );
+    expect(failed.origin + failed.pathname).toBe(base + "/login");
+    expect(failed.searchParams.get("error")).toBe(mode === "forbidden" ? "forbidden" : "oauth");
+    expect(failed.searchParams.get("returnTo")).toBe(filtered);
+    expect((await complete(browser, state, "code=replayed")).href).toBe(
+      base + "/login?error=oauth",
+    );
+    const retry = await begin(browser, failed.searchParams.get("returnTo")!);
+    expect(retry).not.toBe(state);
+    upstream
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(Response.json({ data: session("A").user }));
+    expect((await complete(browser, retry, "code=new")).href).toBe(base + filtered);
+  },
+);
+it("drops destinations from missing, mismatched and expired OAuth flows", async () => {
+  const browser: Jar = new Map();
+  const upstream = vi.fn();
+  vi.stubGlobal("fetch", upstream);
+  const state = await begin(browser, filtered);
+  for (const invalid of ["", "x".repeat(43)])
+    expect((await complete(browser, invalid, "code=test")).href).toBe(base + "/login?error=oauth");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(Date.now() + 601000);
+    expect((await complete(browser, state, "code=test")).href).toBe(base + "/login?error=oauth");
+    expect(upstream).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it.each([
+  ["/users", "/users"],
+  ["/users/..//example.org", "/dashboard"],
+  ["//example.org", "/dashboard"],
+  [filtered, filtered],
+])("checks signed-in login redirect %s", async (returnTo, target) => {
+  const browser: Jar = new Map();
+  await signIn(browser, "A");
+  const { default: Login } = await import("@/app/(auth)/login/page");
+  await expect(
+    request(browser, () => Login({ searchParams: Promise.resolve({ returnTo }) })),
+  ).rejects.toMatchObject({ digest: expect.stringContaining(";" + target + ";") });
 });

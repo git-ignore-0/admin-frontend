@@ -6,7 +6,7 @@ import { LanguageSwitcher } from "@/components/language-switcher";
 import { AdminBrandLogo } from "@/components/admin-brand-logo";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { getAdminLocale } from "@/lib/admin-locale";
-import { ADMIN_HOME_PATH } from "@/lib/admin-navigation";
+import { ADMIN_HOME_PATH, adminReturnPath } from "@/lib/admin-navigation";
 import { readSession } from "@/lib/session";
 
 export async function generateMetadata() {
@@ -17,11 +17,12 @@ export async function generateMetadata() {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; returnTo?: string }>;
 }) {
-  if (await readSession()) redirect(ADMIN_HOME_PATH);
+  const { error, returnTo } = await searchParams;
+  const target = adminReturnPath(returnTo);
+  if (await readSession()) redirect(target);
   const t = adminDictionaries[await getAdminLocale()];
-  const { error } = await searchParams;
   return (
     <main className="auth-page">
       <section className="auth-card">
@@ -43,7 +44,15 @@ export default async function LoginPage({
           </Alert>
         )}
         <div className="auth-action">
-          <Button component={Link} href="/api/auth/login">
+          <Button
+            component={Link}
+            prefetch={false}
+            href={
+              target === ADMIN_HOME_PATH
+                ? "/api/auth/login"
+                : `/api/auth/login?returnTo=${encodeURIComponent(target)}`
+            }
+          >
             {t.login.action}
           </Button>
         </div>

@@ -1,1 +1,1 @@
-export { default } from "@/app/(admin)/loading";
+export { DashboardLoading as default } from "@/components/admin-dashboard";

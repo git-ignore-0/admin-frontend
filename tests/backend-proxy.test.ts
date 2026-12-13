@@ -2687,3 +2687,54 @@ it.each(["legacy", "mixed"])(
     );
   },
 );
+it.each(["", "?locale=vi", "?locale=en"])(
+  "binds dashboard reads %s to the rendered session and prevents shared caching",
+  async (query) => {
+    const url = "https://admin.example.test/api/backend/admin/dashboard" + query;
+    const context = { params: Promise.resolve({ path: ["admin", "dashboard"] }) };
+    const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+    vi.stubGlobal("fetch", upstream);
+    expect(
+      (await GET(pageRequest(url, { headers: { "x-nfv-admin-session": "stale" } }), context))
+        .status,
+    ).toBe(409);
+    expect(upstream).not.toHaveBeenCalled();
+    const response = await GET(pageRequest(url), context);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(String(upstream.mock.calls[0][0])).toBe(
+      "https://auth.example.test/api/v1/admin/dashboard" + query,
+    );
+    expect(upstream.mock.calls[0][1].cache).toBe("no-store");
+  },
+);
+it.each([
+  "?locale=",
+  "?locale=fr",
+  "?locale=VI",
+  "?locale=vi&locale=en",
+  "?locale=vi&locale=vi",
+  "?unknown=1",
+  "?locale=en&unknown=1",
+  "/extra",
+  "POST",
+  "PATCH",
+  "PUT",
+  "DELETE",
+])("rejects dashboard %s before contacting Core", async (input) => {
+  const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+  vi.stubGlobal("fetch", upstream);
+  const method = input.startsWith("?") || input.startsWith("/") ? "GET" : input;
+  const path = ["admin", "dashboard", ...(input === "/extra" ? ["extra"] : [])];
+  const origin = "https://admin.example.test";
+  const req = pageRequest(
+    origin + "/api/backend/" + path.join("/") + (input.startsWith("?") ? input : ""),
+    { method, headers: { origin, "x-nfv-admin-request": "1" } },
+  );
+  const handlers: Record<string, typeof GET> = { GET, POST, PATCH, PUT, DELETE };
+  const handler = handlers[method];
+  const result = await handler(req, { params: Promise.resolve({ path }) });
+  expect(result.status).toBe(404);
+  expect(await result.json()).toEqual({ error: "backend_route_not_allowed" });
+  expect(upstream).not.toHaveBeenCalled();
+});

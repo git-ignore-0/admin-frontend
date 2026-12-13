@@ -308,6 +308,7 @@ describe("admin header breadcrumbs", () => {
   });
 
   it.each([
+    ["/dashboard", "vi", "Tổng quan", "Đường dẫn điều hướng"],
     ["/users", "vi", "Người dùng", "Đường dẫn điều hướng"],
     ["/store-catalog", "en", "Products", "Breadcrumbs"],
     ["/membership-catalog", "en", "CSA packages", "Breadcrumbs"],
@@ -321,10 +322,7 @@ describe("admin header breadcrumbs", () => {
     expect(title).toHaveClass(headerClasses.breadcrumbRoot);
     expect(within(trail).queryByRole("link")).not.toBeInTheDocument();
     expect(header).not.toHaveTextContent("NFV Admin");
-    expect(screen.getByRole("link", { name: "NFV Admin" })).toHaveAttribute(
-      "href",
-      "/store-orders",
-    );
+    expect(screen.getByRole("link", { name: "NFV Admin" })).toHaveAttribute("href", "/dashboard");
   });
 
   it("provides a real parent link and localized context on direct child entry", () => {
@@ -617,6 +615,7 @@ describe("admin sidebar navigation", () => {
     const sections = adminNavigation(adminDictionaries.en);
     const routes = sections.flatMap((section) => section.items.map((item) => item.href));
     expect(routes).toEqual([
+      "/dashboard",
       "/store-orders",
       "/store-catalog/products",
       "/store-catalog/categories",
@@ -644,6 +643,7 @@ describe("admin sidebar navigation", () => {
       sections.find((section) => section.key === "farms")?.items.map((item) => item.label),
     ).toEqual(["Farm list", "Stock", "Supply requests"]);
     expect(sections.map((section) => section.key)).toEqual([
+      "dashboard",
       "store",
       "farms",
       "csa",
@@ -656,6 +656,7 @@ describe("admin sidebar navigation", () => {
   it.each([
     ["/farms/a", "/farms", "farms"],
     ["/tracker-farms", "/farms", "farms"],
+    ["/dashboard", "/dashboard", "dashboard"],
     ["/tracker-farms/a", "/farms", "farms"],
     ["/store-orders/a", "/store-orders", "store"],
     ["/store-catalog/products/new", "/store-catalog/products", "store"],
@@ -696,6 +697,7 @@ describe("admin sidebar navigation", () => {
     ["/store-catalog/products/new", "Products"],
     ["/farms/a", "Farm list"],
     ["/testimonials/a/edit", "Testimonials"],
+    ["/dashboard", "Overview"],
     ["/points/a", "Users"],
     ["/memberships/a", "CSA customers"],
   ])("highlights exactly one item for %s", (pathname, label) => {

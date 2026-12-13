@@ -1,10 +1,10 @@
 import type { IconName } from "@/components/admin-icon";
 import type { AdminDictionary } from "@/lib/admin-i18n";
 
-export const ADMIN_HOME_PATH = "/store-orders";
+export const ADMIN_HOME_PATH = "/dashboard";
 
 export type AdminNavigationSectionKey =
-  "store" | "csa" | "farms" | "promotions" | "community" | "website" | "settings";
+  "dashboard" | "store" | "csa" | "farms" | "promotions" | "community" | "website" | "settings";
 type ChildScreenLabels = { new?: string; record: string; edit?: string };
 export type AdminNavigationItem = {
   href: string;
@@ -23,7 +23,31 @@ export type AdminNavigationSection = {
 export type AdminBreadcrumbItem = { label: string; href?: string };
 
 export function isInternalAdminHref(href: string) {
-  return href.startsWith("/") && !/^\/(\/|%2f|%5c)/i.test(href) && !/[\\\s\p{Cc}]/u.test(href);
+  if (!href.startsWith("/") || /[\\\s\p{Cc}]/u.test(href)) return false;
+  try {
+    const path = href.split(/[?#]/, 1)[0];
+    // Encoded separators are valid filter text, but must never change the path structure.
+    if (/%(?:2f|5c|25)/i.test(path) || /\p{Cc}/u.test(decodeURIComponent(href))) return false;
+    const url = new URL(href, "https://admin.invalid");
+    return (
+      url.origin === "https://admin.invalid" &&
+      !url.pathname.startsWith("//") &&
+      !href.startsWith("//")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function adminReturnPath(value: unknown) {
+  return typeof value === "string" && isInternalAdminHref(value) ? value : ADMIN_HOME_PATH;
+}
+
+export function loginHref(returnTo?: string, error?: "oauth" | "forbidden") {
+  const query = new URLSearchParams();
+  if (error) query.set("error", error);
+  if (returnTo && isInternalAdminHref(returnTo)) query.set("returnTo", returnTo);
+  return query.size ? `/login?${query}` : "/login";
 }
 
 function atOrBelow(pathname: string, href: string) {
@@ -50,12 +74,18 @@ export function activeAdminSection(pathname: string, sections: readonly AdminNav
 export function adminNavigation(t: AdminDictionary): readonly AdminNavigationSection[] {
   return [
     {
+      key: "dashboard",
+      label: t.common.dashboard,
+      icon: "dashboard",
+      items: [{ href: ADMIN_HOME_PATH, label: t.common.dashboard, icon: "dashboard" }],
+    },
+    {
       key: "store",
       label: t.common.storeCatalog,
       icon: "store",
       items: [
         {
-          href: ADMIN_HOME_PATH,
+          href: "/store-orders",
           label: t.common.storeOrders,
           icon: "orders",
           childScreens: { new: t.breadcrumb.createStoreOrder, record: t.breadcrumb.orderDetails },

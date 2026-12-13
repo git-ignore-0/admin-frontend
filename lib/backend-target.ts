@@ -59,6 +59,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
   if (path[0] !== "admin") return false;
 
   const [, resource, id, action, extra] = path;
+  if (resource === "dashboard") return path.length === 2 && normalizedMethod === "GET";
   if (resource === "stock-history" || resource === "stock-ledger") {
     return path.length === 2 && normalizedMethod === "GET";
   }

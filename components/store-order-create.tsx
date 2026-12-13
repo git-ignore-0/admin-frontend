@@ -35,7 +35,8 @@ import {
 import { OrderReviewFields } from "@/components/store-order-create-review";
 import { StoreOrderProductPicker } from "@/components/store-order-product-picker";
 import { useToast } from "@/components/toast-provider";
-import { adminTodayIso, formatAdminDate } from "@/lib/admin-date";
+import { useVietnamDay } from "@/components/use-vietnam-day";
+import { formatAdminDate } from "@/lib/admin-date";
 import {
   getAdminStoreOrderFarmOptions,
   storeOrderFarmOptionsKey,
@@ -122,29 +123,6 @@ function matchesReviewRequest(
     input !== null &&
     JSON.stringify(input) === JSON.stringify(request.input)
   );
-}
-
-function useVietnamDay() {
-  const [today, setToday] = useState(() => adminTodayIso());
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    function refresh() {
-      clearTimeout(timer);
-      const now = new Date();
-      const day = adminTodayIso(now);
-      setToday(day);
-      const midnight = new Date(`${day}T00:00:00+07:00`);
-      const nextDay = midnight.getTime() + 24 * 60 * 60 * 1000;
-      timer = setTimeout(refresh, Math.max(nextDay - now.getTime(), 1));
-    }
-    refresh();
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, []);
-  return today;
 }
 
 function quoteChangedAddress(previous: StoreOrderGuest | null, next: StoreOrderGuest) {
