@@ -1,9 +1,7 @@
 "use client";
 import {
-  ActionIcon,
   Alert,
   Anchor,
-  Badge,
   Box,
   Group,
   Paper,
@@ -15,10 +13,10 @@ import {
   Tooltip,
   UnstyledButton,
   VisuallyHidden,
+  useMantineTheme,
 } from "@mantine/core";
 import {
   IconChevronRight,
-  IconRefresh,
   IconShoppingBag,
   IconReceipt,
   IconUsers,
@@ -29,6 +27,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { roundRecordHref, csaRoundListPath } from "@/app/(admin)/csa-rounds/round-navigation";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { Section, Status } from "@/components/nfv-controls";
+import { RefreshButton } from "@/components/refresh-button";
 import { PageHeading } from "@/components/page-heading";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { useVietnamDay } from "@/components/use-vietnam-day";
@@ -56,10 +56,10 @@ export function DashboardLoading() {
   return (
     <Stack gap="md" className={classes.dashboard}>
       <VisuallyHidden role="status">{t.common.routeLoading}</VisuallyHidden>
-      <Skeleton h={44} w="40%" />
+      <Skeleton h={36} w="40%" />
       <SimpleGrid type="container" cols={kpiColumns}>
         {[1, 2, 3, 4].map((key) => (
-          <Skeleton key={key} h={102} />
+          <Skeleton key={key} h={84} />
         ))}
       </SimpleGrid>
       <Box className={classes.columns}>
@@ -82,22 +82,28 @@ function Kpi({
   icon: Icon;
   href?: string;
 }) {
+  const { focusClassName } = useMantineTheme();
   const content = (
     <Stack gap="xs">
       <Group gap="xs" wrap="nowrap" c="dimmed">
-        <KpiIcon className={classes.kpiIcon} size={18} color="var(--primary)" aria-hidden />
-        <Text size="sm" fw={500} flex={1}>
+        <KpiIcon className={classes.kpiIcon} size={18} aria-hidden />
+        <Text size="sm" flex={1}>
           {label}
         </Text>
         {href && <IconChevronRight size={16} aria-hidden />}
       </Group>
-      <Text className={classes.kpiValue} fw={700} lh={1.25}>
+      <Text className={classes.kpiValue} fw={600} lh={1.25}>
         {value}
       </Text>
     </Stack>
   );
   return href ? (
-    <Paper component={AdminNavigationLink} href={href} withBorder className={classes.kpi}>
+    <Paper
+      component={AdminNavigationLink}
+      href={href}
+      withBorder
+      className={`${classes.kpi} ${focusClassName}`}
+    >
       {content}
     </Paper>
   ) : (
@@ -107,31 +113,29 @@ function Kpi({
   );
 }
 
-function Section({
+function LinkedSection({
   title,
   link,
   href,
   children,
 }: {
   title: string;
-  link?: string;
-  href?: string;
+  link: string;
+  href: string;
   children: ReactNode;
 }) {
   return (
-    <Paper component="section" p="md" withBorder>
-      <Group justify="space-between" mb="xs" gap="xs">
-        <Title order={2} size="h4">
-          {title}
-        </Title>
-        {href && (
-          <Anchor component={AdminNavigationLink} href={href} size="sm" fw={600}>
-            {link}
-          </Anchor>
-        )}
-      </Group>
-      {children}
-    </Paper>
+    <Section
+      compactTitle
+      title={title}
+      actions={
+        <Anchor component={AdminNavigationLink} href={href} size="sm" fw={600}>
+          {link}
+        </Anchor>
+      }
+    >
+      <Box>{children}</Box>
+    </Section>
   );
 }
 function Row({
@@ -151,13 +155,24 @@ function Row({
       href={href}
       className={classes.row}
       underline="never"
-      c={danger ? "var(--danger)" : undefined}
+      size="md"
+      c="var(--text)"
     >
       <Box flex={1} miw={0}>
         {children}
       </Box>
-      {value !== undefined && <strong>{value}</strong>}
-      <IconChevronRight size={16} aria-hidden />
+      {value !== undefined && (
+        <Text
+          component="span"
+          size="md"
+          className={classes.rowValue}
+          fw={600}
+          c={danger ? "var(--danger)" : undefined}
+        >
+          {value}
+        </Text>
+      )}
+      <IconChevronRight size={16} color="var(--text-muted)" aria-hidden />
     </Anchor>
   );
 }
@@ -177,7 +192,7 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
   }, [tooltipOpen]);
   if (!receipts)
     return (
-      <Section title={c.week}>
+      <Section compactTitle title={c.week}>
         <Text size="sm" c="dimmed">
           {c.unavailable}
         </Text>
@@ -188,9 +203,9 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
     .reduce((a, b) => (a > b ? a : b), 0n);
   if (max === 0n)
     return (
-      <Section title={c.week}>
+      <Section compactTitle title={c.week}>
         <Stack gap="xs">
-          <Text fw={700}>{formatCommerceMoney("0", locale)}</Text>
+          <Text fw={600}>{formatCommerceMoney("0", locale)}</Text>
           <Text size="sm">{c.zero}</Text>
           <Text size="xs" c="dimmed">
             {c.beforeRefund}
@@ -199,13 +214,14 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
       </Section>
     );
   function bar(value: string, color: string) {
-    const height = Number((BigInt(value) * 10000n) / max) / 100;
-    return <Box className={classes.bar} bg={color} h={height + "%"} mih={value === "0" ? 0 : 2} />;
+    // Convert only the bounded ratio, keeping sub-pixel percentages for small receipts.
+    const height = Number((BigInt(value) * 10n ** 15n) / max) / 1e13;
+    return <Box className={classes.bar} bg={color} h={height + "%"} />;
   }
   const store = "var(--primary)",
     csa = "var(--info)";
   return (
-    <Section title={c.week}>
+    <Section compactTitle title={c.week}>
       <Stack gap="md">
         <Group gap="md">
           {[
@@ -292,7 +308,7 @@ function Overview({ data }: { data: Snapshot }) {
         <Kpi icon={IconUsers} label={c.users} value={number(data.users.total)} href="/users" />
       </SimpleGrid>
       <Box className={classes.columns}>
-        <Section title={t.common.storeOrders} href={storeOrderListHref({})} link={c.all}>
+        <LinkedSection title={t.common.storeOrders} href={storeOrderListHref({})} link={c.all}>
           {orderStatuses.map((status) => (
             <Row key={status} href={storeOrderListHref({ status })} value={number(orders[status])}>
               {storeOrderStatusLabel(status, locale)}
@@ -311,9 +327,9 @@ function Overview({ data }: { data: Snapshot }) {
           >
             {c.overdue}
           </Row>
-        </Section>
+        </LinkedSection>
         <Receipts receipts={receipts} asOf={data.as_of} />
-        <Section title={t.common.csa} href={csaRoundListPath} link={c.allRounds}>
+        <LinkedSection title={t.common.csa} href={csaRoundListPath} link={c.allRounds}>
           <Row
             href={csaPurchaseHref({ ...firstPage, status: "payment_confirmed" })}
             value={number(csa.purchase_pending_approval)}
@@ -332,7 +348,7 @@ function Overview({ data }: { data: Snapshot }) {
               {c[status]}
             </Row>
           ))}
-          <Title order={3} size="sm" my="sm">
+          <Title order={3} size="md" fw={600} my="sm">
             {c.rounds}
           </Title>
           {!csa.rounds.length && (
@@ -345,14 +361,16 @@ function Overview({ data }: { data: Snapshot }) {
             return (
               <Row key={round.id} href={roundRecordHref(round.id, {})}>
                 <Group gap="xs">
-                  <Text fw={600} size="sm">
+                  <Text fw={600} size="md">
                     {round.name}
                   </Text>
-                  <Badge variant="light" color={open ? "success" : "pending"}>
-                    {rounds.statuses[round.status]}
-                  </Badge>
+                  <Status
+                    domain="csa-round"
+                    status={round.status}
+                    label={rounds.statuses[round.status]}
+                  />
                 </Group>
-                <Text size="xs" c="dimmed" mt={4}>
+                <Text size="sm" c="dimmed" mt={4}>
                   {rounds.delivery} {formatAdminDate(round.delivery_date)} ·{" "}
                   {open ? rounds.closes : rounds.opens}{" "}
                   {formatAdminDateTime(open ? round.closes_at : round.opens_at)}
@@ -360,15 +378,15 @@ function Overview({ data }: { data: Snapshot }) {
               </Row>
             );
           })}
-        </Section>
-        <Section title={c.stock} href={STOCK_LIST_PATH} link={c.viewStock}>
+        </LinkedSection>
+        <LinkedSection title={c.stock} href={STOCK_LIST_PATH} link={c.viewStock}>
           <Row
             href={supplyRequestHref({ ...firstPage, status: "pending" })}
             value={number(stock.pending_supply_requests)}
           >
             {c.supply}
           </Row>
-          <Title order={3} size="sm" my="sm">
+          <Title order={3} size="md" fw={600} my="sm">
             {c.out}
           </Title>
           {!stock.out_of_stock_products.length && (
@@ -385,7 +403,7 @@ function Overview({ data }: { data: Snapshot }) {
               {product.name}
             </Row>
           ))}
-        </Section>
+        </LinkedSection>
       </Box>
     </>
   );
@@ -398,7 +416,9 @@ export function AdminDashboard() {
   if (!paused && (query.isPending || (query.data === null && query.isFetching)))
     return <DashboardLoading />;
   const data = query.data?.payload;
-  const refresh = () => void query.refetch();
+  async function refresh() {
+    await query.refetch({ cancelRefetch: false });
+  }
   const label = query.isFetching ? c.refreshing : c.refresh;
   return (
     <Stack gap="md" className={classes.dashboard}>
@@ -415,18 +435,12 @@ export function AdminDashboard() {
           }
         />
         {data && (
-          <Tooltip label={label}>
-            <ActionIcon
-              size={44}
-              variant="light"
-              aria-label={label}
-              loading={query.isFetching}
-              disabled={paused}
-              onClick={refresh}
-            >
-              <IconRefresh size={20} />
-            </ActionIcon>
-          </Tooltip>
+          <RefreshButton
+            label={label}
+            loading={query.isFetching}
+            disabled={paused}
+            onRefresh={refresh}
+          />
         )}
       </Group>
       {paused ? (

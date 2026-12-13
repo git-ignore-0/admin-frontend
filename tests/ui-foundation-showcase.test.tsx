@@ -1065,3 +1065,14 @@ it("restores the corresponding mobile action after resizing with a nested confir
     expect(within(detailPage).getByRole("button", { name: "Confirm review" })).toHaveFocus(),
   );
 });
+
+it("demonstrates normal, loading and disabled refresh controls", async () => {
+  render(<UiFoundationShowcase />);
+  showTab("components");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh example" }));
+  expect(await screen.findByText("Refresh action activated.")).toBeVisible();
+  const loading = screen.getByRole("button", { name: "Loading refresh example" });
+  expect(loading).toBeDisabled();
+  expect(loading).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByRole("button", { name: "Disabled refresh example" })).toBeDisabled();
+});

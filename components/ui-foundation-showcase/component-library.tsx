@@ -1,5 +1,6 @@
 "use client";
 
+import { RefreshButton } from "@/components/refresh-button";
 import {
   ActionIcon,
   Alert,
@@ -280,6 +281,19 @@ function ActionExamples() {
               Loading
             </Button>
             <Button disabled>Disabled</Button>
+          </Group>
+          <Group gap="xs">
+            <RefreshButton label="Refresh example" onRefresh={() => setLastAction("Refresh")} />
+            <RefreshButton
+              label="Loading refresh example"
+              loading
+              onRefresh={() => setLastAction("Refresh")}
+            />
+            <RefreshButton
+              label="Disabled refresh example"
+              disabled
+              onRefresh={() => setLastAction("Refresh")}
+            />
           </Group>
           {lastAction && (
             <Text role="status" size="sm" c="dimmed">

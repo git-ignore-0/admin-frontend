@@ -348,6 +348,7 @@ it.each(["initial", "cached", "revoked"])(
     if (mode === "cached") {
       expect(screen.getByText("Harvest")).toBeVisible();
       expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Refresh" })).toHaveAttribute("aria-busy", "false");
     } else expectRetired();
     expect(fetcher).toHaveBeenCalledTimes(calls);
     const next = snapshot();
@@ -526,3 +527,75 @@ it("dismisses a hover-only tooltip with Escape while focus is elsewhere", async 
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
 });
+
+it("uses a non-submitting refresh control with an accessible busy state", async () => {
+  fetcher.mockResolvedValueOnce(ok());
+  const finish = pending();
+  open();
+  await screen.findByText("Harvest");
+  const button = screen.getByRole("button", { name: "Refresh" });
+  expect(button).toHaveAttribute("type", "button");
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await screen.findByLabelText("Refreshing");
+  expect(button).toHaveAttribute("aria-busy", "true");
+  expect(button).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await finish(ok({ ...snapshot(), users: { total: 234 } }));
+  await screen.findByText("234");
+  expect(button).toBeEnabled();
+});
+it.each(["background", "retry"])(
+  "joins a %s read before the loading state renders",
+  async (mode) => {
+    fetcher.mockResolvedValueOnce(ok());
+    open();
+    await screen.findByText("Harvest");
+    if (mode === "retry") {
+      fetcher.mockResolvedValueOnce(new Response(null, { status: 500 }));
+      refreshDashboard();
+      await screen.findByRole("alert");
+    }
+    const calls = fetcher.mock.calls.length;
+    const finish = pending();
+    const button = screen.getByRole("button", { name: "Refresh" });
+    act(() => {
+      if (mode === "background") void client.refetchQueries({ queryKey: ["admin-dashboard"] });
+      else screen.getByRole("button", { name: "Try again" }).click();
+      button.click();
+    });
+    expect(fetcher).toHaveBeenCalledTimes(calls + 1);
+    expect(fetcher.mock.calls[calls][1]?.signal?.aborted).toBe(false);
+    await finish(ok({ ...snapshot(), users: { total: 234 } }));
+    await screen.findByText("234");
+  },
+);
+it.each([
+  ["0", "0", 0, 0],
+  ["100", "200", 50, 100],
+  ["1", "1000000000", 0.0000001, 100],
+  ["1", "9007199254740993", 0, 100],
+  ["9007199254740993", "9007199254740993", 100, 100],
+] as const)(
+  "scales Store %s and CSA %s together without a pixel floor",
+  async (store, csa, storePercent, csaPercent) => {
+    const data = zeroWeek();
+    Object.assign(data.receipts.days[0], { store_vnd: store, csa_vnd: csa });
+    if (store === "0") data.receipts.days[1].store_vnd = "1";
+    fetcher.mockResolvedValueOnce(ok(data));
+    open();
+    const day = await screen.findByRole("button", { name: /01\/01\/2026.*Store/ });
+    const bars = day.firstElementChild!.children;
+    expect(bars).toHaveLength(2);
+    for (const [i, expected] of [storePercent, csaPercent].entries()) {
+      const style = getComputedStyle(bars[i]);
+      expect(style.height).toMatch(/%$/);
+      expect(parseFloat(style.height)).toBeCloseTo(expected, 10);
+      expect(parseFloat(style.minHeight) || 0).toBe(0);
+    }
+    fireEvent.click(day);
+    const tooltip = await screen.findByRole("tooltip");
+    for (const value of [store, csa])
+      expect(tooltip).toHaveTextContent("₫" + BigInt(value).toLocaleString("en-US"));
+  },
+);

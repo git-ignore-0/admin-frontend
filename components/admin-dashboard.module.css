@@ -18,15 +18,30 @@
   align-items: center;
   gap: var(--mantine-spacing-xs);
   min-height: 2.75rem;
-  padding-block: var(--mantine-spacing-xs);
-  color: var(--text);
-  font-size: var(--mantine-font-size-sm);
+  position: relative;
+  min-width: 0;
+  padding: var(--mantine-spacing-xs);
+  border-radius: var(--mantine-radius-sm);
 }
-.row + .row {
-  border-top: 1px solid var(--border);
+.row + .row::before {
+  content: "";
+  position: absolute;
+  inset-inline: var(--mantine-spacing-xs);
+  top: 0;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
-.row:hover,
-.day:hover,
+@media (hover: hover) {
+  .row:hover,
+  .day:hover {
+    background: var(--surface-hover);
+  }
+  a.kpi:hover {
+    --surface: var(--surface-hover);
+    --border: var(--primary);
+  }
+}
 .row:focus-visible,
 .day:focus-visible {
   background: var(--surface-hover);
@@ -35,7 +50,7 @@
 .kpi svg {
   flex-shrink: 0;
 }
-.row strong {
+.rowValue {
   max-width: 48%;
   text-align: end;
 }
@@ -45,9 +60,6 @@
   color: var(--heading);
   height: 100%;
 }
-a.kpi:hover {
-  border-color: var(--primary);
-}
 .day {
   min-width: 0;
   flex: 1;
@@ -56,7 +68,7 @@ a.kpi:hover {
 }
 .plot {
   display: flex;
-  align-items: end;
+  align-items: flex-end;
   justify-content: center;
   height: 11rem;
   gap: 2px;
@@ -78,6 +90,6 @@ a.kpi:hover {
     padding: var(--mantine-spacing-sm);
   }
   .kpiValue {
-    font-size: var(--mantine-font-size-md);
+    font-size: var(--mantine-font-size-lg);
   }
 }

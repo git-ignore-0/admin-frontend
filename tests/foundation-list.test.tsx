@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { ListToolbar } from "@/components/list-toolbar";
+import { RefreshButton } from "@/components/refresh-button";
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { Pagination } from "@/components/pagination";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
@@ -302,6 +303,9 @@ describe("shared list toolbar", () => {
     fireEvent.click(refresh);
     expect(refresh).toBeDisabled();
     expect(refresh).toHaveAttribute("aria-busy", "true");
+    view.rerender(<ListToolbar busy refresh={{ label: "Refresh records", onRefresh }} />);
+    expect(refresh).toHaveAttribute("aria-busy", "true");
+    view.rerender(<ListToolbar refresh={{ label: "Refresh records", onRefresh }} />);
     fireEvent.click(refresh);
     expect(onRefresh).toHaveBeenCalledOnce();
 
@@ -545,4 +549,30 @@ describe("shared list states", () => {
     }
     expect(retry).toHaveBeenCalledTimes(2);
   });
+});
+
+it("keeps standalone refresh out of form submission and unlocks after rejection", async () => {
+  const submit = vi.fn((event: React.FormEvent) => event.preventDefault());
+  const onRefresh = vi.fn<() => void | Promise<void>>().mockRejectedValueOnce(new Error("failed"));
+  const control = (disabled = false) => (
+    <form onSubmit={submit}>
+      <RefreshButton label="Reload" disabled={disabled} onRefresh={onRefresh} />
+    </form>
+  );
+  const view = render(control(true));
+  const button = screen.getByRole("button", { name: "Reload" });
+  fireEvent.click(button);
+  expect(onRefresh).not.toHaveBeenCalled();
+  view.rerender(control());
+  expect(button).toHaveAttribute("type", "button");
+  await act(async () => {
+    button.click();
+    button.click();
+  });
+  expect(onRefresh).toHaveBeenCalledOnce();
+  expect(button).toBeEnabled();
+  await act(async () => button.click());
+  expect(onRefresh).toHaveBeenCalledTimes(2);
+  expect(button).toHaveAttribute("aria-busy", "false");
+  expect(submit).not.toHaveBeenCalled();
 });

@@ -12,7 +12,8 @@ import {
   TextInput,
   Tooltip,
 } from "@mantine/core";
-import { IconAdjustments, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
+import { IconAdjustments, IconSearch, IconX } from "@tabler/icons-react";
+import { RefreshButton, type RefreshButtonProps } from "@/components/refresh-button";
 import { useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { ListResultSummary } from "./pagination";
@@ -63,20 +64,12 @@ export type FilterOptions = {
   children: ReactNode;
 };
 
-type RefreshOptions = {
-  label: string;
-  /** Return the pending request or drive loading while it runs. The caller owns errors. */
-  onRefresh: () => void | Promise<void>;
-  loading?: boolean;
-  disabled?: boolean;
-};
-
 type ToolbarProps = {
   busy?: boolean;
   search?: SearchOptions;
   growSearch?: boolean;
   filterPopover?: FilterOptions;
-  refresh?: RefreshOptions;
+  refresh?: RefreshButtonProps;
   primaryAction?: ReactNode;
   wrapPrimaryAction?: boolean;
 };
@@ -128,7 +121,13 @@ export function ListToolbar(props: ToolbarProps | LegacyToolbarProps) {
             {(filterPopover || refresh) && (
               <Group gap="xs" wrap="nowrap" miw={0}>
                 {filterPopover && <ToolbarFilter filter={filterPopover} busy={busy} />}
-                {refresh && <ToolbarRefresh refresh={refresh} busy={busy} />}
+                {refresh && (
+                  <RefreshButton
+                    {...refresh}
+                    loading={refresh.loading || undefined}
+                    disabled={busy || refresh.disabled}
+                  />
+                )}
               </Group>
             )}
             {primaryAction && <div className={styles.primaryAction}>{primaryAction}</div>}
@@ -339,43 +338,6 @@ function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean 
         </Group>
       </Popover.Dropdown>
     </Popover>
-  );
-}
-
-function ToolbarRefresh({ refresh, busy }: { refresh: RefreshOptions; busy: boolean }) {
-  const inFlight = useRef(false);
-  const [pending, setPending] = useState(false);
-  const loading = pending || refresh.loading;
-  const disabled = busy || refresh.disabled || loading;
-
-  async function handleRefresh() {
-    if (disabled || inFlight.current) return;
-    inFlight.current = true;
-    setPending(true);
-    try {
-      await refresh.onRefresh();
-    } catch {
-      // The consumer owns the list request and its error presentation.
-    } finally {
-      inFlight.current = false;
-      setPending(false);
-    }
-  }
-
-  return (
-    <Tooltip label={refresh.label}>
-      <ActionIcon
-        aria-label={refresh.label}
-        aria-busy={loading}
-        disabled={disabled}
-        loading={loading}
-        onClick={handleRefresh}
-        type="button"
-        variant="default"
-      >
-        <IconRefresh size={17} aria-hidden />
-      </ActionIcon>
-    </Tooltip>
   );
 }
 
