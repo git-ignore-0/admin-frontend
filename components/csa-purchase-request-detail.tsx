@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import {
   Alert,
   Anchor,
@@ -67,6 +68,9 @@ type ApprovalRequest = {
   approvalRecorded?: true;
 };
 
+// Keep only the evidence needed to recognize a Dashboard change on readback.
+type PurchaseChange = "reject" | { paymentId: string } | "other";
+
 type Action = "approve" | "reject" | "mark-refunded";
 const sectionTitle = { c: "var(--heading)", size: "md", fw: 600 } as const;
 
@@ -120,7 +124,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
     "csa-purchase-approval",
     requestId.toLowerCase(),
   );
-  const { intent: write, controls: writeControls } = useAdminMutationIntent<true>(
+  const { intent: write, controls: writeControls } = useAdminMutationIntent<PurchaseChange>(
     "csa-purchase-write",
     requestId.toLowerCase(),
   );
@@ -233,6 +237,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
       const { signal, current } = scope.beginRead();
       activeRead.current = signal;
       const pendingWrite = writeControls.read();
+      const changed = captureDashboardChange();
       setLoading(true);
       let checkingMembership = false;
       try {
@@ -261,7 +266,8 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
             (latest.user?.id === purchaserId &&
               (latest.status === "expired" || latest.status === "rejected"))
           ) {
-            approvalControls.settle(pending, null);
+            if (approvalControls.settle(pending, null) && !pending.payload.approvalRecorded)
+              changed();
             setVerifiedReplay(null);
             setActionError("");
             setAction(null);
@@ -279,7 +285,20 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
           }
         }
         setItem(latest);
-        if (pendingWrite?.phase === "unknown") writeControls.settle(pendingWrite, null);
+        if (pendingWrite?.phase === "unknown" && writeControls.settle(pendingWrite, null)) {
+          const expected = pendingWrite.payload;
+          if (
+            expected === "reject"
+              ? latest.status === "rejected"
+              : expected !== "other" &&
+                latest.status === "approved" &&
+                Array.isArray(latest.payments) &&
+                latest.payments.some(
+                  (payment) => payment?.id === expected.paymentId && payment.status === "confirmed",
+                )
+          )
+            changed();
+        }
         setLoadError("");
         return latest;
       } catch (caught) {
@@ -336,10 +355,11 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
   async function postPurchaseChange(
     endpoint: string,
     payload: Record<string, string>,
+    change: PurchaseChange,
     matches: (saved: CSAPurchaseRequest) => boolean,
   ) {
     const current = scope.capture();
-    const attempt = writeControls.begin(true);
+    const attempt = writeControls.begin(change);
     if (!attempt) return;
     setWriteDiffers(false);
     try {
@@ -352,7 +372,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
       );
       if (!isSessionCurrent()) return;
       if (!current()) {
-        writeControls.settle(attempt, { phase: "unknown", payload: true });
+        writeControls.settle(attempt, { phase: "unknown", payload: "other" });
         return;
       }
       const matchesSubmission = matches(saved);
@@ -363,7 +383,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
     } catch (error) {
       const uncertain = isUncertainMutationError(error);
       if (isSessionCurrent()) {
-        writeControls.settle(attempt, uncertain ? { phase: "unknown", payload: true } : null);
+        writeControls.settle(attempt, uncertain ? { phase: "unknown", payload: change } : null);
       }
       if (!uncertain) throw error;
       if (current()) {
@@ -475,6 +495,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
         const matched = await postPurchaseChange(
           action,
           rejecting ? { rejection_reason: note } : { refund_note: note },
+          rejecting ? "reject" : "other",
           (saved) =>
             saved.status === "rejected" &&
             (rejecting
@@ -668,6 +689,7 @@ function PurchaseRequestRecord({ requestId, backHref }: { requestId: string; bac
       const matched = await postPurchaseChange(
         `payments/${paymentAction.sequence}/${paymentAction.kind}`,
         payload,
+        paymentAction.kind === "confirm" ? { paymentId: selectedPayment.id } : "other",
         (saved) => {
           const payment = saved.payments?.find(
             (entry) =>

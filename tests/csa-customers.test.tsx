@@ -1,3 +1,4 @@
+import { observeDashboardChanges } from "./dashboard-events";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1444,6 +1445,7 @@ describe("CSA package assignment", () => {
   });
 
   it("does not retry an assignment when the server outcome is unknown", async () => {
+    const changedDashboard = observeDashboardChanges();
     const original = vi.mocked(api).getMockImplementation()!;
     vi.mocked(api).mockImplementation(async (path, init) => {
       if (path.startsWith("admin/memberships") && init?.method === "POST") {
@@ -1492,6 +1494,7 @@ describe("CSA package assignment", () => {
       expect.anything(),
     );
     expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(changedDashboard).toHaveBeenCalledTimes(1);
   });
 
   it("reports a missing login phone separately from a supported shipping address", async () => {

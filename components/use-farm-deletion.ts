@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
@@ -31,11 +32,11 @@ type DeleteRejection = {
 type DeleteIssue = {
   verification?: "verified" | "failed";
 } & (
-  | { kind: "uncertain"; rejection?: DeleteRejection }
+  | { kind: "uncertain"; rejection?: DeleteRejection; onConfirmed: () => void }
   | { kind: "rejected"; rejection: DeleteRejection }
 );
 type DeleteAttempt =
-  | { kind: "delete"; priorUncertain: boolean; revision?: string }
+  | { kind: "delete"; issue?: DeleteIssue; revision?: string }
   | { kind: "verify"; issue: DeleteIssue };
 type DeleteResult = { issue?: DeleteIssue; rejection?: unknown };
 
@@ -90,8 +91,7 @@ export function useFarmDeletion(farmId: string) {
   });
   const latest = states.at(-1);
   const pending = latest?.status === "pending";
-  const issue =
-    latest?.attempt?.kind === "verify" && pending ? latest.attempt.issue : latest?.result?.issue;
+  const issue = pending ? latest?.attempt?.issue : latest?.result?.issue;
 
   const { mutateAsync } = useMutation({
     mutationKey: filters.mutationKey,
@@ -103,11 +103,15 @@ export function useFarmDeletion(farmId: string) {
         farmAccess(client).revision === revision &&
         !farmAccess(client).error &&
         !isFarmGone(client, farmId);
+      // A route entry can settle the same attempt before an explicit verification.
+      const unresolved = attempt.issue?.kind === "uncertain" ? attempt.issue : undefined;
+      const changed = unresolved?.onConfirmed ?? captureDashboardChange();
       const acceptError = (cause: unknown) => {
         if (!isCurrent()) return false;
         if (farmAccessDenied(cause)) retireFarmAccess(client, cause);
         if (!permitted()) return false;
         if (farmNotFound(cause)) {
+          unresolved?.onConfirmed();
           confirmFarmGone(client, farmId);
           return false;
         }
@@ -125,12 +129,14 @@ export function useFarmDeletion(farmId: string) {
           if (!acceptError(cause)) return {};
           const rejected = rejection(cause);
           if (!rejected) {
-            return uncertain(cause) || attempt.priorUncertain
-              ? { issue: { kind: "uncertain" } }
+            return uncertain(cause) || unresolved
+              ? { issue: { kind: "uncertain", onConfirmed: changed } }
               : { rejection: cause };
           }
           // A definite result for a new request cannot settle an earlier request.
-          check = { kind: attempt.priorUncertain ? "uncertain" : "rejected", rejection: rejected };
+          check = unresolved
+            ? { kind: "uncertain", rejection: rejected, onConfirmed: changed }
+            : { kind: "rejected", rejection: rejected };
         }
       }
 
@@ -180,7 +186,7 @@ export function useFarmDeletion(farmId: string) {
         return;
       attempt = {
         kind,
-        priorUncertain: oldIssue?.kind === "uncertain",
+        issue: oldIssue,
         revision: shown.revision,
       };
     }

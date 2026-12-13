@@ -1,6 +1,19 @@
-import { onlineManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  createAdminStoreOrder,
+  recoverAdminStoreOrder,
+  closeAdminStoreOrderCreation,
+} from "@/lib/admin-store-order-api";
+import {
+  focusManager,
+  onlineManager,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { observeDashboardChanges } from "./dashboard-events";
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
+import { api } from "@/lib/client-api";
 import { AdminI18nProvider, useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import Dashboard from "@/app/(admin)/dashboard/page";
@@ -28,7 +41,7 @@ function tree(session = "a", visible = true, concurrent = false) {
   return (
     <AdminI18nProvider initialLocale="en">
       <AdminQueryProvider key={session}>
-        <div data-admin-session="test">
+        <div data-admin-session={session === "a" ? "test" : session}>
           <Locale />
           <Capture />
           {concurrent && (
@@ -44,6 +57,8 @@ function tree(session = "a", visible = true, concurrent = false) {
 }
 afterEach(() => {
   cleanup();
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
   onlineManager.setOnline(true);
   vi.unstubAllGlobals();
   fetcher.mockReset();
@@ -187,13 +202,15 @@ it("relabels a retained snapshot at midnight in Vietnam", async () => {
     vi.useRealTimers();
   }
 });
-it("refetches on return and shows the scheduled selection time", async () => {
+it("refetches on stale return and shows the scheduled selection time", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   const d = snapshot();
   d.csa.rounds[0].status = "scheduled";
   d.csa.rounds[0].name = "Spring";
   fetcher.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok(d));
   const view = open();
   await screen.findByText("Harvest");
+  vi.setSystemTime(Date.now() + 31000);
   view.rerender(tree("a", false));
   view.rerender(tree());
   await screen.findByText("Spring");
@@ -597,5 +614,410 @@ it.each([
     const tooltip = await screen.findByRole("tooltip");
     for (const value of [store, csa])
       expect(tooltip).toHaveTextContent("₫" + BigInt(value).toLocaleString("en-US"));
+  },
+);
+it("reuses fresh results on remount, focus and reconnect but refreshes when stale", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  fetcher.mockImplementation(async () => ok());
+  const view = open();
+  await screen.findByText("Harvest");
+  vi.setSystemTime(Date.now() + 5000);
+  view.rerender(tree("a", false));
+  view.rerender(tree());
+  async function focus() {
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+  }
+  vi.setSystemTime(Date.now() + 5000);
+  await focus();
+  await act(async () => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  vi.setSystemTime(Date.now() + 20001);
+  await focus();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(Date.now() + 31000);
+  await act(async () => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+  });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it.each(["success", "timeout", "invalid", "quote", "unrelated"])(
+  "handles inactive Dashboard after %s",
+  async (mode) => {
+    fetcher.mockResolvedValueOnce(ok());
+    const view = open();
+    await screen.findByText("Ginger");
+    view.rerender(tree("a", false));
+    if (mode === "timeout") fetcher.mockRejectedValueOnce(new TypeError("lost"));
+    else
+      fetcher.mockResolvedValueOnce(
+        mode === "invalid" ? new Response(null, { status: 400 }) : ok(),
+      );
+    const path =
+      mode === "quote"
+        ? "admin/store-orders/quote"
+        : mode === "unrelated"
+          ? "admin/site-settings"
+          : "admin/store-orders/id/confirm";
+    const write = api(path, { method: "POST" });
+    if (mode === "timeout" || mode === "invalid") await expect(write).rejects.toThrow();
+    else await write;
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    fetcher.mockResolvedValueOnce(ok());
+    await act(async () => view.rerender(tree()));
+    expect(fetcher).toHaveBeenCalledTimes(mode === "success" || mode === "timeout" ? 3 : 2);
+  },
+);
+
+it("does not lose a write while the first Dashboard read is pending", async () => {
+  const finish = pending();
+  open();
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  fetcher
+    .mockResolvedValueOnce(ok())
+    .mockResolvedValueOnce(ok({ ...snapshot(), users: { total: 102 } }));
+  await act(async () => {
+    await api("admin/users", { method: "POST" });
+  });
+  await finish(ok());
+  await screen.findByText("102");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it.each([true, false])(
+  "fetches once at midnight even on delayed visibility (offline %s)",
+  async (offline) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-07T16:59:50Z"));
+    fetcher.mockImplementation(async () => ok());
+    open();
+    await screen.findByText("Orders today");
+    if (offline) onlineManager.setOnline(false);
+    vi.setSystemTime(new Date("2026-01-07T17:00:05Z"));
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(screen.queryByText("Orders today")).toBeNull();
+    if (offline) {
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Waiting for a network connection.",
+      );
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await act(async () => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Ginger")).toBeVisible();
+  },
+);
+it.each(["en", "vi"])(
+  "shows %s limits only at capacity and explains gross receipts",
+  async (locale) => {
+    const full = snapshot();
+    full.csa.rounds = Array.from({ length: 3 }, (_, i) => ({
+      ...full.csa.rounds[0],
+      id: full.csa.rounds[0].id.slice(0, -1) + i,
+    }));
+    const products = full.stock.out_of_stock_products;
+    full.stock.out_of_stock_products = Array.from({ length: 5 }, (_, i) => ({
+      ...products[0],
+      product_id: products[0].product_id.slice(0, -1) + i,
+    }));
+    fetcher.mockImplementation(async () => ok(full));
+    open();
+    if (locale === "vi") fireEvent.click(screen.getByText("VI"));
+    const rounds = locale === "vi" ? "Hiển thị tối đa 3 đợt." : "Showing up to 3 rounds.";
+    const stock = locale === "vi" ? "Hiển thị tối đa 5 sản phẩm." : "Showing up to 5 products.";
+    expect(await screen.findByText(rounds)).toBeVisible();
+    expect(screen.getByText(stock)).toBeVisible();
+    expect(screen.getByText(locale === "vi" ? "Trước hoàn tiền" : "Before refunds")).toBeVisible();
+    fetcher.mockResolvedValueOnce(ok());
+    fireEvent.click(screen.getByRole("button", { name: locale === "vi" ? "Làm mới" : "Refresh" }));
+    await waitFor(() => expect(screen.queryByText(rounds)).toBeNull());
+    expect(screen.queryByText(stock)).toBeNull();
+  },
+);
+
+it("invalidates a resolved first read even before TanStack writes it to cache", async () => {
+  const read = vi.spyOn(dashboardApi, "fetchAdminDashboard");
+  try {
+    read
+      .mockImplementationOnce(() => {
+        const changed = captureDashboardChange();
+        const previous = Promise.resolve(dashboardApi.parseAdminDashboard(snapshot()));
+        // Resolve the retryer, then notify before Query commits the resolved value.
+        void previous.then(() => queueMicrotask(() => queueMicrotask(changed)));
+        return previous;
+      })
+      .mockResolvedValueOnce(
+        dashboardApi.parseAdminDashboard({ ...snapshot(), users: { total: 102 } }),
+      );
+    open();
+    await screen.findByText("102");
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it.each(["write", "recovery"])(
+  "invalidates both locales after %s while away and waits for reconnect",
+  async (mode) => {
+    fetcher.mockImplementation(async () => ok());
+    const view = open();
+    await screen.findByText("Ginger");
+    fireEvent.click(screen.getByText("VI"));
+    await screen.findByText("Ginger");
+    view.rerender(tree("a", false));
+    onlineManager.setOnline(false);
+    if (mode === "recovery") {
+      fetcher.mockResolvedValueOnce(receipt());
+      await recoverAdminStoreOrder(key);
+    } else await api("admin/csa-purchase-requests/id/payments/1/confirm", { method: "POST" });
+    view.rerender(tree());
+    await screen.findByRole("status");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
+    fireEvent.click(screen.getByText("EN"));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(5));
+  },
+);
+
+const key = "11111111-1111-4111-8111-111111111111";
+const id = "22222222-2222-4222-8222-222222222222";
+function receipt(resource: string | null = id, submitted = key) {
+  return Response.json({
+    data: resource === null ? { closed: true } : { id: resource },
+    meta: {
+      action_receipt: {
+        action: "create_store_order",
+        resource_id: resource,
+        idempotency_key: submitted,
+      },
+    },
+  });
+}
+function createOrder() {
+  return createAdminStoreOrder({
+    kind: "recorded",
+    initial_status: "preparing",
+    placed_at: "2026-01-06T18:00:00Z",
+    buyer_user_id: id,
+    include_line_snapshot: true,
+    lines: [],
+    confirmation: "quote",
+    idempotency_key: key,
+  });
+}
+
+it.each([
+  ["GET", recoverAdminStoreOrder],
+  ["close-creation", closeAdminStoreOrderCreation],
+] as const)("refreshes after a late commit verified by %s", async (_, recover) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-01-06T18:00:00Z"));
+  fetcher.mockResolvedValueOnce(ok());
+  const view = open();
+  await screen.findByText("Harvest");
+  view.rerender(tree("a", false));
+  const timeout = pending();
+  const lost = expect(createOrder()).rejects.toThrow("request_timeout");
+  await timeout(Response.json({ error: "request_timeout" }, { status: 504 }));
+  await lost;
+  const early = pending();
+  view.rerender(tree());
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  await early(ok());
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  view.rerender(tree("a", false));
+  vi.setSystemTime(Date.now() + 1000);
+  const finish = pending();
+  const lookup = recover(key);
+  const committed = snapshot();
+  committed.orders.preparing++;
+  await finish(receipt());
+  await expect(lookup).resolves.toEqual({ id });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  fetcher.mockResolvedValueOnce(ok(committed));
+  await act(async () => view.rerender(tree()));
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  await waitFor(() =>
+    expect(client.getQueryData(["admin-dashboard", "en"])).toMatchObject({
+      payload: { orders: { preparing: 5 } },
+    }),
+  );
+});
+
+it.each([
+  ["missing", () => new Response(null, { status: 404 })],
+  ["malformed", () => ok({ id })],
+  ["wrong key", () => receipt(id, id)],
+] as const)("ignores a %s recovery receipt", async (_, reply) => {
+  vi.stubGlobal("fetch", fetcher);
+  const changed = observeDashboardChanges();
+  fetcher.mockResolvedValueOnce(reply());
+  await expect(recoverAdminStoreOrder(key)).rejects.toThrow();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it("signals creation once and ignores detail and closure without an order", async () => {
+  vi.stubGlobal("fetch", fetcher);
+  const changed = observeDashboardChanges();
+  fetcher
+    .mockResolvedValueOnce(receipt())
+    .mockResolvedValueOnce(ok({ id }))
+    .mockResolvedValueOnce(receipt(null, id));
+  await expect(createOrder()).resolves.toEqual({ id });
+  expect(changed).toHaveBeenCalledTimes(1);
+  await api("admin/store-orders/" + id);
+  await expect(closeAdminStoreOrderCreation(id)).resolves.toEqual({ closed: true });
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+function openHidden() {
+  vi.stubGlobal("fetch", fetcher);
+  return render(tree("a", false));
+}
+
+it.each(["unmount", "replace"])("ignores delayed recovery after session %s", async (mode) => {
+  const view = openHidden();
+  const finish = pending();
+  const recovery = recoverAdminStoreOrder(key);
+  const old = vi.spyOn(client, "invalidateQueries");
+  if (mode === "replace") {
+    delete document.documentElement.dataset.adminPageSession;
+    fetcher.mockResolvedValueOnce(ok());
+    view.rerender(tree("b"));
+    await screen.findByText("Harvest");
+  } else view.unmount();
+  await finish(receipt());
+  await recovery;
+  expect(old).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(mode === "replace" ? 2 : 1);
+});
+
+it("ignores recovery after the mounted provider retires", async () => {
+  vi.stubGlobal("fetch", fetcher);
+  let retire: (() => void) | null = null;
+  render(
+    <AdminQueryProvider
+      ref={(fn) => {
+        retire = fn;
+      }}
+    >
+      <div data-admin-session="test">
+        <Capture />
+      </div>
+    </AdminQueryProvider>,
+  );
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const finish = pending();
+  const recovery = recoverAdminStoreOrder(key);
+  act(() => retire!());
+  await finish(receipt());
+  await recovery;
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(client.getQueryCache().getAll()).toHaveLength(0);
+});
+
+it("replaces a pending read after recovery and ignores late data", async () => {
+  const finish = pending();
+  open();
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  fetcher
+    .mockResolvedValueOnce(receipt())
+    .mockResolvedValueOnce(ok({ ...snapshot(), users: { total: 102 } }));
+  await act(async () => {
+    await recoverAdminStoreOrder(key);
+  });
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  await finish(ok());
+  await screen.findByText("102");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it.each(["before", "during", "499"])("handles cancellation %s dispatch", async (mode) => {
+  vi.stubGlobal("fetch", fetcher);
+  const changed = observeDashboardChanges();
+  const controller = new AbortController();
+  if (mode === "before") controller.abort();
+  if (mode === "during")
+    fetcher.mockImplementationOnce(async () => {
+      controller.abort();
+      throw controller.signal.reason;
+    });
+  if (mode === "499") fetcher.mockResolvedValueOnce(new Response(null, { status: 499 }));
+  await expect(
+    api("admin/store-orders", { method: "POST", signal: controller.signal }),
+  ).rejects.toThrow();
+  expect(changed).toHaveBeenCalledTimes(mode === "before" ? 0 : 1);
+});
+
+it("replaces an in-flight refresh when recovery follows a distinct write", async () => {
+  fetcher.mockResolvedValueOnce(ok());
+  open();
+  await screen.findByText("Harvest");
+  fetcher
+    .mockResolvedValueOnce(ok())
+    .mockResolvedValueOnce(receipt())
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce(ok({ ...snapshot(), users: { total: 102 } }));
+  await act(async () => {
+    await Promise.all([api("admin/users", { method: "POST" }), recoverAdminStoreOrder(key)]);
+  });
+  await screen.findByText("102");
+  expect(fetcher.mock.calls[3][1]?.signal?.aborted).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(5);
+});
+
+it.each(["mutation", "recovery"])(
+  "does not revert cleared data on %s during denial",
+  async (mode) => {
+    fetcher.mockResolvedValueOnce(ok());
+    const view = open();
+    await screen.findByText("Harvest");
+    const sibling = pending();
+    view.rerender(tree("a", true, true));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    const changed = captureDashboardChange();
+    let notified = false;
+    const stop = client.getQueryCache().subscribe((event) => {
+      if (
+        event.type === "updated" &&
+        event.query.queryKey[0] === "admin-dashboard" &&
+        event.query.state.data === null &&
+        !notified
+      ) {
+        notified = true;
+        if (mode === "recovery") changed();
+        else void api("admin/users", { method: "POST" });
+      }
+    });
+    try {
+      fetcher.mockResolvedValueOnce(forbidden());
+      if (mode === "mutation") fetcher.mockResolvedValueOnce(ok());
+      const next = pending();
+      const other = pending();
+      refreshDashboard();
+      await waitFor(() => expect(client.isFetching()).toBe(2));
+      await waitFor(() => expect(notified).toBe(true));
+      await sibling(ok());
+      expectRetired();
+      const restored = snapshot();
+      restored.csa.rounds[0].name = "Restored";
+      await next(ok(restored));
+      await other(ok(restored));
+      await waitFor(() => expect(screen.getAllByText("Restored")).toHaveLength(2));
+      expect(screen.queryByText("Harvest")).toBeNull();
+    } finally {
+      stop();
+    }
   },
 );

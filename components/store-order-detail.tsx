@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import {
   ActionIcon,
   Alert,
@@ -243,6 +244,7 @@ function StoreOrderDetailContent({
   const load = useCallback(async () => {
     const latestIntent = controls.read();
     if (!isMounted() || submitting.current || latestIntent?.phase === "pending") return;
+    const changed = captureDashboardChange();
     const confirmation = latestIntent?.phase === "confirmed" ? latestIntent.receipt : null;
     const current = ++requestId.current;
     readController.current?.abort();
@@ -269,7 +271,7 @@ function StoreOrderDetailContent({
       if (isStoreOrderMissing(caught)) {
         const deletion = deleteControls.read();
         if (deletion?.phase === "pending" || deletion?.phase === "unknown") {
-          confirmDeleted(deletion);
+          confirmDeleted(deletion, [], changed);
           return;
         }
         if (deletion?.phase === "confirmed" && deletion.receipt.kind === "deleted") return;

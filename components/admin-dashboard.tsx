@@ -32,7 +32,11 @@ import { RefreshButton } from "@/components/refresh-button";
 import { PageHeading } from "@/components/page-heading";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { useVietnamDay } from "@/components/use-vietnam-day";
-import type { AdminDashboard as Snapshot } from "@/lib/admin-dashboard";
+import {
+  DASHBOARD_ROUND_LIMIT,
+  DASHBOARD_PRODUCT_LIMIT,
+  type AdminDashboard as Snapshot,
+} from "@/lib/admin-dashboard";
 import { useAdminDashboard } from "@/lib/admin-dashboard-query";
 import { dashboardCopy } from "@/lib/admin-dashboard-copy";
 import { formatAdminDate, formatAdminDateTime } from "@/lib/admin-date";
@@ -74,11 +78,13 @@ export function DashboardLoading() {
 function Kpi({
   label,
   value,
+  caption,
   icon: KpiIcon,
   href,
 }: {
   label: string;
   value: string;
+  caption?: string;
   icon: Icon;
   href?: string;
 }) {
@@ -95,6 +101,11 @@ function Kpi({
       <Text className={classes.kpiValue} fw={600} lh={1.25}>
         {value}
       </Text>
+      {caption && (
+        <Text size="xs" c="dimmed">
+          {caption}
+        </Text>
+      )}
     </Stack>
   );
   return href ? (
@@ -283,12 +294,12 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
   );
 }
 
-function Overview({ data }: { data: Snapshot }) {
+function Overview({ data, today }: { data: Snapshot; today: string }) {
   const { locale, t } = useAdminI18n();
   const c = dashboardCopy[locale];
   const rounds = csaRoundsCopy(locale);
   const { orders, receipts, csa, stock } = data;
-  const current = useVietnamDay() === data.today;
+  const current = today === data.today;
   const date = formatAdminDate(data.today);
   const number = new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format;
   return (
@@ -301,6 +312,7 @@ function Overview({ data }: { data: Snapshot }) {
         />
         <Kpi
           icon={IconReceipt}
+          caption={c.gross}
           label={current ? c.todayReceipts : `${c.receipts} · ${date}`}
           value={receipts ? formatCommerceMoney(receipts.today_total_vnd, locale) : "—"}
         />
@@ -378,6 +390,11 @@ function Overview({ data }: { data: Snapshot }) {
               </Row>
             );
           })}
+          {csa.rounds.length === DASHBOARD_ROUND_LIMIT && (
+            <Text size="xs" c="dimmed" mt="xs">
+              {c.roundLimit}
+            </Text>
+          )}
         </LinkedSection>
         <LinkedSection title={c.stock} href={STOCK_LIST_PATH} link={c.viewStock}>
           <Row
@@ -403,6 +420,11 @@ function Overview({ data }: { data: Snapshot }) {
               {product.name}
             </Row>
           ))}
+          {stock.out_of_stock_products.length === DASHBOARD_PRODUCT_LIMIT && (
+            <Text size="xs" c="dimmed" mt="xs">
+              {c.productLimit}
+            </Text>
+          )}
         </LinkedSection>
       </Box>
     </>
@@ -411,7 +433,8 @@ function Overview({ data }: { data: Snapshot }) {
 export function AdminDashboard() {
   const { locale, t } = useAdminI18n();
   const c = dashboardCopy[locale];
-  const query = useAdminDashboard(locale);
+  const today = useVietnamDay();
+  const query = useAdminDashboard(locale, today);
   const paused = query.fetchStatus === "paused";
   if (!paused && (query.isPending || (query.data === null && query.isFetching)))
     return <DashboardLoading />;
@@ -457,7 +480,7 @@ export function AdminDashboard() {
           />
         )
       )}
-      {data && <Overview data={data} />}
+      {data && <Overview data={data} today={today} />}
     </Stack>
   );
 }

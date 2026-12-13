@@ -1,3 +1,4 @@
+import { observeDashboardChanges } from "./dashboard-events";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { NextRouter } from "next/router";
@@ -351,6 +352,7 @@ it("retains the exact decision for recovery and never offers the opposite action
 });
 
 it("reconciles a concurrently processed request without claiming the decision as its own", async () => {
+  const changedDashboard = observeDashboardChanges();
   vi.mocked(decideSupplyRequest).mockRejectedValue(
     Object.assign(new Error("farm_supply_request_processed"), { status: 409 }),
   );
@@ -364,6 +366,7 @@ it("reconciles a concurrently processed request without claiming the decision as
     await screen.findByText("The request has been processed. Its current status is shown."),
   ).toBeVisible();
   expect(screen.queryByText("Supply request approved.")).not.toBeInTheDocument();
+  expect(changedDashboard).toHaveBeenCalledTimes(1);
 });
 
 it("identifies the item in product identity and source generation conflicts", async () => {

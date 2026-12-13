@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import { ActionIcon, List, Stack, Text, Tooltip } from "@mantine/core";
 import { IconTrash } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -104,10 +105,15 @@ export function useStoreOrderDeleteIntent(orderId: string, order: StoreOrder | n
   const uncertain = intent?.phase === "unknown" && intent.payload.reread === null;
   const outcome = intent?.phase === "confirmed" ? intent.receipt : null;
   const confirmDeleted = useCallback(
-    (attempt: NonNullable<ReturnType<typeof controls.begin>>, farmIds: string[] = []) => {
+    (
+      attempt: NonNullable<ReturnType<typeof controls.begin>>,
+      farmIds: string[] = [],
+      recovered?: () => void,
+    ) => {
       const { code, farmIds: submittedFarms } = attempt.payload;
       if (!controls.settle(attempt, { phase: "confirmed", receipt: { kind: "deleted", code } }))
         return;
+      recovered?.();
       client.setQueryData<number>(storeOrderListRevisionKey, (revision) => (revision ?? 0) + 1);
       void reconcileDeletedStoreOrderCache(client, orderId, [
         ...new Set([...submittedFarms, ...farmIds]),
@@ -299,13 +305,14 @@ export function StoreOrderDelete({
   // Settles an unknown outcome: a missing order was deleted; a present one was not, and
   // its request stays for the next delete.
   const reconcile = async (attempt: Attempt, current: () => boolean, farmIds: string[]) => {
+    const changed = captureDashboardChange();
     const startedAt = performance.now();
     let fresh: StoreOrder;
     try {
       fresh = await getStoreOrder(order.id, undefined, { shouldRedirectToLogin: current });
     } catch (caught) {
       if (isStoreOrderMissing(caught)) {
-        confirmDeleted(attempt, farmIds);
+        confirmDeleted(attempt, farmIds, changed);
       } else if (isProtectedDataError(caught)) {
         controls.settle(attempt, {
           phase: "confirmed",

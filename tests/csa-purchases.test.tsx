@@ -1,3 +1,4 @@
+import { observeDashboardChanges } from "./dashboard-events";
 import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime";
 import type { NextRouter } from "next/router";
 import { selectOption } from "./select-option";
@@ -554,6 +555,7 @@ describe("CSA purchase request admin", () => {
   ])(
     "requires readback after losing the response for %s",
     async (endpoint, label, confirmLabel, inputLabel) => {
+      const changedDashboard = observeDashboardChanges();
       const initial: CSAPurchaseRequest = endpoint.startsWith("payments/")
         ? installmentRequest
         : endpoint === "mark-refunded"
@@ -610,6 +612,7 @@ describe("CSA purchase request admin", () => {
       expect(
         vi.mocked(api).mock.calls.filter(([url]) => url === `${path}/${endpoint}`),
       ).toHaveLength(1);
+      expect(changedDashboard).toHaveBeenCalledTimes(endpoint === "payments/2/confirm" ? 1 : 0);
     },
   );
 
@@ -1300,6 +1303,7 @@ describe("CSA purchase request admin", () => {
   it.each(["response", "readback"])(
     "checks the actual approval start date through %s",
     async (outcome) => {
+      const changedDashboard = observeDashboardChanges();
       let approvalSent = false;
       vi.mocked(api).mockImplementation(async (path) => {
         if (path.endsWith("/approve")) {
@@ -1330,6 +1334,7 @@ describe("CSA purchase request admin", () => {
       );
       expect(screen.queryByText("Đã duyệt yêu cầu mua CSA.")).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
+      expect(changedDashboard).toHaveBeenCalledTimes(outcome === "readback" ? 1 : 0);
     },
   );
 

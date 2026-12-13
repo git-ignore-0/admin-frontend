@@ -1,6 +1,10 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
+import { DASHBOARD_ROUND_LIMIT, DASHBOARD_PRODUCT_LIMIT } from "@/lib/admin-dashboard";
 
 const vi = {
+  gross: "Trước hoàn tiền",
+  roundLimit: `Hiển thị tối đa ${DASHBOARD_ROUND_LIMIT} đợt.`,
+  productLimit: `Hiển thị tối đa ${DASHBOARD_PRODUCT_LIMIT} sản phẩm.`,
   updated: "Cập nhật",
   refresh: "Làm mới",
   refreshing: "Đang làm mới",
@@ -29,6 +33,9 @@ const vi = {
   noProducts: "Không có sản phẩm hết hàng.",
 };
 const en: typeof vi = {
+  gross: "Before refunds",
+  roundLimit: `Showing up to ${DASHBOARD_ROUND_LIMIT} rounds.`,
+  productLimit: `Showing up to ${DASHBOARD_PRODUCT_LIMIT} products.`,
   updated: "Updated",
   refresh: "Refresh",
   refreshing: "Refreshing",

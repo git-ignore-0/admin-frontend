@@ -1,3 +1,4 @@
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import { commerceCommandVersion, COMMERCE_CONTRACT_HEADER } from "@/lib/commerce-contract";
 import { isCommerceSaleMode, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import { isoDateToAdminInput } from "@/lib/admin-date";
@@ -644,10 +645,17 @@ export function removeFarmProductsBulk(farmId: string, intent: FarmProductBulkRe
   }).then((payload) => requireBulkRemoveReceipt(payload, farmId, intent, false));
 }
 
-export function recoverFarmProductBulkRemove(farmId: string, intent: FarmProductBulkRemoveIntent) {
-  return apiEnvelope<unknown>(
+export async function recoverFarmProductBulkRemove(
+  farmId: string,
+  intent: FarmProductBulkRemoveIntent,
+) {
+  const changed = captureDashboardChange();
+  const response = await apiEnvelope<unknown>(
     creationReceiptPath(bulkRemovePath(farmId), intent.idempotency_key),
-  ).then((payload) => requireBulkRemoveReceipt(payload, farmId, intent, true));
+  );
+  const receipt = requireBulkRemoveReceipt(response, farmId, intent, true);
+  changed();
+  return receipt;
 }
 
 type BatchSource = SourceRevision &
@@ -939,13 +947,15 @@ export function postFarmBulkSupply(farmId: string, intent: FarmBulkIntent) {
   }).then((payload) => requireBulkReceipt(payload, farmId, intent, false));
 }
 
-export function recoverFarmBulkSupply(
+export async function recoverFarmBulkSupply(
   farmId: string,
   intent: FarmBulkIntent,
   signal?: AbortSignal,
 ) {
   const query = new URLSearchParams({ creation_key: intent.idempotency_key });
-  return apiEnvelope<unknown>(`${bulkSupplyPath(farmId)}?${query}`, { signal }).then((payload) =>
-    requireBulkReceipt(payload, farmId, intent, true),
-  );
+  const changed = captureDashboardChange();
+  const response = await apiEnvelope<unknown>(`${bulkSupplyPath(farmId)}?${query}`, { signal });
+  const receipt = requireBulkReceipt(response, farmId, intent, true);
+  changed();
+  return receipt;
 }

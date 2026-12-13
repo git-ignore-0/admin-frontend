@@ -5,6 +5,9 @@ import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 
+export const DASHBOARD_ROUND_LIMIT = 3;
+export const DASHBOARD_PRODUCT_LIMIT = 5;
+
 function record(value: unknown) {
   if (!isApiObject(value)) throw invalidApiResponse();
   return value;
@@ -118,12 +121,12 @@ export function parseAdminDashboard(value: unknown) {
       scheduled: count(csa.scheduled),
       frozen: count(csa.frozen),
       purchase_pending_approval: count(csa.purchase_pending_approval),
-      rounds: list(csa.rounds, 3, round),
+      rounds: list(csa.rounds, DASHBOARD_ROUND_LIMIT, round),
     },
     users: { total: count(record(data.users).total) },
     stock: {
       pending_supply_requests: count(stock.pending_supply_requests),
-      out_of_stock_products: list(stock.out_of_stock_products, 5, product),
+      out_of_stock_products: list(stock.out_of_stock_products, DASHBOARD_PRODUCT_LIMIT, product),
     },
   };
 }

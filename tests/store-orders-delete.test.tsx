@@ -1,3 +1,4 @@
+import { observeDashboardChanges } from "./dashboard-events";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -156,6 +157,7 @@ it("says an order that never took stock leaves the stock alone", async () => {
 });
 
 it("treats an unknown outcome as deleted when the order is gone", async () => {
+  const changedDashboard = observeDashboardChanges();
   const order = adminOrder();
   view(order);
   const dialog = await openDelete();
@@ -164,6 +166,7 @@ it("treats an unknown outcome as deleted when the order is gone", async () => {
     .mockRejectedValueOnce(apiError(404, "store_order_not_found"));
   fireEvent.click(within(dialog).getByRole("button", { name: "Xóa đơn" }));
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/store-orders"));
+  expect(changedDashboard).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the same request when an unknown outcome left the order in place", async () => {
@@ -656,6 +659,7 @@ it.each(["the delete", "the reread"])(
 );
 
 it("confirms the delete when the follow-up detail read finds the order missing", async () => {
+  const changedDashboard = observeDashboardChanges();
   const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
   const order = adminOrder();
   const route = routed(order);
@@ -678,6 +682,7 @@ it("confirms the delete when the follow-up detail read finds the order missing",
   expect(invalidate).toHaveBeenCalledWith({ queryKey: stockReportKey });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: farmSupplyKey(farmA) });
   expect(deleteCalls()).toHaveLength(1);
+  expect(changedDashboard).toHaveBeenCalledTimes(1);
 });
 
 it("refreshes a list that was opened before the delete completed", async () => {
