@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { redirect } from "next/navigation";
 
+import { AdminLoginRedirect } from "@/components/admin-login-redirect";
 import { AdminShell } from "@/components/admin-shell";
 import { adminSessionBinding, readSession } from "@/lib/session";
 
 export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const session = await readSession();
-  if (!session) redirect("/login");
+  if (!session) return <AdminLoginRedirect />;
   const { name, email, login_phone_number } = session.user;
   const sessionBinding = adminSessionBinding(session);
   const orderRecoveryScope = createHash("sha256")

@@ -1,10 +1,10 @@
 import type { IconName } from "@/components/admin-icon";
 import type { AdminDictionary } from "@/lib/admin-i18n";
 
-export const ADMIN_HOME_PATH = "/store-orders";
+export const ADMIN_HOME_PATH = "/dashboard";
 
 export type AdminNavigationSectionKey =
-  "store" | "csa" | "farms" | "promotions" | "community" | "website" | "settings";
+  "dashboard" | "store" | "csa" | "farms" | "promotions" | "community" | "website" | "settings";
 type ChildScreenLabels = { new?: string; record: string; edit?: string };
 export type AdminNavigationItem = {
   href: string;
@@ -24,6 +24,10 @@ export type AdminBreadcrumbItem = { label: string; href?: string };
 
 export function isInternalAdminHref(href: string) {
   return href.startsWith("/") && !/^\/(\/|%2f|%5c)/i.test(href) && !/[\\\s\p{Cc}]/u.test(href);
+}
+
+export function loginHref(returnTo: string) {
+  return `/login?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
 function atOrBelow(pathname: string, href: string) {
@@ -50,12 +54,18 @@ export function activeAdminSection(pathname: string, sections: readonly AdminNav
 export function adminNavigation(t: AdminDictionary): readonly AdminNavigationSection[] {
   return [
     {
+      key: "dashboard",
+      label: t.common.dashboard,
+      icon: "dashboard",
+      items: [{ href: ADMIN_HOME_PATH, label: t.common.dashboard, icon: "dashboard" }],
+    },
+    {
       key: "store",
       label: t.common.storeCatalog,
       icon: "store",
       items: [
         {
-          href: ADMIN_HOME_PATH,
+          href: "/store-orders",
           label: t.common.storeOrders,
           icon: "orders",
           childScreens: { new: t.breadcrumb.createStoreOrder, record: t.breadcrumb.orderDetails },

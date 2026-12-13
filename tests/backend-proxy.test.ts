@@ -2687,3 +2687,20 @@ it.each(["legacy", "mixed"])(
     );
   },
 );
+it("binds dashboard reads to the rendered session and prevents shared caching", async () => {
+  const url = "https://admin.example.test/api/backend/admin/dashboard?locale=en";
+  const context = { params: Promise.resolve({ path: ["admin", "dashboard"] }) };
+  const upstream = vi.fn().mockResolvedValue(Response.json({ data: {} }));
+  vi.stubGlobal("fetch", upstream);
+  expect(
+    (await GET(pageRequest(url, { headers: { "x-nfv-admin-session": "stale" } }), context)).status,
+  ).toBe(409);
+  expect(upstream).not.toHaveBeenCalled();
+  const response = await GET(pageRequest(url), context);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(String(upstream.mock.calls[0][0])).toBe(
+    "https://auth.example.test/api/v1/admin/dashboard?locale=en",
+  );
+  expect(upstream.mock.calls[0][1].cache).toBe("no-store");
+});

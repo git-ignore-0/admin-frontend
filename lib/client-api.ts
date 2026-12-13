@@ -1,3 +1,4 @@
+import { loginHref } from "@/lib/admin-navigation";
 import { COMMERCE_CONTRACT_HEADER, usesCommerceContract } from "@/lib/commerce-contract";
 import {
   invalidApiResponse,
@@ -72,7 +73,7 @@ function enforceSession(
   // Retire protected caches even when an obsolete operation opts out of redirecting.
   if (binding) notifySessionChanged(binding);
   if (shouldRedirect) {
-    window.location.assign(`/login?returnTo=${encodeURIComponent(window.location.pathname)}`);
+    window.location.assign(loginHref(window.location.pathname + (window.location.search ?? "")));
   }
   throw Object.assign(new Error("session_expired"), { status: response.status });
 }

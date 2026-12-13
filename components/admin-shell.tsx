@@ -239,7 +239,25 @@ export function AdminShell({ user, sessionBinding, orderRecoveryScope, children 
     return (
       <Stack gap={15} component="nav" aria-label={t.common.navigation} px={10} py={16}>
         {sections.map((section: AdminNavigationSection) =>
-          compact ? (
+          section.key === "dashboard" ? (
+            compact ? (
+              <Tooltip key={section.key} label={section.label} position="right">
+                <ActionIcon
+                  component={AdminNavigationLink}
+                  href={ADMIN_HOME_PATH}
+                  size={40}
+                  aria-label={section.label}
+                  aria-current={activeSection === section ? "page" : undefined}
+                  variant={activeSection === section ? "light" : "subtle"}
+                  color={activeSection === section ? "forest" : "gray"}
+                >
+                  <Icon name={section.icon} />
+                </ActionIcon>
+              </Tooltip>
+            ) : (
+              itemLink(section.items[0], onNavigate)
+            )
+          ) : compact ? (
             <Menu
               key={`${section.key}:${pathname}`}
               position="right-start"

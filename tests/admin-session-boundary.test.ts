@@ -320,7 +320,9 @@ describe("admin requests scoped to the rendered session", () => {
   });
 
   it.each([
-    ["/store-orders", ""],
+    ["/dashboard", ""],
+    ["/dashboard", "?returnTo=%2F%2Fevil.example"],
+    ["/store-orders?status=shipping", "?returnTo=%2Fstore-orders%3Fstatus%3Dshipping"],
     ["/users", "?returnTo=%2Fusers"],
   ])("redirects through Core authorization and returns to %s", async (returnTo, query) => {
     const browser: Jar = new Map();
