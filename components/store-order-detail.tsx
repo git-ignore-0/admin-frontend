@@ -35,9 +35,9 @@ import { RecordDetailField, RecordDetailFields } from "@/components/record-detai
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { StoreOrderProducts } from "@/components/store-order-products";
 import {
-  StoreOrderInvoiceDialog,
+  StoreOrderPrintDialog,
   StoreOrderPrintButton,
-} from "@/components/store-order-invoice-dialog";
+} from "@/components/store-order-print-dialog";
 import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { StoreOrderSummary } from "@/components/store-order-summary";
@@ -72,7 +72,6 @@ import {
   storeOrderListHref,
   storePaymentMethods,
   type StorePrepareDraft,
-  canPrintStoreOrder,
 } from "@/lib/store-orders";
 import {
   storeCancellationReason,
@@ -172,7 +171,7 @@ function StoreOrderDetailContent({
   const requestId = useRef(0);
   const readController = useRef<AbortController | null>(null);
   const { shareOrder, sharingOrderId, cancelShare } = useStoreOrderShare(publicOrigin, orderId);
-  const [invoiceOpener, setInvoiceOpener] = useState<HTMLButtonElement | null>(null);
+  const [printOpener, setPrintOpener] = useState<HTMLButtonElement | null>(null);
   const refreshControl = useRef<HTMLButtonElement>(null);
   const initialRead = useRef(false);
   const submitting = useRef(false);
@@ -220,7 +219,7 @@ function StoreOrderDetailContent({
     (discardIntent: boolean) => {
       discardPendingReads();
       cancelShare();
-      setInvoiceOpener(null);
+      setPrintOpener(null);
       setOrder(null);
       setDraft(new Map());
       csaRevision.current = null;
@@ -614,11 +613,11 @@ function StoreOrderDetailContent({
   return (
     <Stack gap="md" miw={0} ref={layoutRef}>
       {breadcrumb}
-      {invoiceOpener && (
-        <StoreOrderInvoiceDialog
+      {printOpener && (
+        <StoreOrderPrintDialog
           order={order}
-          opener={invoiceOpener}
-          onClose={() => setInvoiceOpener(null)}
+          opener={printOpener}
+          onClose={() => setPrintOpener(null)}
         />
       )}
       <Group component="header" justify="space-between" align="flex-start" gap="md">
@@ -675,10 +674,7 @@ function StoreOrderDetailContent({
               </ActionIcon>
             </Tooltip>
           )}
-          <StoreOrderPrintButton
-            disabled={actionBusy || !canPrintStoreOrder(order)}
-            onClick={setInvoiceOpener}
-          />
+          <StoreOrderPrintButton disabled={loading || actionBusy} onClick={setPrintOpener} />
           <StoreOrderShareButton
             loading={sharingOrderId === orderId}
             onClick={() =>

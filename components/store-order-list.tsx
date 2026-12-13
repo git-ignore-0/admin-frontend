@@ -43,7 +43,7 @@ import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { SortableTh } from "@/components/sortable-th";
 import { openRecordFromRow } from "@/components/record-row-navigation";
-import { StoreOrderInvoiceDialog } from "@/components/store-order-invoice-dialog";
+import { StoreOrderPrintDialog } from "@/components/store-order-print-dialog";
 import { useStoreOrderShare } from "@/components/store-order-share";
 import { StoreOrderListNoteDialog } from "@/components/store-order-note-dialog";
 import {
@@ -59,7 +59,6 @@ import { userAccountPhone } from "@/lib/admin-users";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import {
-  canPrintStoreOrder,
   duplicateStoreOrderHref,
   formatStoreMoney,
   formatStoreDeliveryDate,
@@ -396,11 +395,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
   return (
     <Stack ref={contentRef} component="section" aria-busy={loading} gap="md" miw={0}>
       {dialog?.kind === "print" && (
-        <StoreOrderInvoiceDialog
-          order={dialog.order}
-          opener={dialog.opener}
-          onClose={closeDialog}
-        />
+        <StoreOrderPrintDialog order={dialog.order} opener={dialog.opener} onClose={closeDialog} />
       )}
       {dialog?.kind === "note" && (
         <StoreOrderListNoteDialog
@@ -707,11 +702,10 @@ function OrderMenu({
           {c.share}
         </Menu.Item>
         <Menu.Item
-          disabled={!canPrintStoreOrder(order)}
           onClick={() => trigger.current && onOpen("print", trigger.current)}
           leftSection={<IconPrinter size={16} aria-hidden />}
         >
-          {c.printInvoice}
+          {c.printOrder}
         </Menu.Item>
         {order.allowed_actions.includes("edit_note") && (
           <Menu.Item

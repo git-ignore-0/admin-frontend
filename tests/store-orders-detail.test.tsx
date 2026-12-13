@@ -14,6 +14,7 @@ import { adminDictionaries, type AdminLocale } from "@/lib/admin-i18n";
 import { adminNavigation, resolveAdminBreadcrumbs } from "@/lib/admin-navigation";
 import { api } from "@/lib/client-api";
 import type { StoreOrder } from "@/lib/types";
+import { deferred } from "@/tests/deferred";
 import layout from "@/components/store-order-detail.module.css";
 import {
   adminDeliveredStoreOrderFixture,
@@ -184,6 +185,31 @@ function view(locale: AdminLocale = "vi") {
 }
 
 describe("Store order detail", () => {
+  it("opens the order sheet from a pending order", async () => {
+    vi.mocked(api).mockResolvedValue(storeOrderFixture());
+    view("vi");
+
+    fireEvent.click(await screen.findByRole("button", { name: "In đơn hàng" }));
+    const dialog = await screen.findByRole("dialog", { name: "In đơn hàng" });
+    expect(within(dialog).getByRole("heading", { name: "Phiếu đặt hàng" })).toBeVisible();
+    expect(within(dialog).getByRole("tab", { name: "Hóa đơn bán hàng" })).toBeDisabled();
+    expect(vi.mocked(api)).toHaveBeenCalledOnce();
+  });
+
+  it("blocks printing while refreshing the order", async () => {
+    const pending = deferred<StoreOrder>();
+    vi.mocked(api)
+      .mockResolvedValueOnce(adminDeliveredStoreOrderFixture())
+      .mockReturnValueOnce(pending.promise);
+    view("en");
+
+    const opener = await screen.findByRole("button", { name: "Print order" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(opener).toBeDisabled();
+    await act(async () => pending.resolve(adminDeliveredStoreOrderFixture()));
+    expect(opener).toBeEnabled();
+  });
+
   it("opens the invoice from the print button and prints it", async () => {
     const order = adminDeliveredStoreOrderFixture();
     vi.mocked(api).mockResolvedValue(order);
@@ -191,7 +217,7 @@ describe("Store order detail", () => {
     vi.stubGlobal("print", print);
     view("en");
 
-    const opener = await screen.findByRole("button", { name: "Print invoice" });
+    const opener = await screen.findByRole("button", { name: "Print order" });
     opener.focus();
     fireEvent.click(opener);
     const dialog = await screen.findByRole("dialog");

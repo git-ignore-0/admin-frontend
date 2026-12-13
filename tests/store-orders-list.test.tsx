@@ -2,6 +2,7 @@ import { selectOption } from "@/tests/select-option";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime";
+import { createRef, type Ref } from "react";
 import type { NextRouter } from "next/router";
 import { deferred } from "@/tests/deferred";
 
@@ -69,11 +70,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function scene(locale: "vi" | "en" = "vi", showList = true) {
+function scene(locale: "vi" | "en" = "vi", showList = true, retire?: Ref<() => void>) {
   return (
     <RouterContext.Provider value={navigation as unknown as NextRouter}>
       <AdminI18nProvider initialLocale={locale}>
-        <AdminQueryProvider>
+        <AdminQueryProvider ref={retire}>
           <ToastProvider>
             <AdminNavigationProvider value={navigation.push}>
               {showList && <StoreOrderList publicOrigin={publicOrigin} />}
@@ -121,7 +122,7 @@ it("groups actions in a row menu and shares only the clicked order", async () =>
       expect(menu.getAllByRole("menuitem").map((node) => node.textContent)).toEqual([
         "Duplicate order",
         "Share",
-        "Print invoice",
+        "Print order",
         "Internal note",
         ...(order === second ? ["Delete order"] : []),
       ]);
@@ -150,6 +151,48 @@ it("groups actions in a row menu and shares only the clicked order", async () =>
   }
 });
 
+it("prints a pending order and uses the latest details when list statuses are stale", async () => {
+  const first = storeOrderFixture();
+  const second = storeOrderFixture({
+    id: "99999999-9999-4999-8999-999999999999",
+    reference_code: "NFV-STORE-002",
+  });
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [first, second],
+    meta: { page: 1, page_size: 20, total: 2 },
+  });
+  vi.mocked(api)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(storeOrderFixture({ ...second, status: "pending_delivery" }));
+  view("en");
+  const [firstButton, secondButton] = await screen.findAllByRole("button", {
+    name: "Order actions",
+  });
+
+  fireEvent.click(firstButton);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
+  const sheet = within(await screen.findByRole("dialog", { name: "Print order" }));
+  expect(sheet.getByRole("heading", { name: "Order Sheet" })).toBeVisible();
+  expect(sheet.getByRole("tab", { name: "Sales invoice" })).toBeDisabled();
+  fireEvent.click(sheet.getByRole("radio", { name: "Tiếng Việt" }));
+  expect(sheet.getByRole("heading", { name: "Phiếu đặt hàng" })).toBeVisible();
+  fireEvent.click(sheet.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(secondButton);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
+  const invoice = within(await screen.findByRole("dialog", { name: "Print order" }));
+  expect(invoice.getByRole("heading", { name: "Invoice" })).toBeVisible();
+  expect(invoice.getByRole("article")).toHaveTextContent(second.reference_code);
+  expect(invoice.getByRole("article")).not.toHaveTextContent(first.reference_code);
+  fireEvent.click(invoice.getByRole("tab", { name: "Order sheet" }));
+  expect(invoice.getByRole("heading", { name: "Order Sheet" })).toBeVisible();
+  expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([
+    `admin/store-orders/${first.id}`,
+    `admin/store-orders/${second.id}`,
+  ]);
+});
+
 it("opens the invoice for the clicked row and restores focus on Escape", async () => {
   const first = storeOrderFixture();
   const second = adminDeliveredStoreOrderFixture({
@@ -168,7 +211,7 @@ it("opens the invoice for the clicked row and restores focus on Escape", async (
   const opener = within(lastCell).getByRole("button", { name: "Order actions" });
   opener.focus();
   fireEvent.click(opener);
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Print invoice" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
 
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
@@ -182,7 +225,7 @@ it("opens the invoice for the clicked row and restores focus on Escape", async (
   expect(opener).toHaveFocus();
 });
 
-it("shows an error and no invoice when loading the order fails", async () => {
+it("shows an error and no print dialog when loading the order fails", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({
     data: [storeOrderFixture({ status: "pending_delivery" })],
     meta: { page: 1, page_size: 20, total: 1 },
@@ -191,12 +234,33 @@ it("shows an error and no invoice when loading the order fails", async () => {
   view("en");
 
   fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Print invoice" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
-it("disables other print buttons while one invoice loads", async () => {
+it("ignores a print response that arrives after the admin session is retired", async () => {
+  const order = storeOrderFixture({ status: "pending_review" });
+  const pending = deferred<typeof order>();
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [order],
+    meta: { page: 1, page_size: 20, total: 1 },
+  });
+  vi.mocked(api).mockReturnValueOnce(pending.promise);
+  const retire = createRef<() => void>();
+  render(scene("en", true, retire));
+
+  fireEvent.click(await screen.findByRole("button", { name: "Order actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
+  await waitFor(() => expect(api).toHaveBeenCalledOnce());
+  act(() => retire.current!());
+  await act(async () => pending.resolve(order));
+
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(document.querySelector(".store-order-invoice-portal")).toBeNull();
+});
+
+it("disables other print buttons while one order loads", async () => {
   const first = storeOrderFixture({ status: "pending_delivery" });
   const second = adminDeliveredStoreOrderFixture({
     id: "99999999-9999-4999-8999-999999999999",
@@ -214,7 +278,7 @@ it("disables other print buttons while one invoice loads", async () => {
     name: "Order actions",
   });
   fireEvent.click(firstButton);
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Print invoice" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
   await waitFor(() => expect(secondButton).toBeDisabled());
   await act(async () => pending.resolve(first));
   expect(await screen.findByRole("dialog")).toBeVisible();

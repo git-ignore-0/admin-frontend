@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation } from "@/lib/admin-navigation";
 import {
-  canPrintStoreOrder,
+  canPrintStoreInvoice,
   IdempotencyKeyStore,
   buildStoreOrderQuery,
   formatStoreMoney,
@@ -424,12 +424,13 @@ describe("Invoice printing", () => {
     ["pending_review", null, false],
     ["preparing", null, false],
     ["cancelled", null, false],
+    ["cancelled", "invalid", false],
     ["pending_delivery", "2026-10-31T09:00:00Z", true],
     ["shipping", "2026-10-31T09:00:00Z", true],
     ["delivered", null, true],
     ["completed", null, true],
     ["cancelled", "2026-10-31T09:00:00Z", true],
   ] as const)("%s with prepared_at %s prints: %s", (status, prepared_at, expected) => {
-    expect(canPrintStoreOrder({ status, prepared_at })).toBe(expected);
+    expect(canPrintStoreInvoice({ status, prepared_at })).toBe(expected);
   });
 });

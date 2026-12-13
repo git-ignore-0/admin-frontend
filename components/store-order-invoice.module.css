@@ -126,7 +126,44 @@
   }
 }
 
-/* Print only the invoice: hide the page and the dialog chrome around it. */
+.shortLabel {
+  display: none;
+}
+
+@media screen and (max-width: 520px) {
+  .fullLabel {
+    display: none;
+  }
+
+  .shortLabel {
+    display: inline;
+  }
+
+  .title {
+    font-size: 20px;
+  }
+
+  .logo {
+    max-width: 36%;
+  }
+
+  .meta dd {
+    overflow-wrap: anywhere;
+  }
+
+  [data-document="sheet"] .table td.num:last-child {
+    white-space: normal;
+  }
+}
+
+/* Match the shared short-height layout despite the modal's overflow specificity. */
+@media screen and (max-height: 16rem) {
+  .printInner .printContent[data-modal-content] {
+    overflow-y: auto;
+  }
+}
+
+/* Print only the active document. */
 @media print {
   .noPrint {
     display: none !important;

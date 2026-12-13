@@ -660,7 +660,7 @@ export { formatCommerceMoney as formatStoreMoney } from "@/lib/commerce-quantity
  * The invoice needs the final quantities, so it opens once the order is prepared. An
  * order cancelled before that never had them.
  */
-export function canPrintStoreOrder(order: Pick<StoreOrder, "status" | "prepared_at">) {
+export function canPrintStoreInvoice(order: Pick<StoreOrder, "status" | "prepared_at">) {
   if (order.status === "cancelled") return isTimestamp(order.prepared_at);
   return order.status !== "pending_review" && order.status !== "preparing";
 }

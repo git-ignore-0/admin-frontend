@@ -1,5 +1,49 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
-import type { StoreOrderPaymentQr, StorePaymentMethod, StorePaymentStatus } from "@/lib/types";
+import { formatCommerceQuantity } from "@/lib/commerce-quantity";
+import { formatDecimalInput } from "@/lib/numeric-input";
+import type {
+  StoreOrder,
+  StoreOrderLine,
+  StoreOrderPaymentQr,
+  StorePaymentMethod,
+  StorePaymentStatus,
+} from "@/lib/types";
+
+export type OrderSheetData = {
+  referenceCode: string;
+  rows: { id: string; name: string; quantity: string }[];
+};
+
+export function productPrintLabels(
+  line: StoreOrderLine,
+  locale: AdminLocale,
+): { name: string; unit: string } {
+  return {
+    name: line.names?.[locale] || line.name,
+    unit: line.unit_labels?.[locale] || line.unit_label,
+  };
+}
+
+function formatOrderedQuantity(line: StoreOrderLine, unit: string, locale: AdminLocale) {
+  const quantity = formatCommerceQuantity(line.ordered_quantity, line.sale_mode, locale);
+  if (line.sale_mode === "weight") return quantity;
+
+  const size = formatDecimalInput(line.unit_size);
+  if (size === "1") return `${quantity} ${unit}`;
+
+  const localizedSize = locale === "vi" ? size.replace(".", ",") : size;
+  return `${quantity} × ${localizedSize} ${unit}`;
+}
+
+export function buildOrderSheet(order: StoreOrder, locale: AdminLocale): OrderSheetData {
+  return {
+    referenceCode: order.reference_code,
+    rows: order.lines.map((line) => {
+      const { name, unit } = productPrintLabels(line, locale);
+      return { id: line.id, name, quantity: formatOrderedQuantity(line, unit, locale) };
+    }),
+  };
+}
 
 /** The VietQR image of the transfer Core describes; the order code is the transfer content. */
 export function storeOrderQrImageUrl({ qr_payload: qr }: StoreOrderPaymentQr) {
@@ -22,7 +66,6 @@ export const storeOrderInvoiceSeller: {
 const copy = {
   vi: {
     title: "Hóa đơn",
-    logoAlt: "Natural Farming Vietnam",
     invoiceNumber: "Mã đơn hàng",
     dateOfIssue: "Ngày đặt",
     orderStatus: "Trạng thái đơn hàng",
@@ -52,7 +95,6 @@ const copy = {
   },
   en: {
     title: "Invoice",
-    logoAlt: "Natural Farming Vietnam",
     invoiceNumber: "Order number",
     dateOfIssue: "Date placed",
     orderStatus: "Order status",

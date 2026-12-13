@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderInvoice } from "@/components/store-order-invoice";
-import { StoreOrderInvoiceDialog } from "@/components/store-order-invoice-dialog";
+import { StoreOrderPrintDialog } from "@/components/store-order-print-dialog";
 import { getAdministrativeProvinces, getAdministrativeWards } from "@/lib/administrative-units";
 import { formatStoreMoney } from "@/lib/store-orders";
 import type { StoreOrder } from "@/lib/types";
@@ -48,15 +48,31 @@ function invoice(order: StoreOrder, locale: "vi" | "en" = "vi") {
   return render(<StoreOrderInvoice order={order} locale={locale} location="" />);
 }
 
-function dialogView(order = storeOrderFixture(), onClose = vi.fn()) {
+function dialogView(order = adminDeliveredStoreOrderFixture(), onClose = vi.fn()) {
   return (
     <AdminQueryProvider>
       <AdminI18nProvider initialLocale="vi">
-        <StoreOrderInvoiceDialog order={order} opener={null} onClose={onClose} />
+        <StoreOrderPrintDialog order={order} opener={null} onClose={onClose} />
       </AdminI18nProvider>
     </AdminQueryProvider>
   );
 }
+
+const qr = {
+  bank_bin: "970436",
+  bank_name: "Vietcombank",
+  account_number: "123456789",
+  account_name: "NATURAL FARMING VIETNAM",
+  amount_vnd: 105000,
+  transfer_content: "SO261209AB12CD34",
+  qr_payload: {
+    acqId: "970436",
+    accountNo: "123456789",
+    accountName: "NATURAL FARMING VIETNAM",
+    amount: 105000,
+    addInfo: "SO261209AB12CD34",
+  },
+};
 
 describe("Store order invoice", () => {
   it("shows invoice number, seller, recipient, items, totals, logo and footer", () => {
@@ -126,21 +142,6 @@ describe("Store order invoice", () => {
   });
 
   it("prints the payment QR only while Core sends one", () => {
-    const qr = {
-      bank_bin: "970436",
-      bank_name: "Vietcombank",
-      account_number: "123456789",
-      account_name: "NATURAL FARMING VIETNAM",
-      amount_vnd: 105000,
-      transfer_content: "SO261209AB12CD34",
-      qr_payload: {
-        acqId: "970436",
-        accountNo: "123456789",
-        accountName: "NATURAL FARMING VIETNAM",
-        amount: 105000,
-        addInfo: "SO261209AB12CD34",
-      },
-    };
     invoice(adminDeliveredStoreOrderFixture({ status: "pending_delivery", payment_qr: qr }));
     expect(screen.getByRole("img", { name: "Mã QR chuyển khoản" })).toHaveAttribute(
       "src",
@@ -235,9 +236,125 @@ describe("Store order invoice", () => {
   });
 });
 
-describe("Store order invoice dialog", () => {
+describe("Store order print dialog", () => {
+  it.each([
+    ["pending_review", null, false],
+    ["preparing", null, false],
+    ["pending_delivery", "2026-10-31T09:00:00Z", true],
+    ["shipping", "2026-10-31T09:00:00Z", true],
+    ["delivered", null, true],
+    ["completed", null, true],
+    ["cancelled", null, false],
+    ["cancelled", "invalid", false],
+    ["cancelled", "2026-10-31T09:00:00Z", true],
+  ] as const)(
+    "offers the right documents for %s with prepared_at %s",
+    (status, prepared_at, eligible) => {
+      render(dialogView(storeOrderFixture({ status, prepared_at })));
+      const tabs = within(screen.getByRole("tablist", { name: "Mẫu in" }));
+      const sheet = tabs.getByRole("tab", { name: "Phiếu đặt hàng" });
+      const invoice = tabs.getByRole("tab", { name: "Hóa đơn bán hàng" });
+      expect(sheet).toBeEnabled();
+      expect(sheet).toHaveAttribute("aria-selected", String(!eligible));
+      expect(invoice).toHaveAttribute("aria-selected", String(eligible));
+      if (eligible) {
+        expect(invoice).toBeEnabled();
+        expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+      } else {
+        expect(invoice).toBeDisabled();
+        sheet.focus();
+        fireEvent.keyDown(sheet, { key: "ArrowRight" });
+        expect(sheet).toHaveFocus();
+        expect(screen.getByRole("heading", { name: "Phiếu đặt hàng" })).toBeVisible();
+        expect(getAdministrativeProvinces).not.toHaveBeenCalled();
+        expect(getAdministrativeWards).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("resets the outer scroll position when the whole short dialog scrolls", () => {
+    render(dialogView());
+    const dialog = screen.getByRole("dialog");
+    dialog.scrollTop = 250;
+    fireEvent.click(screen.getByRole("tab", { name: "Phiếu đặt hàng" }));
+    expect(dialog.scrollTop).toBe(0);
+  });
+
+  it("keeps both tab targets available and the inactive panel empty", () => {
+    render(dialogView());
+    const sheet = screen.getByRole("tab", { name: "Phiếu đặt hàng" });
+    const invoice = screen.getByRole("tab", { name: "Hóa đơn bán hàng" });
+    const sheetPanel = document.getElementById(sheet.getAttribute("aria-controls")!);
+    const invoicePanel = document.getElementById(invoice.getAttribute("aria-controls")!);
+    expect(sheetPanel).toHaveAttribute("aria-labelledby", sheet.id);
+    expect(invoicePanel).toHaveAttribute("aria-labelledby", invoice.id);
+    expect(sheetPanel).toBeEmptyDOMElement();
+    expect(invoicePanel).toContainElement(screen.getByRole("article"));
+
+    fireEvent.click(sheet);
+    expect(sheetPanel).toContainElement(screen.getByRole("article"));
+    expect(invoicePanel).toBeInTheDocument();
+    expect(invoicePanel).toBeEmptyDOMElement();
+  });
+
+  it("uses the original weight on the sheet and removes the invoice from the print DOM", async () => {
+    const order = storeOrderFixture({ status: "pending_delivery", payment_qr: qr });
+    order.lines[0] = {
+      ...order.lines[0],
+      sale_mode: "weight",
+      price_basis_quantity: 1000,
+      ordered_quantity: 10000,
+      quantity: 8000,
+    };
+    render(dialogView(order));
+    const dialog = screen.getByRole("dialog", { name: "In đơn hàng" });
+    const body = document.getElementById(dialog.getAttribute("aria-describedby")!)!;
+    fireEvent.click(screen.getByRole("radio", { name: "English" }));
+    expect(await screen.findByText("Phường Bến Nghé, Thành phố Hồ Chí Minh")).toBeVisible();
+    expect(screen.getByRole("cell", { name: "8 kg" })).toBeVisible();
+    expect(screen.getByRole("img", { name: "Bank transfer QR code" })).toBeVisible();
+    expect(screen.getByRole("article")).toHaveTextContent(order.reference_code);
+    body.scrollTop = 250;
+    fireEvent.click(screen.getByRole("tab", { name: "Phiếu đặt hàng" }));
+    expect(body.scrollTop).toBe(0);
+    expect(screen.getByRole("radio", { name: "English" })).toBeChecked();
+    expect(screen.getByRole("heading", { name: "Order Sheet" })).toBeVisible();
+    expect(screen.getByRole("cell", { name: "10 kg" })).toBeVisible();
+    expect(screen.getByRole("article")).toHaveTextContent(order.reference_code);
+    expect(dialog.querySelectorAll("article")).toHaveLength(1);
+    expect(dialog.querySelectorAll("table")).toHaveLength(1);
+    expect(dialog.querySelectorAll("img")).toHaveLength(1);
+    expect(dialog).not.toHaveTextContent(/8 kg|Nguyễn An|Đường Vườn|Bến Nghé|Total/);
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Phiếu đặt hàng" }), { key: "ArrowRight" });
+    expect(screen.getByRole("heading", { name: "Invoice" })).toBeVisible();
+    expect(screen.getByRole("cell", { name: "8 kg" })).toBeVisible();
+  });
+
+  it("prints the sheet immediately while the invoice is waiting for address names", () => {
+    vi.mocked(getAdministrativeProvinces).mockReturnValue(new Promise(() => {}));
+    const print = vi.fn();
+    vi.stubGlobal("print", print);
+    render(dialogView());
+    expect(screen.getByRole("button", { name: "In" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("tab", { name: "Phiếu đặt hàng" }));
+    const button = screen.getByRole("button", { name: "In" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(print).toHaveBeenCalledOnce();
+  });
+
+  it("removes the invoice if an open order becomes ineligible", () => {
+    const { rerender } = render(dialogView());
+    expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+    rerender(dialogView(storeOrderFixture({ status: "cancelled" })));
+    expect(screen.getByRole("tab", { name: "Hóa đơn bán hàng" })).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "Phiếu đặt hàng" })).toBeVisible();
+    expect(screen.queryByText("Nguyễn An")).toBeNull();
+  });
+
   it("switches the invoice language while keeping the dialog in Vietnamese", async () => {
-    const order = storeOrderFixture();
+    const order = adminDeliveredStoreOrderFixture();
     order.lines[0].names = { vi: "Rau muống", en: "Water spinach" };
     order.lines[0].unit_size = "1";
     order.lines[0].unit_label = "bó";
@@ -272,7 +389,7 @@ describe("Store order invoice dialog", () => {
   it("prints the ward and province names once they are known, not their codes", async () => {
     const print = vi.fn();
     vi.stubGlobal("print", print);
-    render(dialogView(storeOrderFixture()));
+    render(dialogView(adminDeliveredStoreOrderFixture()));
 
     expect(screen.getByText("1 Đường Vườn")).toBeVisible();
     expect(await screen.findByText("Phường Bến Nghé, Thành phố Hồ Chí Minh")).toBeVisible();
@@ -284,7 +401,7 @@ describe("Store order invoice dialog", () => {
   });
 
   it("falls back to the saved code for an obsolete province", async () => {
-    const order = storeOrderFixture();
+    const order = adminDeliveredStoreOrderFixture();
     order.shipping_address.province_code = "00";
     render(dialogView(order));
     expect(await screen.findByText("26734, 00")).toBeVisible();
@@ -294,14 +411,15 @@ describe("Store order invoice dialog", () => {
     const print = vi.fn();
     vi.stubGlobal("print", print);
     const onClose = vi.fn();
-    render(dialogView(storeOrderFixture(), onClose));
+    render(dialogView(adminDeliveredStoreOrderFixture(), onClose));
 
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Rau muống")).toBeVisible();
     const preview = within(dialog).getByRole("article").parentElement;
     const button = within(dialog).getByRole("button", { name: "In" });
     const actions = button.closest("footer");
-    expect(actions).toBeInTheDocument();
+    expect(actions).toContainElement(within(dialog).getByRole("radio", { name: "English" }));
+    expect(within(dialog).queryByRole("heading", { name: "In đơn hàng" })).toBeNull();
     expect(within(dialog).queryByText("Đóng")).not.toBeInTheDocument();
     expect(preview).not.toContainElement(actions);
     await waitFor(() => expect(button).toBeEnabled());

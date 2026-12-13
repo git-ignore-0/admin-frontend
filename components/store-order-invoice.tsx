@@ -1,10 +1,12 @@
 "use client";
 
+import { StoreOrderPrintHeader } from "@/components/store-order-print-header";
 import { formatAdminDate } from "@/lib/admin-date";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import { formatCommerceQuantity, formatCommercePrice } from "@/lib/commerce-quantity";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import {
+  productPrintLabels,
   storeOrderInvoiceCopy,
   storeOrderInvoiceSeller,
   storeOrderQrImageUrl,
@@ -33,11 +35,7 @@ export function StoreOrderInvoice({
 
   return (
     <article className={styles.invoice} lang={locale}>
-      <header className={styles.header}>
-        <h2 className={styles.title}>{c.title}</h2>
-        {/* eslint-disable-next-line @next/next/no-img-element -- print document, fixed small asset */}
-        <img className={styles.logo} src="/images/logo-horizontal.png" alt={c.logoAlt} />
-      </header>
+      <StoreOrderPrintHeader title={c.title} />
 
       <dl className={styles.meta}>
         <dt>{c.invoiceNumber}</dt>
@@ -89,37 +87,40 @@ export function StoreOrderInvoice({
           </tr>
         </thead>
         <tbody>
-          {order.lines.map((line) => (
-            <tr key={line.id}>
-              <td>
-                {line.names?.[locale] || line.name}
-                {line.sale_mode !== "weight" && (
-                  <div className={styles.sub}>
-                    {line.unit_size} {line.unit_labels?.[locale] || line.unit_label}
-                  </div>
-                )}
-                {line.quota_quantity > 0 && (
-                  <>
+          {order.lines.map((line) => {
+            const { name, unit } = productPrintLabels(line, locale);
+            return (
+              <tr key={line.id}>
+                <td>
+                  {name}
+                  {line.sale_mode !== "weight" && (
                     <div className={styles.sub}>
-                      {quotaUsage
-                        .replace("{quantity}", String(line.quota_quantity))
-                        .replace("{units}", String(line.quota_units))}
+                      {line.unit_size} {unit}
                     </div>
-                    <div className={styles.sub}>
-                      {c.chargedQuantity.replace("{quantity}", String(line.cash_quantity))}
-                    </div>
-                  </>
-                )}
-              </td>
-              <td className={styles.num}>
-                {formatCommerceQuantity(line.quantity, line.sale_mode, locale)}
-              </td>
-              <td className={styles.num}>
-                {formatCommercePrice(line.unit_price_vnd, locale, line.sale_mode)}
-              </td>
-              <td className={styles.num}>{money(line.cash_subtotal_vnd)}</td>
-            </tr>
-          ))}
+                  )}
+                  {line.quota_quantity > 0 && (
+                    <>
+                      <div className={styles.sub}>
+                        {quotaUsage
+                          .replace("{quantity}", String(line.quota_quantity))
+                          .replace("{units}", String(line.quota_units))}
+                      </div>
+                      <div className={styles.sub}>
+                        {c.chargedQuantity.replace("{quantity}", String(line.cash_quantity))}
+                      </div>
+                    </>
+                  )}
+                </td>
+                <td className={styles.num}>
+                  {formatCommerceQuantity(line.quantity, line.sale_mode, locale)}
+                </td>
+                <td className={styles.num}>
+                  {formatCommercePrice(line.unit_price_vnd, locale, line.sale_mode)}
+                </td>
+                <td className={styles.num}>{money(line.cash_subtotal_vnd)}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
 
