@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import {
   useIsMutating,
   useMutation,
@@ -120,6 +121,7 @@ export async function settleFarmSourceDeletions(
   { productId, isCurrent }: { productId?: string; isCurrent: () => boolean },
 ) {
   const cache = client.getMutationCache();
+  const changed = captureDashboardChange();
   const entries = cache.findAll({
     mutationKey: farmSupplyWriteKey(farmId),
     status: "error",
@@ -143,6 +145,7 @@ export async function settleFarmSourceDeletions(
       );
       if (row === undefined || !isCurrent() || !cache.getAll().includes(entry)) return;
       cache.remove(entry);
+      if (!row || row.id !== source.id) changed();
       if (!row || !sameFarmSourceRevision(row, source))
         invalidateFarmProductLinks(client, farmId, [source.product_id], true);
     }),
@@ -277,6 +280,7 @@ export function useFarmSourceWrite(
     visiblePage: FarmBatchFilter,
     accessRevision: number,
   ) {
+    const changed = captureDashboardChange();
     const canUpdate = () => active() && sameAccess(accessRevision);
     const query = farmSourceQuery(farmId, productId);
     recoveryRead.current = query.queryKey;
@@ -291,6 +295,8 @@ export function useFarmSourceWrite(
       );
       if (!canUpdate()) return;
       const unchanged = found && sameFarmSourceRevision(found, attempt.action.source);
+      if (reason.type === "uncertain" && (!found || found.id !== attempt.action.source.id))
+        changed();
       if (!unchanged) refreshDependents("delete_source", true);
       return setReview(
         !found ? "matches" : unchanged && reason.type === "uncertain" ? "not_applied" : "changed",
@@ -358,6 +364,7 @@ export function useFarmSourceWrite(
         const found = await readBatch(latest, batch.id);
         if (!canUpdate()) return;
         if (found) return setReview("changed");
+        changed();
         refreshDependents("delete", true);
         return setReview("matches");
       }
@@ -392,6 +399,7 @@ export function useFarmSourceWrite(
             ? row.written_off_quantity ===
               (batch.written_off_quantity ?? 0) + (action.writeOff?.quantity ?? 0)
             : batchMatchesInput(row, input));
+      if (expected) changed();
       return setReview(expected ? "matches" : "changed");
     }
   }

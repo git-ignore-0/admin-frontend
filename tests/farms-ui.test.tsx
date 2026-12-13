@@ -1,3 +1,4 @@
+import { observeDashboardChanges } from "./dashboard-events";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2219,6 +2220,7 @@ it("checks capability again before confirming a previously allowed Delete", asyn
 });
 
 it("uses only GET to recover a timed-out Delete until a missing Farm confirms the result", async () => {
+  const changedDashboard = observeDashboardChanges();
   setRoute("/farms/farm-1?search=Hue&is_active=true&page=2");
   mocks.removeFarm.mockRejectedValue(fail("request_timeout", 408));
   mocks.get
@@ -2263,6 +2265,7 @@ it("uses only GET to recover a timed-out Delete until a missing Farm confirms th
   expect(screen.queryByRole("button", { name: "Tùy chọn khác" })).not.toBeInTheDocument();
   expect(mocks.get).toHaveBeenCalledTimes(5);
   expect(mocks.removeFarm).toHaveBeenCalledTimes(1);
+  expect(changedDashboard).toHaveBeenCalledTimes(1);
 });
 
 it("retires the Farm and supply cache after a confirmed Delete and restores list filters", async () => {
@@ -3499,6 +3502,7 @@ it("lists every supply's batches together and protects old ones", async () => {
 });
 
 it("settles an uncertain edit that moved the batch out of the shown period by reading it by id", async () => {
+  const changedDashboard = observeDashboardChanges();
   prepareInventory();
   // Core saved the edit: the batch now sells in another month, outside this page.
   const moved: FarmStockBatch = {
@@ -3532,6 +3536,7 @@ it("settles an uncertain edit that moved the batch out of the shown period by re
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expectBatchActionsUnlocked();
   expect(mocks.updateBatch).toHaveBeenCalledTimes(1);
+  expect(changedDashboard).toHaveBeenCalledTimes(1);
 });
 
 it("unlocks an uncertain cancel that Core did not apply", async () => {
@@ -3903,6 +3908,7 @@ describe("recovering stock writes", () => {
   ] as const)(
     "settles a timed-out batch deletion by reading the batch itself (%s)",
     async (_case, moved, message) => {
+      const changedDashboard = observeDashboardChanges();
       prepareInventory();
       mocks.batches.mockResolvedValue(linkedResult([{ ...liveBatch, deletable: true }]));
       mocks.deleteBatch.mockImplementation(async () => {
@@ -3925,6 +3931,7 @@ describe("recovering stock writes", () => {
         "batch-1",
         expect.objectContaining({ id: supplying.id }),
       );
+      expect(changedDashboard).toHaveBeenCalledTimes(moved ? 0 : 1);
     },
   );
 
@@ -4025,6 +4032,7 @@ describe("recovering stock writes", () => {
   });
 
   it("settles a timed-out source deletion closed before its check", async () => {
+    const changedDashboard = observeDashboardChanges();
     let client!: QueryClient;
     mocks.source.mockResolvedValue(deletable);
     mocks.deleteSource.mockImplementation(async () => {
@@ -4052,6 +4060,7 @@ describe("recovering stock writes", () => {
     // Closed without checking; the row is gone once the list reloads.
     fireEvent.click(dialog.getByRole("button", { name: "Hủy" }));
     await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
+    expect(changedDashboard).toHaveBeenCalledTimes(1);
   });
 
   it("settles a closed source deletion from Core, not from a cancelled read's cache", async () => {
@@ -4185,4 +4194,37 @@ describe("recovering stock writes", () => {
       await screen.findByText("Tài khoản không có quyền thực hiện thao tác này."),
     ).toBeVisible();
   });
+});
+
+it("signals a verified Farm deactivation after timeout", async () => {
+  const changed = observeDashboardChanges();
+  mocks.save.mockRejectedValueOnce(fail("request_timeout", 408));
+  mocks.get
+    .mockResolvedValueOnce(farm)
+    .mockResolvedValueOnce({ ...farm, version: farm.version + 1, is_active: false });
+  view(<FarmDetail farmId={farm.id} />);
+  const dialog = within(await openFarmAction("Ngừng hoạt động"));
+  fireEvent.click(dialog.getByRole("button", { name: "Ngừng hoạt động" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Kiểm tra dữ liệu mới nhất" }));
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+});
+
+it("signals when the Farm entry read confirms a deletion that timed out away", async () => {
+  const changed = observeDashboardChanges();
+  const pending = deferred<void>();
+  mocks.removeFarm.mockReturnValueOnce(pending.promise);
+  mocks.get
+    .mockResolvedValueOnce({
+      ...farm,
+      capabilities: { ...farm.capabilities, can_add_supply: true },
+    })
+    .mockRejectedValueOnce(fail("not_found", 404));
+  const page = view(<FarmDetail farmId={farm.id} />);
+  fireEvent.click(within(await openFarmAction()).getByRole("button", { name: "Xóa" }));
+  await waitFor(() => expect(mocks.removeFarm).toHaveBeenCalledTimes(1));
+  page.change(<p>Other route</p>);
+  await act(async () => pending.reject(fail("request_timeout", 408)));
+  page.change(<FarmDetail farmId={farm.id} />);
+  await waitFor(() => expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/farms"));
+  expect(changed).toHaveBeenCalledTimes(1);
 });

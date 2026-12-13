@@ -1,4 +1,5 @@
-import { affectsDashboard, DASHBOARD_CHANGED_EVENT } from "@/lib/admin-dashboard-cache";
+import { affectsDashboard, captureDashboardChange } from "@/lib/admin-dashboard-cache";
+import { pageSessionBinding, renderedSessionBinding } from "@/lib/admin-page-session";
 import { loginHref } from "@/lib/admin-navigation";
 import { COMMERCE_CONTRACT_HEADER, usesCommerceContract } from "@/lib/commerce-contract";
 import {
@@ -10,22 +11,12 @@ import {
 } from "@/lib/client-error";
 import { ADMIN_PAGE_SESSION_HEADER } from "@/lib/csrf";
 
+export { pageSessionBinding };
+
 export const ADMIN_SESSION_CHANGED_EVENT = "nfv-admin-session-changed";
 
 function notifySessionChanged(sessionBinding: string | undefined) {
   window.dispatchEvent(new CustomEvent(ADMIN_SESSION_CHANGED_EVENT, { detail: sessionBinding }));
-}
-
-function renderedSessionBinding() {
-  return document.querySelector<HTMLElement>("[data-admin-session]")?.dataset.adminSession;
-}
-
-export function pageSessionBinding(marker = renderedSessionBinding()) {
-  if (!marker) return undefined;
-  // A partial navigation can render a new shell while work from the previous login
-  // still exists in this document. Only a full reload can use the new page binding.
-  document.documentElement.dataset.adminPageSession ??= marker;
-  return document.documentElement.dataset.adminPageSession;
 }
 
 function applySessionHeader(headers: Headers, binding: string | undefined) {
@@ -181,12 +172,10 @@ async function fetchApiResponse(path: string, init?: RequestInit, options?: ApiO
   }
   if (mutatesData) headers.set("x-nfv-admin-request", "1");
   applySessionHeader(headers, binding);
+  const alreadyAborted = init?.signal?.aborted;
   const request = fetchBackend(path, { ...init, headers }, binding, options);
-  if (!mutatesData || !binding || !affectsDashboard(segments)) return request;
-  function changed() {
-    if (binding === renderedSessionBinding())
-      window.dispatchEvent(new Event(DASHBOARD_CHANGED_EVENT));
-  }
+  if (alreadyAborted || !mutatesData || !binding || !affectsDashboard(segments)) return request;
+  const changed = captureDashboardChange(binding);
   try {
     const response = await request;
     changed();
@@ -195,6 +184,8 @@ async function fetchApiResponse(path: string, init?: RequestInit, options?: ApiO
     // Core can commit expiry before returning the business conflict.
     if (
       isUncertainMutationError(error) ||
+      // The BFF can also forward an upstream 499 after dispatch.
+      (error instanceof Error && "status" in error && error.status === 499) ||
       (error instanceof Error && error.message === "csa_purchase_request_expired")
     )
       changed();

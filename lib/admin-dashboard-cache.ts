@@ -1,7 +1,16 @@
+import { pageSessionBinding, renderedSessionBinding } from "@/lib/admin-page-session";
 import type { QueryClient } from "@tanstack/react-query";
 
 export const dashboardKey = ["admin-dashboard"] as const;
 export const DASHBOARD_CHANGED_EVENT = "nfv-admin-dashboard-changed";
+
+// Capture before the request. Only the originating page may publish its outcome.
+export function captureDashboardChange(binding = pageSessionBinding()) {
+  return () => {
+    if (binding && binding === renderedSessionBinding())
+      window.dispatchEvent(new Event(DASHBOARD_CHANGED_EVENT));
+  };
+}
 
 // Both imperative writes and TanStack mutations pass through the Admin BFF client.
 export function affectsDashboard([scope, resource, id, action]: string[]) {

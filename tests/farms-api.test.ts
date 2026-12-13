@@ -1,3 +1,4 @@
+import { observeDashboardChanges } from "./dashboard-events";
 import { beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
@@ -930,7 +931,9 @@ it("posts the exact bulk removal intent and verifies first, replayed and recover
     idempotent_replay: false,
   });
   await expect(removeFarmProductsBulk(farmId, intentWithLocalData)).resolves.toEqual(expected);
+  const changedDashboard = observeDashboardChanges();
   await expect(recoverFarmProductBulkRemove(farmId, bulkRemoveIntent)).resolves.toEqual(expected);
+  expect(changedDashboard).toHaveBeenCalledTimes(1);
 
   const path = `/api/backend/admin/farms/${farmId}/products/bulk-remove`;
   expect(fetchMock.mock.calls.map(([target]) => target)).toEqual([
@@ -1019,6 +1022,7 @@ it("accepts only a bulk receipt matching the submitted farm, key and count", asy
   fetchMock.mockResolvedValueOnce(
     Response.json({ data: result, meta: { idempotent_replay: true, action_receipt } }),
   );
+  const changedDashboard = observeDashboardChanges();
   await expect(recoverFarmBulkSupply(farmId, intent)).resolves.toMatchObject(result);
   expect(String(fetchMock.mock.calls[1][0])).toContain("creation_key=" + batchId);
   fetchMock.mockResolvedValueOnce(
@@ -1028,6 +1032,7 @@ it("accepts only a bulk receipt matching the submitted farm, key and count", asy
     }),
   );
   await expect(recoverFarmBulkSupply(farmId, intent)).rejects.toThrow("invalid_response");
+  expect(changedDashboard).toHaveBeenCalledTimes(1);
   expect(String(fetchMock.mock.calls[2][0])).toContain("creation_key=" + batchId);
 });
 

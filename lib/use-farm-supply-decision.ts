@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import { useRef, useState } from "react";
 import {
   matchMutation,
@@ -172,6 +173,7 @@ export function useFarmSupplyDecision(requestId: string, item?: AdminSupplyReque
             code === "farm_supply_request_processed" ||
             code === "idempotency_conflict"
           ) {
+            const changed = captureDashboardChange();
             const latest = await readCurrent();
             if (!allowed(revision, farmId)) return "retired";
             if (farmAccessDenied(latest.error)) {
@@ -183,6 +185,7 @@ export function useFarmSupplyDecision(requestId: string, item?: AdminSupplyReque
               latest.data.status !== "pending" &&
               !latest.error
             ) {
+              changed();
               invalidateDecision(client, latest.data);
               controls.settle(attempt, null);
               updateUi({ kind: "processed" });
@@ -215,6 +218,7 @@ export function useFarmSupplyDecision(requestId: string, item?: AdminSupplyReque
     const { revision } = farmAccess(client);
     if (!allowed(revision, farmId)) return;
     checkingNow.current = true;
+    const changed = captureDashboardChange();
     setChecking(true);
     const latest = await readCurrent();
     checkingNow.current = false;
@@ -228,6 +232,7 @@ export function useFarmSupplyDecision(requestId: string, item?: AdminSupplyReque
     if (!latest.data || latest.data.farm.id !== farmId) return;
     if (latest.data.status !== "pending") {
       controls.clear();
+      changed();
       clearSettledMutations();
       invalidateDecision(client, latest.data);
       if (current()) setReport({ kind: "processed" });

@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import {
   Alert,
   Box,
@@ -391,6 +392,7 @@ function MembershipAssignment({
     recoveryRead.current = controller;
     setCheckingReceipt(true);
     setRecoveryError("");
+    const changed = captureDashboardChange();
     const expected = pending.payload;
     try {
       const result = await fetchAdminUserMemberships(
@@ -416,6 +418,7 @@ function MembershipAssignment({
         return;
       }
       controls.clear();
+      changed();
       void refreshAdminMembershipOwner(client, expected.body.user_id);
       showAssignment(match, expected, true);
     } catch (error) {

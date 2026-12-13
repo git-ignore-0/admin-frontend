@@ -1,3 +1,4 @@
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import { commerceCommandVersion, COMMERCE_CONTRACT_HEADER } from "@/lib/commerce-contract";
 import {
   commerceLineSubtotalVnd,
@@ -503,6 +504,7 @@ function resolutionFromReceipt(
   data: unknown,
   meta: unknown,
   key: string,
+  changed: () => void,
 ): StoreOrderCreationResolution {
   if (isApiObject(data) && data.closed === true) {
     const receipt = isApiObject(meta) ? meta.action_receipt : undefined;
@@ -516,7 +518,9 @@ function resolutionFromReceipt(
       throw invalidApiResponse();
     return { closed: true };
   }
-  return orderFromReceipt(data, meta, key);
+  const order = orderFromReceipt(data, meta, key);
+  changed();
+  return order;
 }
 
 export async function closeAdminStoreOrderCreation(
@@ -524,12 +528,13 @@ export async function closeAdminStoreOrderCreation(
   shouldRedirectToLogin?: () => boolean,
 ) {
   if (!isUuid(key)) throw invalidApiResponse();
+  const changed = captureDashboardChange();
   const { data, meta } = await apiEnvelope<unknown>(
     `${storeOrdersPath}/close-creation`,
     { method: "POST", body: JSON.stringify({ idempotency_key: key }) },
     { allowMissingData: true, shouldRedirectToLogin },
   );
-  return resolutionFromReceipt(data, meta, key);
+  return resolutionFromReceipt(data, meta, key, changed);
 }
 
 export async function recoverAdminStoreOrder(
@@ -538,11 +543,12 @@ export async function recoverAdminStoreOrder(
   shouldRedirectToLogin?: () => boolean,
 ) {
   if (!isUuid(key)) throw invalidApiResponse();
+  const changed = captureDashboardChange();
   const query = new URLSearchParams({ creation_key: key });
   const { data, meta } = await apiEnvelope<unknown>(
     `${storeOrdersPath}?${query}`,
     { signal },
     { allowMissingData: true, shouldRedirectToLogin },
   );
-  return resolutionFromReceipt(data, meta, key);
+  return resolutionFromReceipt(data, meta, key, changed);
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import { ActionIcon, Group, Image, Menu, Stack, Tabs, Text, Title } from "@mantine/core";
 import { IconDots } from "@tabler/icons-react";
 import {
@@ -170,6 +171,8 @@ function FarmDetailContent({ farmId }: Props) {
             queryClient.getMutationCache().find(farmDeleteFilters(farmId)))
         ) {
           deleteNavigation.current = true;
+          if (deletionFlow.issue?.kind === "uncertain" && !isFarmGone(queryClient, farmId))
+            deletionFlow.issue.onConfirmed();
           confirmFarmGone(queryClient, farmId);
         } else {
           setUnavailable({ cause });
@@ -177,7 +180,7 @@ function FarmDetailContent({ farmId }: Props) {
         }
       }
     },
-    [farmId, isCurrent, queryClient],
+    [deletionFlow.issue, farmId, isCurrent, queryClient],
   );
 
   useLayoutEffect(() => {
@@ -379,6 +382,7 @@ function FarmDetailContent({ farmId }: Props) {
     if (!release) return;
     const { current } = writeScope();
     const { intent, conflict } = headerRecovery;
+    const changed = captureDashboardChange();
     const started = captureFarmDetail(queryClient, farmId);
     try {
       const snapshot = await getFarm(farmId);
@@ -390,6 +394,7 @@ function FarmDetailContent({ farmId }: Props) {
         setActionError(c.saveStillUncertain);
         return;
       }
+      if (!conflict && confirmsToggle(snapshot, intent)) changed();
       await adoptHeaderSnapshot(snapshot, intent, current, started, "read");
     } catch (cause) {
       if (farmAccessDenied(cause)) {
