@@ -1,9 +1,11 @@
+import { onlineManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AdminI18nProvider, useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import Dashboard from "@/app/(admin)/dashboard/page";
 import Home from "@/app/page";
+import * as dashboardApi from "@/lib/admin-dashboard";
 import { snapshot } from "./dashboard-fixture";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -15,14 +17,25 @@ const fetcher = vi.fn<typeof fetch>();
 const ok = (data: unknown = snapshot()) => Response.json({ data });
 function Locale() {
   const { setLocale } = useAdminI18n();
-  return <button onClick={() => setLocale("vi")}>VI</button>;
+  return (
+    <>
+      <button onClick={() => setLocale("vi")}>VI</button>
+      <button onClick={() => setLocale("en")}>EN</button>
+    </>
+  );
 }
-function tree(session = "a", visible = true) {
+function tree(session = "a", visible = true, concurrent = false) {
   return (
     <AdminI18nProvider initialLocale="en">
       <AdminQueryProvider key={session}>
         <div data-admin-session="test">
           <Locale />
+          <Capture />
+          {concurrent && (
+            <AdminI18nProvider initialLocale="vi">
+              <Dashboard />
+            </AdminI18nProvider>
+          )}
           {visible && <Dashboard />}
         </div>
       </AdminQueryProvider>
@@ -31,6 +44,7 @@ function tree(session = "a", visible = true) {
 }
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
   fetcher.mockReset();
   delete document.documentElement.dataset.adminPageSession;
@@ -206,4 +220,309 @@ it("ignores a late response even when transport completes after logout", async (
   expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
   expect(screen.queryByText("Harvest")).toBeNull();
   expect(screen.getByText("Replacement")).toBeVisible();
+});
+
+let client: QueryClient;
+function Capture() {
+  client = useQueryClient();
+  return null;
+}
+function expectRetired() {
+  expect(screen.queryByText("Harvest")).toBeNull();
+  expect(screen.queryByText("Ginger")).toBeNull();
+  expect(JSON.stringify(client.getQueriesData({ queryKey: ["admin-dashboard"] }))).not.toMatch(
+    /Harvest|Ginger/,
+  );
+}
+function pending() {
+  let finish!: (r: Response | Error) => void;
+  const response = new Promise<Response>((resolve, reject) => {
+    finish = (r) => (r instanceof Error ? reject(r) : resolve(r));
+  });
+  fetcher.mockImplementationOnce(() => response);
+  return async (r: Response | Error) =>
+    act(async () => {
+      finish(r);
+    });
+}
+const forbidden = () => Response.json({ error: "forbidden" }, { status: 403 });
+function refreshDashboard() {
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+}
+async function denyRefresh() {
+  await screen.findByText("Harvest");
+  fetcher.mockResolvedValueOnce(forbidden());
+  refreshDashboard();
+  await screen.findByRole("alert");
+}
+it.each(["500", "network", "invalid"])(
+  "retires cache before retry and survives %s",
+  async (failure) => {
+    fetcher.mockResolvedValueOnce(ok());
+    open();
+    await denyRefresh();
+    expectRetired();
+    const finish = pending();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+    expectRetired();
+    await finish(
+      failure === "500"
+        ? new Response(null, { status: 500 })
+        : failure === "network"
+          ? new TypeError("offline")
+          : ok({}),
+    );
+    await screen.findByRole("button", { name: "Try again" });
+    expectRetired();
+    const next = snapshot();
+    next.csa.rounds[0].name = "New harvest";
+    fetcher.mockResolvedValueOnce(ok(next));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("New harvest");
+    expect(screen.queryByText("Harvest")).toBeNull();
+  },
+);
+it.each(["cached", "cold", "remount"])("denial covers %s destination", async (mode) => {
+  fetcher.mockResolvedValueOnce(ok());
+  const view = open();
+  if (mode === "cached") {
+    await screen.findByText("Harvest");
+    fetcher.mockResolvedValueOnce(ok());
+    fireEvent.click(screen.getByText("VI"));
+    await screen.findByText("Harvest");
+    fetcher.mockResolvedValueOnce(forbidden());
+    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+    await screen.findByRole("alert");
+  } else await denyRefresh();
+  const finish = pending();
+  if (mode === "remount") {
+    view.rerender(tree("a", false));
+    view.rerender(tree());
+  } else fireEvent.click(screen.getByText(mode === "cached" ? "EN" : "VI"));
+  await waitFor(() => expect(client.isFetching()).toBe(1));
+  expectRetired();
+  await finish(new Response(null, { status: 500 }));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expectRetired();
+});
+it.each([200, 403])("retirement fences a parallel read that completes with %s", async (status) => {
+  fetcher.mockResolvedValueOnce(ok());
+  const view = open();
+  await screen.findByText("Harvest");
+  const finish = pending();
+  view.rerender(tree("a", true, true));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  await denyRefresh();
+  expectRetired();
+  expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  const next = snapshot();
+  next.csa.rounds[0].name = "New harvest";
+  fetcher.mockResolvedValueOnce(ok(next));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("New harvest");
+  await finish(status === 200 ? ok() : forbidden());
+  expect(screen.getByText("New harvest")).toBeVisible();
+  expect(JSON.stringify(client.getQueriesData({ queryKey: ["admin-dashboard"] }))).not.toContain(
+    '"Harvest"',
+  );
+});
+
+it.each(["initial", "cached", "revoked"])(
+  "pauses %s reads and resumes exactly once",
+  async (mode) => {
+    if (mode === "initial") onlineManager.setOnline(false);
+    else fetcher.mockResolvedValueOnce(ok());
+    open();
+    if (mode !== "initial") {
+      await screen.findByText("Harvest");
+      if (mode === "revoked") await denyRefresh();
+      onlineManager.setOnline(false);
+      if (mode === "revoked") fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      else refreshDashboard();
+    }
+    const calls = mode === "initial" ? 0 : mode === "cached" ? 1 : 2;
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Waiting for a network connection.",
+    );
+    if (mode === "cached") {
+      expect(screen.getByText("Harvest")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    } else expectRetired();
+    expect(fetcher).toHaveBeenCalledTimes(calls);
+    const next = snapshot();
+    next.csa.rounds[0].name = "Resumed";
+    const finish = pending();
+    onlineManager.setOnline(true);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(calls + 1));
+    if (mode === "revoked") expectRetired();
+    await finish(ok(next));
+    await screen.findByText("Resumed");
+    expect(fetcher).toHaveBeenCalledTimes(calls + 1);
+    expect(screen.queryByText("Waiting for a network connection.")).toBeNull();
+  },
+);
+
+it("uses the order and round labels of the destination screens", async () => {
+  fetcher.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok());
+  open();
+  await screen.findByText("Harvest");
+  expect(screen.getByText("Out for delivery").closest("a")).toHaveAttribute(
+    "href",
+    "/store-orders?status=shipping",
+  );
+  fireEvent.click(screen.getByText("VI"));
+  await screen.findByText("Harvest");
+  expect(screen.getByText("Đã sẵn sàng").closest("a")).toHaveAttribute(
+    "href",
+    "/store-orders?status=pending_delivery",
+  );
+  expect(screen.getByText("Đang mở chọn")).toBeVisible();
+  expect(screen.getByText(/Kết thúc chọn hàng/)).toBeVisible();
+});
+it.each([
+  ["0", "₫0", "0 ₫"],
+  ["1", "₫1", "1 ₫"],
+  ["1000", "₫1,000", "1.000 ₫"],
+  ["9007199254740993", "₫9,007,199,254,740,993", "9.007.199.254.740.993 ₫"],
+])("formats %s VND in both KPI and tooltip", async (value, en, viAmount) => {
+  const d = snapshot();
+  Object.assign(d.receipts.days[6], { store_vnd: value, csa_vnd: "0" });
+  d.receipts.today_total_vnd = value;
+  fetcher.mockResolvedValueOnce(ok(d)).mockResolvedValueOnce(ok(d));
+  open();
+  for (const amount of [en, viAmount]) {
+    if (amount === viAmount) fireEvent.click(screen.getByText("VI"));
+    await screen.findByText(amount);
+    fireEvent.click(screen.getByRole("button", { name: /07\/01\/2026.*CSA/ }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(amount);
+  }
+});
+
+function zeroWeek() {
+  const d = snapshot();
+  d.receipts.today_total_vnd = "0";
+  for (const day of d.receipts.days) Object.assign(day, { store_vnd: "0", csa_vnd: "0" });
+  return d;
+}
+it.each(["store_vnd", "csa_vnd"] as const)(
+  "shows a previous %s receipt between zero weeks",
+  async (series) => {
+    const d = zeroWeek();
+    d.receipts.days[0][series] = "1";
+    fetcher
+      .mockResolvedValueOnce(ok(zeroWeek()))
+      .mockResolvedValueOnce(ok(d))
+      .mockResolvedValueOnce(ok(zeroWeek()));
+    open();
+    for (let i = 0; i < 2; i++) {
+      await screen.findByText("No receipts in the last 7 days.");
+      expect(screen.getAllByText("₫0")).toHaveLength(2);
+      expect(screen.getByText("Receipts before refunds.")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Store.*CSA/ })).toBeNull();
+      if (i === 0) {
+        refreshDashboard();
+        await screen.findByRole("button", { name: /01\/01\/2026.*₫1/ });
+        expect(screen.getByText("₫0")).toBeVisible();
+        refreshDashboard();
+      }
+    }
+  },
+);
+it("recovers from unavailable receipts to zero then to a populated chart", async () => {
+  fetcher
+    .mockResolvedValueOnce(ok({ ...snapshot(), receipts: null }))
+    .mockResolvedValueOnce(ok(zeroWeek()))
+    .mockResolvedValueOnce(ok());
+  open();
+  await screen.findByText("—");
+  refreshDashboard();
+  await screen.findByText("No receipts in the last 7 days.");
+  refreshDashboard();
+  await screen.findByText(/9,007,199,254,740,993/);
+  expect(screen.getAllByRole("button", { name: /Store.*CSA/ })).toHaveLength(7);
+});
+it("drops the active tooltip when the snapshot changes without a focus change", async () => {
+  const d = snapshot();
+  d.as_of = "2026-01-06T18:30:00Z";
+  d.receipts.days[0].store_vnd = "1234";
+  fetcher.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok(d));
+  open();
+  await screen.findByText("Harvest");
+  fireEvent.click(screen.getAllByRole("button", { name: /Store.*CSA/ })[0]);
+  await screen.findByRole("tooltip");
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ["admin-dashboard"] });
+  });
+  await screen.findByRole("button", { name: /Store.*1,234/ });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("retains a permitted snapshot after a transport failure", async () => {
+  fetcher.mockResolvedValueOnce(ok()).mockRejectedValueOnce(new TypeError("offline"));
+  open();
+  await screen.findByText("Harvest");
+  refreshDashboard();
+  await screen.findByRole("alert");
+  expect(screen.getByText("Harvest")).toBeVisible();
+});
+it.each([401, 409])("hands session loss %s to the rendered session boundary", async (status) => {
+  const changed = vi.fn();
+  const assign = vi.fn();
+  window.addEventListener("nfv-admin-session-changed", changed);
+  try {
+    fetcher
+      .mockResolvedValueOnce(ok())
+      .mockResolvedValueOnce(
+        Response.json({ error: status === 401 ? "unauthorized" : "session_changed" }, { status }),
+      );
+    open();
+    await screen.findByText("Harvest");
+    vi.stubGlobal("location", { assign, pathname: "/dashboard", search: "" });
+    refreshDashboard();
+    await screen.findByRole("alert");
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ detail: "test" }));
+    expectRetired();
+    if (status === 401) expect(assign).toHaveBeenCalledWith("/login?returnTo=%2Fdashboard");
+    else expect(assign).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("nfv-admin-session-changed", changed);
+  }
+});
+it("prevents a resolved sibling from committing after denial during the cache write gap", async () => {
+  const read = vi.spyOn(dashboardApi, "fetchAdminDashboard");
+  try {
+    const data = dashboardApi.parseAdminDashboard(snapshot());
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    read.mockImplementation(async (locale) => {
+      await barrier;
+      if (locale === "vi") return data;
+      // One microtask later the sibling read has resolved but Query has not committed it.
+      await Promise.resolve();
+      throw Object.assign(new Error("forbidden"), { status: 403 });
+    });
+    render(tree("a", true, true));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await act(async () => release());
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expectRetired();
+  } finally {
+    read.mockRestore();
+  }
+});
+it("dismisses a hover-only tooltip with Escape while focus is elsewhere", async () => {
+  fetcher.mockResolvedValueOnce(ok());
+  open();
+  await screen.findByText("Harvest");
+  const day = screen.getAllByRole("button", { name: /Store.*CSA/ })[0];
+  const event = new MouseEvent("pointerover", { bubbles: true });
+  Object.defineProperty(event, "pointerType", { value: "mouse" });
+  fireEvent(day, event);
+  await screen.findByRole("tooltip");
+  expect(day).not.toHaveFocus();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
 });

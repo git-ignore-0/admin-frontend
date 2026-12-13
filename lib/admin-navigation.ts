@@ -23,11 +23,31 @@ export type AdminNavigationSection = {
 export type AdminBreadcrumbItem = { label: string; href?: string };
 
 export function isInternalAdminHref(href: string) {
-  return href.startsWith("/") && !/^\/(\/|%2f|%5c)/i.test(href) && !/[\\\s\p{Cc}]/u.test(href);
+  if (!href.startsWith("/") || /[\\\s\p{Cc}]/u.test(href)) return false;
+  try {
+    const path = href.split(/[?#]/, 1)[0];
+    // Encoded separators are valid filter text, but must never change the path structure.
+    if (/%(?:2f|5c|25)/i.test(path) || /\p{Cc}/u.test(decodeURIComponent(href))) return false;
+    const url = new URL(href, "https://admin.invalid");
+    return (
+      url.origin === "https://admin.invalid" &&
+      !url.pathname.startsWith("//") &&
+      !href.startsWith("//")
+    );
+  } catch {
+    return false;
+  }
 }
 
-export function loginHref(returnTo: string) {
-  return `/login?returnTo=${encodeURIComponent(returnTo)}`;
+export function adminReturnPath(value: unknown) {
+  return typeof value === "string" && isInternalAdminHref(value) ? value : ADMIN_HOME_PATH;
+}
+
+export function loginHref(returnTo?: string, error?: "oauth" | "forbidden") {
+  const query = new URLSearchParams();
+  if (error) query.set("error", error);
+  if (returnTo && isInternalAdminHref(returnTo)) query.set("returnTo", returnTo);
+  return query.size ? `/login?${query}` : "/login";
 }
 
 function atOrBelow(pathname: string, href: string) {

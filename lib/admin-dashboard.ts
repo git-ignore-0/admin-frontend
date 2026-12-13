@@ -1,3 +1,4 @@
+import { isCommerceSaleMode } from "@/lib/commerce-quantity";
 import { adminTodayIso, isoDateToAdminInput } from "@/lib/admin-date";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
@@ -82,8 +83,7 @@ function round(value: unknown) {
 }
 function product(value: unknown) {
   const row = record(value);
-  if ((row.sale_mode !== "unit" && row.sale_mode !== "weight") || row.sellable !== 0)
-    throw invalidApiResponse();
+  if (!isCommerceSaleMode(row.sale_mode) || row.sellable !== 0) throw invalidApiResponse();
   return {
     product_id: uuid(row.product_id),
     name: text(row.name),

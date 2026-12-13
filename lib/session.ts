@@ -179,20 +179,26 @@ export async function clearSession(session: AdminSession) {
   });
 }
 
+const flowLifetimeSeconds = 600;
+
 export async function writeOAuthFlow(flow: OAuthFlow) {
   const store = await cookies();
-  store.set(flowCookie(flow.state), seal(flow), {
-    ...cookieOptions,
-    maxAge: 600,
-  });
+  store.set(
+    flowCookie(flow.state),
+    seal({ ...flow, expiresAt: Date.now() + flowLifetimeSeconds * 1000 }),
+    {
+      ...cookieOptions,
+      maxAge: flowLifetimeSeconds,
+    },
+  );
 }
 
 export async function consumeOAuthFlow(state: string | null) {
   if (!state || !oauthStatePattern.test(state)) return null;
   const store = await cookies();
   const name = store.get(flowCookie(state)) ? flowCookie(state) : OAUTH_FLOW_COOKIE;
-  const flow = unseal<OAuthFlow>(store.get(name)?.value);
+  const flow = unseal<OAuthFlow & { expiresAt: number }>(store.get(name)?.value);
   if (flow?.state !== state) return null;
   store.delete(name);
-  return flow;
+  return Number.isFinite(flow.expiresAt) && flow.expiresAt > Date.now() ? flow : null;
 }

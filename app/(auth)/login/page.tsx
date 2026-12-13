@@ -6,7 +6,7 @@ import { LanguageSwitcher } from "@/components/language-switcher";
 import { AdminBrandLogo } from "@/components/admin-brand-logo";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { getAdminLocale } from "@/lib/admin-locale";
-import { ADMIN_HOME_PATH, isInternalAdminHref } from "@/lib/admin-navigation";
+import { ADMIN_HOME_PATH, adminReturnPath } from "@/lib/admin-navigation";
 import { readSession } from "@/lib/session";
 
 export async function generateMetadata() {
@@ -20,8 +20,7 @@ export default async function LoginPage({
   searchParams: Promise<{ error?: string; returnTo?: string }>;
 }) {
   const { error, returnTo } = await searchParams;
-  const target =
-    typeof returnTo === "string" && isInternalAdminHref(returnTo) ? returnTo : ADMIN_HOME_PATH;
+  const target = adminReturnPath(returnTo);
   if (await readSession()) redirect(target);
   const t = adminDictionaries[await getAdminLocale()];
   return (

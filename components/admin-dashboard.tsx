@@ -1,6 +1,7 @@
 "use client";
 import {
   ActionIcon,
+  Alert,
   Anchor,
   Badge,
   Box,
@@ -24,19 +25,21 @@ import {
   IconLeaf,
   type Icon,
 } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { roundRecordHref, csaRoundListPath } from "@/app/(admin)/csa-rounds/round-navigation";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { PageHeading } from "@/components/page-heading";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { useVietnamDay } from "@/components/use-vietnam-day";
-import { fetchAdminDashboard, type AdminDashboard as Snapshot } from "@/lib/admin-dashboard";
+import type { AdminDashboard as Snapshot } from "@/lib/admin-dashboard";
+import { useAdminDashboard } from "@/lib/admin-dashboard-query";
 import { dashboardCopy } from "@/lib/admin-dashboard-copy";
 import { formatAdminDate, formatAdminDateTime } from "@/lib/admin-date";
-import type { AdminLocale } from "@/lib/admin-i18n";
-import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
+import { formatCommerceMoney } from "@/lib/commerce-quantity";
+import { storeOrderStatusLabel } from "@/lib/store-orders-copy";
+import { csaRoundsCopy } from "@/lib/csa-rounds-copy";
+import { requestErrorMessage } from "@/lib/client-error";
 import { csaCustomerHref } from "@/lib/csa-customers-query";
 import { csaPurchaseHref } from "@/lib/csa-purchase-navigation";
 import { supplyRequestHref } from "@/lib/farm-supply-request-navigation";
@@ -46,23 +49,8 @@ import classes from "./admin-dashboard.module.css";
 
 const firstPage = { page: 1, search: "" };
 const activeHref = csaCustomerHref({ ...firstPage, status: "active" });
-const orderLinks = {
-  pending_review: storeOrderListHref({ status: "pending_review" }),
-  preparing: storeOrderListHref({ status: "preparing" }),
-  pending_delivery: storeOrderListHref({ status: "pending_delivery" }),
-  shipping: storeOrderListHref({ status: "shipping" }),
-  delivered_unconfirmed: storeOrderListHref({ status: "delivered", paymentStatus: "unconfirmed" }),
-  overdue: storeOrderListHref({ overdue: true }),
-};
+const orderStatuses = ["pending_review", "preparing", "pending_delivery", "shipping"] as const;
 const kpiColumns = { base: 2, "54rem": 4 };
-function money(amount: string, locale: AdminLocale) {
-  return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US", {
-    style: "currency",
-    currency: "VND",
-    currencyDisplay: "narrowSymbol",
-  }).format(BigInt(amount));
-}
-
 export function DashboardLoading() {
   const { t } = useAdminI18n();
   return (
@@ -174,10 +162,19 @@ function Row({
   );
 }
 
-function Receipts({ receipts }: { receipts: Snapshot["receipts"] }) {
+function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: string }) {
   const { locale, t } = useAdminI18n();
   const c = dashboardCopy[locale];
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ asOf: string; date: string } | null>(null);
+  const tooltipOpen = selected?.asOf === asOf;
+  useEffect(() => {
+    if (!tooltipOpen) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape") setSelected(null);
+    }
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [tooltipOpen]);
   if (!receipts)
     return (
       <Section title={c.week}>
@@ -188,7 +185,19 @@ function Receipts({ receipts }: { receipts: Snapshot["receipts"] }) {
     );
   const max = receipts.days
     .flatMap((day) => [BigInt(day.store_vnd), BigInt(day.csa_vnd)])
-    .reduce((a, b) => (a > b ? a : b), 1n);
+    .reduce((a, b) => (a > b ? a : b), 0n);
+  if (max === 0n)
+    return (
+      <Section title={c.week}>
+        <Stack gap="xs">
+          <Text fw={700}>{formatCommerceMoney("0", locale)}</Text>
+          <Text size="sm">{c.zero}</Text>
+          <Text size="xs" c="dimmed">
+            {c.beforeRefund}
+          </Text>
+        </Stack>
+      </Section>
+    );
   function bar(value: string, color: string) {
     const height = Number((BigInt(value) * 10000n) / max) / 100;
     return <Box className={classes.bar} bg={color} h={height + "%"} mih={value === "0" ? 0 : 2} />;
@@ -212,12 +221,12 @@ function Receipts({ receipts }: { receipts: Snapshot["receipts"] }) {
         <Group gap={0} wrap="nowrap">
           {receipts.days.map((day) => {
             const date = formatAdminDate(day.date);
-            const label = `${date} · ${t.common.storeCatalog} ${money(day.store_vnd, locale)} · ${t.common.csa} ${money(day.csa_vnd, locale)}`;
+            const label = `${date} · ${t.common.storeCatalog} ${formatCommerceMoney(day.store_vnd, locale)} · ${t.common.csa} ${formatCommerceMoney(day.csa_vnd, locale)}`;
             return (
               <Tooltip
                 key={day.date}
                 label={label}
-                opened={selected === day.date}
+                opened={tooltipOpen && selected.date === day.date}
                 multiline
                 maw="min(18rem, 90vw)"
                 style={{ overflowWrap: "anywhere" }}
@@ -226,19 +235,16 @@ function Receipts({ receipts }: { receipts: Snapshot["receipts"] }) {
                   aria-label={label}
                   className={classes.day}
                   onPointerEnter={(event) => {
-                    if (event.pointerType === "mouse") setSelected(day.date);
+                    if (event.pointerType === "mouse") setSelected({ asOf, date: day.date });
                   }}
                   onPointerLeave={(event) => {
                     if (event.pointerType === "mouse") setSelected(null);
                   }}
-                  onFocus={() => setSelected(day.date)}
+                  onFocus={() => setSelected({ asOf, date: day.date })}
                   onBlur={() => setSelected(null)}
                   onClick={(event) => {
                     event.currentTarget.focus();
-                    setSelected(day.date);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") setSelected(null);
+                    setSelected({ asOf, date: day.date });
                   }}
                 >
                   <Box className={classes.plot}>
@@ -264,6 +270,7 @@ function Receipts({ receipts }: { receipts: Snapshot["receipts"] }) {
 function Overview({ data }: { data: Snapshot }) {
   const { locale, t } = useAdminI18n();
   const c = dashboardCopy[locale];
+  const rounds = csaRoundsCopy(locale);
   const { orders, receipts, csa, stock } = data;
   const current = useVietnamDay() === data.today;
   const date = formatAdminDate(data.today);
@@ -279,28 +286,33 @@ function Overview({ data }: { data: Snapshot }) {
         <Kpi
           icon={IconReceipt}
           label={current ? c.todayReceipts : `${c.receipts} · ${date}`}
-          value={receipts ? money(receipts.today_total_vnd, locale) : "—"}
+          value={receipts ? formatCommerceMoney(receipts.today_total_vnd, locale) : "—"}
         />
         <Kpi icon={IconLeaf} label={c.active} value={number(csa.active)} href={activeHref} />
         <Kpi icon={IconUsers} label={c.users} value={number(data.users.total)} href="/users" />
       </SimpleGrid>
       <Box className={classes.columns}>
         <Section title={t.common.storeOrders} href={storeOrderListHref({})} link={c.all}>
-          {Object.entries(orderLinks).map(([key, href]) => {
-            const field = key as keyof typeof orderLinks;
-            return (
-              <Row
-                key={field}
-                href={href}
-                value={number(orders[field])}
-                danger={field === "overdue" && orders.overdue > 0}
-              >
-                {c[field]}
-              </Row>
-            );
-          })}
+          {orderStatuses.map((status) => (
+            <Row key={status} href={storeOrderListHref({ status })} value={number(orders[status])}>
+              {storeOrderStatusLabel(status, locale)}
+            </Row>
+          ))}
+          <Row
+            href={storeOrderListHref({ status: "delivered", paymentStatus: "unconfirmed" })}
+            value={number(orders.delivered_unconfirmed)}
+          >
+            {c.delivered_unconfirmed}
+          </Row>
+          <Row
+            href={storeOrderListHref({ overdue: true })}
+            value={number(orders.overdue)}
+            danger={orders.overdue > 0}
+          >
+            {c.overdue}
+          </Row>
         </Section>
-        <Receipts receipts={receipts} />
+        <Receipts receipts={receipts} asOf={data.as_of} />
         <Section title={t.common.csa} href={csaRoundListPath} link={c.allRounds}>
           <Row
             href={csaPurchaseHref({ ...firstPage, status: "payment_confirmed" })}
@@ -337,11 +349,12 @@ function Overview({ data }: { data: Snapshot }) {
                     {round.name}
                   </Text>
                   <Badge variant="light" color={open ? "success" : "pending"}>
-                    {open ? c.open : c.upcoming}
+                    {rounds.statuses[round.status]}
                   </Badge>
                 </Group>
                 <Text size="xs" c="dimmed" mt={4}>
-                  {c.delivery} {formatAdminDate(round.delivery_date)} · {open ? c.closes : c.opens}{" "}
+                  {rounds.delivery} {formatAdminDate(round.delivery_date)} ·{" "}
+                  {open ? rounds.closes : rounds.opens}{" "}
                   {formatAdminDateTime(open ? round.closes_at : round.opens_at)}
                 </Text>
               </Row>
@@ -380,18 +393,19 @@ function Overview({ data }: { data: Snapshot }) {
 export function AdminDashboard() {
   const { locale, t } = useAdminI18n();
   const c = dashboardCopy[locale];
-  const query = useQuery({
-    queryKey: ["admin-dashboard", locale],
-    queryFn: ({ signal }) => fetchAdminDashboard(locale, signal),
-  });
-  if (query.isPending) return <DashboardLoading />;
-  const data = isProtectedDataError(query.error) ? undefined : query.data;
+  const query = useAdminDashboard(locale);
+  const paused = query.fetchStatus === "paused";
+  if (!paused && (query.isPending || (query.data === null && query.isFetching)))
+    return <DashboardLoading />;
+  const data = query.data?.payload;
   const refresh = () => void query.refetch();
   const label = query.isFetching ? c.refreshing : c.refresh;
   return (
     <Stack gap="md" className={classes.dashboard}>
+      {/* The heading action wraps below the date at 320px with its 240px flex basis. */}
       <Group wrap="nowrap" justify="space-between">
         <PageHeading
+          visuallyHiddenTitle
           title={t.common.dashboard}
           bottomSpacing={0}
           description={
@@ -407,6 +421,7 @@ export function AdminDashboard() {
               variant="light"
               aria-label={label}
               loading={query.isFetching}
+              disabled={paused}
               onClick={refresh}
             >
               <IconRefresh size={20} />
@@ -414,13 +429,19 @@ export function AdminDashboard() {
           </Tooltip>
         )}
       </Group>
-      {query.isError && (
-        <RecoveryAlert
-          message={requestErrorMessage(query.error, t)}
-          retryLabel={t.common.retry}
-          onRetry={refresh}
-          loading={query.isFetching}
-        />
+      {paused ? (
+        <Alert color="info" role="status">
+          {t.users.offline}
+        </Alert>
+      ) : (
+        (query.isError || query.data === null) && (
+          <RecoveryAlert
+            message={query.error ? requestErrorMessage(query.error, t) : t.common.forbidden}
+            retryLabel={t.common.retry}
+            onRetry={refresh}
+            loading={query.isFetching}
+          />
+        )
       )}
       {data && <Overview data={data} />}
     </Stack>

@@ -40,6 +40,16 @@ See [session management](../lib/session.ts), [OAuth](../lib/oauth.ts), [CSRF pro
 
 Automatic retries are disabled for queries and mutations. Before updating the cache after an asynchronous operation, confirm that the session and request are still current.
 
+## Dashboard
+
+[Dashboard](../components/admin-dashboard.tsx) is the default Admin page at `/dashboard`. A valid internal destination takes precedence, including list filters. OAuth errors preserve the destination only from a verified, unexpired flow. A retry starts a new state and PKCE challenge.
+
+The browser reads one [validated snapshot](../lib/admin-dashboard.ts) from `GET /api/backend/admin/dashboard`. The session-bound BFF forwards to `GET /api/v1/admin/dashboard` with private, no-store caching. Only one optional `locale` is accepted (`vi` by default or `en`). The [Dashboard query](../lib/admin-dashboard-query.ts) caches snapshots by locale in the session QueryClient. Manual refresh and route re-entry retain permitted data during a read or a transient failure. Paused reads show a connection notice and resume on reconnect. Access denial advances the Dashboard revision, cancels sibling reads and clears every locale's snapshot. The cache checks the revision again at write time so a late response cannot restore retired data. Only a successful read started in the current revision can restore that locale. Session retirement clears the entire client.
+
+Core supplies the business date and update time in Vietnam. An older snapshot shows its date instead of today's label. Receipts are VND integer strings, summed and formatted with BigInt before refunds. Null receipts mean unavailable. Seven zero days show a zero amount and an empty state. Otherwise the chart compares Store and CSA for all seven days. A null CSA progress value omits the progress indicator.
+
+One layout uses container queries to switch between four or two KPI columns and paired or stacked sections. Links open existing Orders, Users, CSA, supply request and stock screens with their existing filters. The Dashboard adds no reports or write actions.
+
 ## UI Foundation
 
 For reusable selection dialogs, use [SelectionDialog](../components/selection-dialog.tsx). It provides a toolbar slot, list states, pagination and a fixed footer for the selection summary and caller actions. Both [Farm product linking](../components/farm-product-picker.tsx) and [order product selection](../components/store-order-product-picker.tsx) use it, with [ProductPickerToolbar](../components/product-picker-toolbar.tsx) standardizing search, clear, applied-query feedback and refresh controls, and [ProductIdentity](../components/product-identity.tsx) keeping the thumbnail, name and detail spacing consistent. Each caller owns its table, filters, selection, limits and handlers, including Farm write recovery and Order snapshot verification. The shared [DialogFrame](../components/dialog-frame.tsx) also supplies the layout, dismissal policy and focus restoration for confirmation dialogs. Busy reads can remain cancellable; callers explicitly block dismissal during writes.
