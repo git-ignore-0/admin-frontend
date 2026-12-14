@@ -431,7 +431,7 @@ const vi = {
       optionalEmail: "Email (tùy chọn)",
       password: "Mật khẩu mới",
       passwordPolicy:
-        "Tối thiểu 12 ký tự. Không dùng mật khẩu phổ biến, chỉ gồm chữ số hoặc quá giống thông tin tài khoản.",
+        "Tối thiểu 6 ký tự. Không dùng mật khẩu phổ biến, chỉ gồm chữ số hoặc quá giống thông tin tài khoản.",
       confirmPassword: "Nhập lại mật khẩu",
       saving: "Đang lưu…",
       suspendNotice:
@@ -1860,7 +1860,7 @@ const en: AdminDictionary = {
       optionalEmail: "Email (optional)",
       password: "New password",
       passwordPolicy:
-        "Use at least 12 characters. Avoid common passwords, passwords made only of numbers, and passwords too similar to account information.",
+        "Use at least 6 characters. Avoid common passwords, passwords made only of numbers, and passwords too similar to account information.",
       confirmPassword: "Confirm password",
       saving: "Saving…",
       suspendNotice:

@@ -346,13 +346,13 @@ describe("CMS account administration", () => {
       "vi",
       "Tạo tài khoản",
       "Mật khẩu mới",
-      "Tối thiểu 12 ký tự. Không dùng mật khẩu phổ biến, chỉ gồm chữ số hoặc quá giống thông tin tài khoản.",
+      "Tối thiểu 6 ký tự. Không dùng mật khẩu phổ biến, chỉ gồm chữ số hoặc quá giống thông tin tài khoản.",
     ],
     [
       "en",
       "Create account",
       "New password",
-      "Use at least 12 characters. Avoid common passwords, passwords made only of numbers, and passwords too similar to account information.",
+      "Use at least 6 characters. Avoid common passwords, passwords made only of numbers, and passwords too similar to account information.",
     ],
   ] as const)(
     "describes the password policy below the create password field in %s",
@@ -2274,7 +2274,7 @@ describe("CMS account administration", () => {
       "Đặt lại mật khẩu",
       "Mật khẩu mới",
       "password1",
-      "This password is too short. It must contain at least 12 characters.",
+      "This password is too short. It must contain at least 6 characters.",
       "Dữ liệu không hợp lệ ở trường: Mật khẩu mới.",
     ],
     [
@@ -2282,8 +2282,8 @@ describe("CMS account administration", () => {
       "Reset password",
       "New password",
       "password1",
-      "This password is too short. It must contain at least 12 characters.",
-      "This password is too short. It must contain at least 12 characters.",
+      "This password is too short. It must contain at least 6 characters.",
+      "This password is too short. It must contain at least 6 characters.",
     ],
   ] as const)(
     "shows reset validation beside the right field in %s",
