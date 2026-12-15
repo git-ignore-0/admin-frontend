@@ -1105,7 +1105,7 @@ describe("CSA package assignment", () => {
       updated_at: "",
     };
     packageApi.mockResolvedValue({ data: [packageItem], meta });
-    vi.mocked(api).mockImplementation(async (path, init) => {
+    vi.mocked(api).mockImplementation(async (path) => {
       if (path.startsWith("admin/memberships")) {
         throw Object.assign(new Error("duplicate_farmbrite_order_reference"), { status: 409 });
       }

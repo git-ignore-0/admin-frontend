@@ -204,7 +204,7 @@ it("retains the current locale when a pending mutation completes", async () => {
     delivery_date: "2026-11-15",
   };
   let finish!: () => void;
-  vi.mocked(api).mockImplementation(async (path, init) => {
+  vi.mocked(api).mockImplementation(async (_path, init) => {
     if (init?.method === "POST") await new Promise<void>((r) => (finish = r));
     return round;
   });
