@@ -277,7 +277,9 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
             <SortableTh {...sortProps} column="created">
               {c.orderColumn}
             </SortableTh>
-            <Table.Th scope="col">{c.recipient}</Table.Th>
+            <SortableTh {...sortProps} column="recipient" firstDirection="asc">
+              {c.recipient}
+            </SortableTh>
             <Table.Th scope="col">{c.source}</Table.Th>
             <SortableTh {...sortProps} column="delivery_date">
               {c.deliveryDate}

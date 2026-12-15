@@ -1100,6 +1100,8 @@ describe("Store order list", () => {
       ["Tổng phải trả", "total_desc", "descending"],
       ["Tổng phải trả", "total_asc", "ascending"],
       ["Ngày giao", "delivery_date_desc", "descending"],
+      ["Người nhận", "recipient_asc", "ascending"],
+      ["Người nhận", "recipient_desc", "descending"],
     ]) {
       await sortBy(name);
       await waitFor(() => expect(requested().get("sort")).toBe(sort));

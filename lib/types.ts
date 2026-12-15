@@ -853,6 +853,8 @@ export type SortDirection = "asc" | "desc";
 export type ListSort<C extends string = string> = `${C}_${SortDirection}`;
 // The orders Core accepts per list. The BFF and each list's URL reader share these.
 export const storeOrderSorts = [
+  "recipient_asc",
+  "recipient_desc",
   "created_desc",
   "created_asc",
   "delivery_date_desc",
