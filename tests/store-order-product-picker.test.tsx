@@ -526,6 +526,8 @@ it("filters the catalog by category and status and returns to page one", async (
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  await waitFor(() => expect(screen.getByRole("dialog", { name: "Filter" })).toHaveFocus());
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("combobox", { name: "Status" }));
   fireEvent.click(screen.getByRole("option", { name: "Discontinued" }));
   expect(list).toHaveBeenLastCalledWith(
@@ -547,6 +549,10 @@ it("filters the catalog by category and status and returns to page one", async (
       expect.any(AbortSignal),
     ),
   );
+  fireEvent.click(await screen.findByRole("button", { name: "Filter (2)" }));
+  await waitFor(() => expect(screen.getByRole("dialog", { name: "Filter (2)" })).toHaveFocus());
+  expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("Vegetables");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });
 
 it("restores the picker Escape action after review removes an open filter", async () => {

@@ -767,6 +767,9 @@ it("reuses the selected Farm option without an extra draft label request", async
   view(<StockList />);
   await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
   fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  await waitFor(() => expect(screen.getByRole("dialog", { name: "Bộ lọc" })).toHaveFocus());
+  expect(paths()).not.toContain("/api/backend/admin/farms");
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("combobox", { name: "Trang trại" }));
   const option = await screen.findByRole("option", { name: "Trang trại A" });
   await act(async () => fireEvent.click(option));

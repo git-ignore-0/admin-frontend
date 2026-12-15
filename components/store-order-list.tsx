@@ -39,7 +39,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { SortableTh } from "@/components/sortable-th";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -482,7 +482,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
             <>
               {compactStatusFilter && (
                 <FormSelect
-                  comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                  {...listFilterSelectProps}
                   label={c.orderStatus}
                   disabled={loading}
                   value={filters.draft.status}
@@ -496,7 +496,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                 />
               )}
               <FormSelect
-                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                {...listFilterSelectProps}
                 label={c.paymentStatus}
                 disabled={loading}
                 value={filters.draft.paymentStatus}
@@ -512,7 +512,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                 ]}
               />
               <FormSelect
-                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                {...listFilterSelectProps}
                 label={c.source}
                 disabled={loading}
                 value={filters.draft.source}
@@ -528,7 +528,7 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                 ]}
               />
               <FormSelect
-                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                {...listFilterSelectProps}
                 label={c.deliveryDate}
                 disabled={loading}
                 value={filters.draft.overdue ? "overdue" : ""}

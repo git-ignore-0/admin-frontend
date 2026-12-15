@@ -12,6 +12,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { FormSelect, Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -46,7 +47,7 @@ export function WorkshopList() {
   const status = statuses.find((value) => value === params.get("status")) ?? "";
   const page = readAdminListPage(params);
   const [query, setQuery] = useState(search);
-  const [draftStatus, setDraftStatus] = useState<WorkshopStatus | "">(status);
+  const filter = useStatusFilter(status, (value) => navigate({ status: value, page: "" }));
   const [items, setItems] = useState<Workshop[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -203,28 +204,14 @@ export function WorkshopList() {
           },
         }}
         filterPopover={{
-          label: t.users.filter,
-          activeCount: Number(Boolean(status)),
-          onOpen: () => setDraftStatus(status),
-          onDismiss: () => setDraftStatus(status),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !status && !draftStatus,
-          onClear: () => {
-            setDraftStatus("");
-            navigate({ status: "", page: "" });
-          },
-          apply: {
-            label: t.users.applyFilters,
-            disabled: draftStatus === status,
-            onApply: () => navigate({ status: draftStatus, page: "" }),
-          },
+          ...filter.popover,
           children: (
             <FormSelect
               {...listFilterSelectProps}
               label={t.workshops.tableStatus}
-              value={draftStatus}
+              value={filter.value}
               onChange={(value) =>
-                setDraftStatus(statuses.find((status) => status === value) ?? "")
+                filter.setValue(statuses.find((status) => status === value) ?? "")
               }
               data={[
                 { value: "", label: t.workshops.allStatuses },

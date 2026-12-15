@@ -23,7 +23,7 @@ import { requestErrorMessage } from "@/lib/client-error";
 import { mediaUrlForWidth } from "@/lib/media";
 import { useAdminRecordScope } from "@/components/admin-query-provider";
 import { listAllAdminRewards } from "@/lib/admin-rewards-api";
-import { useListFilterDraft } from "@/lib/use-list-filter-draft";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { readRewardListContext, rewardHref } from "@/lib/reward-navigation";
 
 export function RewardList() {
@@ -32,7 +32,7 @@ export function RewardList() {
   const params = useSearchParams();
   const { page, search, active } = readRewardListContext(params);
   const [query, setQuery] = useState(search);
-  const filters = useListFilterDraft({ active });
+  const filter = useStatusFilter(active, (value) => navigate({ is_active: value, page: "" }));
   const scope = useAdminRecordScope("reward-list");
   const [collection, setCollection] = useState<Awaited<
     ReturnType<typeof listAllAdminRewards>
@@ -184,28 +184,14 @@ export function RewardList() {
           },
         }}
         filterPopover={{
-          label: t.users.filter,
-          activeCount: Number(Boolean(active)),
-          onOpen: filters.reset,
-          onDismiss: filters.reset,
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !active && !filters.draft.active,
-          onClear: () => {
-            filters.setDraft({ active: "" });
-            if (active) navigate({ is_active: "", page: "" });
-          },
-          apply: {
-            label: t.users.applyFilters,
-            disabled: !filters.changed,
-            onApply: () => navigate({ is_active: filters.draft.active, page: "" }),
-          },
+          ...filter.popover,
           children: (
             <Select
               {...listFilterSelectProps}
               label={t.rewards.statusLabel}
               role="combobox"
               placeholder={t.rewards.allStatuses}
-              value={filters.draft.active || null}
+              value={filter.value || null}
               disabled={loading}
               clearable
               clearButtonProps={{
@@ -214,7 +200,7 @@ export function RewardList() {
                 "aria-label": `${t.common.clearFilters}: ${t.rewards.statusLabel}`,
               }}
               onChange={(value) =>
-                filters.setDraft({ active: value === "true" || value === "false" ? value : "" })
+                filter.setValue(value === "true" || value === "false" ? value : "")
               }
               data={[
                 { value: "true", label: t.rewards.active },

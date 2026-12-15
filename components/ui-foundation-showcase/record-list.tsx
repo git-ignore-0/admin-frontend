@@ -24,6 +24,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { ListState } from "@/components/list-state";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { Pagination } from "@/components/pagination";
 import {
   defaultSampleListContext,
@@ -184,7 +185,12 @@ export function SampleRecordList({
   const [toolbarWidth, setToolbarWidth] = useState("available");
   const [listWidth, setListWidth] = useState("available");
   const [draftQuery, setDraftQuery] = useState(query);
-  const [draftFilters, setDraftFilters] = useState(appliedFilters);
+  const {
+    draft: draftFilters,
+    setDraft: setDraftFilters,
+    reset,
+    changed: filtersChanged,
+  } = useListFilterDraft(appliedFilters);
   const [flagged, setFlagged] = useState<string[]>([]);
   const [refreshState, setRefreshState] = useState<"idle" | "pending" | "complete">("idle");
   const refreshTimeout = useRef<number | null>(null);
@@ -216,7 +222,6 @@ export function SampleRecordList({
 
   const { category, status } = appliedFilters;
   const filterCount = Number(Boolean(category)) + Number(Boolean(status));
-  const filtersChanged = draftFilters.category !== category || draftFilters.status !== status;
   const standardRecords = records.filter((record) => !record.extended);
   const availableRecords =
     recordSet === "many"
@@ -259,7 +264,7 @@ export function SampleRecordList({
     syncListLocation();
     window.addEventListener("popstate", syncListLocation);
     return () => window.removeEventListener("popstate", syncListLocation);
-  }, [changeListContext, listContext, navigationContext, page, visiblePage]);
+  }, [changeListContext, listContext, navigationContext, page, setDraftFilters, visiblePage]);
   const visible = listRecords.slice((visiblePage - 1) * pageSize, visiblePage * pageSize);
   const showData = mode === "ready" || showRefreshExample;
   const hasRows = showData && total > 0;
@@ -294,8 +299,7 @@ export function SampleRecordList({
 
   function changeFilter(key: keyof SampleFilters, value: string | null) {
     if (toolbarBusy) return;
-    const next = { ...draftFilters, [key]: value };
-    setDraftFilters(next);
+    setDraftFilters((current) => ({ ...current, [key]: value }));
   }
 
   function clearSearch() {
@@ -464,8 +468,8 @@ export function SampleRecordList({
                       clearLabel: vietnamese ? "Xóa bộ lọc" : "Clear filters",
                       clearDisabled: !filterCount && !filtersChanged,
                       onClear: () => applyFilters(sampleEmptyFilters),
-                      onOpen: () => setDraftFilters(appliedFilters),
-                      onDismiss: () => setDraftFilters(appliedFilters),
+                      onOpen: reset,
+                      onDismiss: reset,
                       apply: {
                         label: vietnamese ? "Áp dụng bộ lọc" : "Apply filters",
                         onApply: () => applyFilters(draftFilters),

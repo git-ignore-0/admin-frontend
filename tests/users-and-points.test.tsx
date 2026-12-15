@@ -1013,6 +1013,9 @@ describe("users and points", () => {
       "admin/users?page=2&search=",
       "admin/users?page=1&search=green",
     ]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(await screen.findByText("31 results")).toBeVisible();
   });
 
   it.each([

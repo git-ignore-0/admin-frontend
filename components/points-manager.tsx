@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { Paper, Stack, Table, Text } from "@mantine/core";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListResultSummary, ListToolbar } from "@/components/list-toolbar";
 import { Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { formatAdminDateTime } from "@/lib/admin-date";
@@ -46,10 +46,8 @@ export function PointsManager() {
     void list.refetch({ cancelRefetch: false });
   };
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loading) return;
-    const nextSearch = query.trim();
+  function submit(value: string) {
+    const nextSearch = value.trim();
     setPage(1);
     if (nextSearch === search && page === 1) reload();
     else setSearch(nextSearch);
@@ -75,18 +73,23 @@ export function PointsManager() {
     <section aria-busy={loading} className="admin-list-section">
       <ListToolbar
         busy={loading}
-        clearLabel={t.common.clearFilters}
-        hasFilters={Boolean(query || search)}
-        onClear={clearFilters}
-        onQueryChange={changeQuery}
-        onSubmit={submit}
-        placeholder={t.users.searchPlaceholder}
-        query={query}
-        resultCount={meta?.total}
-        resultCountLabel={t.common.resultCount}
-        resultCountSingularLabel={t.common.resultCountSingular}
-        searchLabel={t.users.searchLabel}
-        searchSubmitLabel={loading ? t.users.searching : t.users.search}
+        search={{
+          label: t.users.searchLabel,
+          placeholder: t.users.searchPlaceholder,
+          value: query,
+          appliedValue: search,
+          formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
+          onChange: changeQuery,
+          onSubmit: submit,
+          submitLabel: loading ? t.users.searching : t.users.search,
+          clearLabel: t.common.clearFilters,
+          onClear: clearFilters,
+        }}
+      />
+      <ListResultSummary
+        count={meta?.total}
+        label={t.common.resultCount}
+        singularLabel={t.common.resultCountSingular}
       />
       <ListState
         empty={t.users.empty}

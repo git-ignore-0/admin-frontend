@@ -275,7 +275,9 @@ function UserDetailView({
             navigationBlocked={navigationBlocked}
             addressSection={
               <UserShippingAddressSection
-                key={user.can_edit_shipping_address === true ? "editable" : "read-only"}
+                key={
+                  user.can_edit_shipping_address === true ? "address-editable" : "address-read-only"
+                }
                 userId={userId}
                 address={user.shipping_address}
                 historicalLocation={{
@@ -294,7 +296,7 @@ function UserDetailView({
             }
             textsSection={
               <UserInternalTextsSection
-                key={user.can_edit_internal_texts === true ? "editable" : "read-only"}
+                key={user.can_edit_internal_texts === true ? "texts-editable" : "texts-read-only"}
                 userId={userId}
                 texts={user}
                 canEdit={user.can_edit_internal_texts === true}

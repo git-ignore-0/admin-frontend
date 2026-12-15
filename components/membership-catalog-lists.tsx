@@ -20,7 +20,8 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -81,7 +82,9 @@ function CatalogList<T extends CatalogItem>({ resource, validate, renderRow }: P
   const context = readCatalogListContext(useSearchParams());
   const { search, active, page } = context;
   const [draftSearch, setDraftSearch] = useState(search);
-  const [draftActive, setDraftActive] = useState(active);
+  const filter = useStatusFilter(active, (value) =>
+    navigateList({ search, active: value, page: 1 }),
+  );
   const products = resource === "products";
   const title = products ? copy.products : copy.packages;
   const labels = [
@@ -127,11 +130,6 @@ function CatalogList<T extends CatalogItem>({ resource, validate, renderRow }: P
     if (href !== window.location.pathname + window.location.search) {
       window.history.replaceState(null, "", href);
     }
-  }
-
-  function updateStatus(value: typeof active) {
-    setDraftActive(value);
-    navigateList({ search, active: value, page: 1 });
   }
 
   const table = (
@@ -236,31 +234,20 @@ function CatalogList<T extends CatalogItem>({ resource, validate, renderRow }: P
           },
         }}
         filterPopover={{
-          label: t.users.filter,
-          activeCount: Number(Boolean(active)),
-          onOpen: () => setDraftActive(active),
-          onDismiss: () => setDraftActive(active),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !draftActive && !active,
-          onClear: () => updateStatus(""),
-          apply: {
-            label: t.users.applyFilters,
-            disabled: draftActive === active,
-            onApply: () => updateStatus(draftActive),
-          },
+          ...filter.popover,
           children: (
             <Select
               label={copy.filterStatus}
               placeholder={copy.allStatuses}
-              value={draftActive || null}
+              value={filter.value || null}
               onChange={(value) =>
-                setDraftActive(value === "true" || value === "false" ? value : "")
+                filter.setValue(value === "true" || value === "false" ? value : "")
               }
               data={[
                 { value: "true", label: copy.active },
                 { value: "false", label: copy.inactive },
               ]}
-              comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+              {...listFilterSelectProps}
               clearable
             />
           ),

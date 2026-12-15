@@ -8,11 +8,6 @@
   min-inline-size: 0;
 }
 
-.legacySearch {
-  flex: 1 1 100%;
-  min-inline-size: 0;
-}
-
 .searchWithClear::-webkit-search-cancel-button {
   appearance: none;
 }
@@ -84,10 +79,6 @@
 @container list-toolbar (min-width: 38rem) {
   .container:not([data-grow-search]) .search {
     flex: 0 1 clamp(15rem, 42cqi, 24rem);
-  }
-
-  .legacySearch {
-    flex-basis: 15rem;
   }
 }
 

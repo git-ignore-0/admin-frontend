@@ -27,7 +27,7 @@ import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { ListToolbar, type FilterOptions } from "@/components/list-toolbar";
+import { ListToolbar, type ListFilterOptions } from "@/components/list-toolbar";
 import { FormField } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { RecordDetailField } from "@/components/record-detail-fields";
@@ -117,7 +117,7 @@ type Props<P extends FarmSupplyProduct> = {
   search: string;
   onSearch: (value: string) => void;
   /** Extra filters, such as category, beside the search. */
-  filterPopover?: FilterOptions;
+  filterPopover?: ListFilterOptions;
   pagination?: { page: number; pageSize: number; total: number; onChange: (page: number) => void };
   locked?: boolean;
   cancelDisabled?: boolean;
