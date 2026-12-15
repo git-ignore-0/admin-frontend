@@ -42,11 +42,7 @@ import {
 } from "@/lib/farms-api";
 import { isUncertainFarmSupplyWrite } from "@/lib/farm-stock";
 import { stockReportKey } from "@/lib/stock-ledger-api";
-import {
-  farmSourceQuery,
-  invalidateFarmProductLinks,
-  type FarmBatchFilter,
-} from "@/lib/farm-supply-query";
+import { farmSourceQuery, invalidateFarmProductLinks } from "@/lib/farm-supply-query";
 import type {
   FarmProductDetail,
   FarmSourceBlocker,
@@ -274,12 +270,7 @@ export function useFarmSourceWrite(
     }
   }
 
-  async function inspect(
-    attempt: Attempt,
-    reason: Failure,
-    visiblePage: FarmBatchFilter,
-    accessRevision: number,
-  ) {
+  async function inspect(attempt: Attempt, reason: Failure, accessRevision: number) {
     const changed = captureDashboardChange();
     const canUpdate = () => active() && sameAccess(accessRevision);
     const query = farmSourceQuery(farmId, productId);
@@ -404,13 +395,13 @@ export function useFarmSourceWrite(
     }
   }
 
-  async function check(attempt: Attempt, reason: Failure, visiblePage: FarmBatchFilter) {
+  async function check(attempt: Attempt, reason: Failure) {
     const { revision } = farmAccess(client);
     if (!sameAccess(revision)) return;
     setChecking(true);
     setReview(null);
     try {
-      await inspect(attempt, reason, visiblePage, revision);
+      await inspect(attempt, reason, revision);
     } catch (cause) {
       if (!retireIfDenied(cause) && active() && sameAccess(revision)) setReview("unknown");
     } finally {
@@ -442,12 +433,7 @@ export function useFarmSourceWrite(
       : undefined;
   }
 
-  async function submit(
-    action: FarmSupplyAction,
-    visiblePage: FarmBatchFilter,
-    onSuccess: () => void,
-    input?: StockBatchInput,
-  ) {
+  async function submit(action: FarmSupplyAction, onSuccess: () => void, input?: StockBatchInput) {
     const { revision } = farmAccess(client);
     if (
       !active() ||
@@ -503,7 +489,7 @@ export function useFarmSourceWrite(
         }
       }
       setFailure(next);
-      if (next.type === "conflict") await check(attempt, next, visiblePage);
+      if (next.type === "conflict") await check(attempt, next);
     } finally {
       if (!uncertain) {
         const entry = cache.find({
@@ -527,10 +513,10 @@ export function useFarmSourceWrite(
     void settleFarmSourceDeletions(client, farmId, { productId, isCurrent: currentSession });
   }
 
-  function recover(visiblePage: FarmBatchFilter) {
+  function recover() {
     if (!failure || !attempt || operation.current || !active()) return;
     operation.current = true;
-    void check(attempt, failure, visiblePage).finally(() => {
+    void check(attempt, failure).finally(() => {
       operation.current = false;
     });
   }

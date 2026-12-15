@@ -12,15 +12,13 @@ import { FarmSupplyWriteFeedback } from "@/components/farm-supply-write-feedback
 import { useToast } from "@/components/toast-provider";
 import { isProtectedDataError, requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import { farmAccessDenied, retireFarmAccess } from "@/lib/farm-query";
-import { farmSourceQuery, type FarmBatchFilter } from "@/lib/farm-supply-query";
+import { farmSourceQuery } from "@/lib/farm-supply-query";
 import { farmsCopy } from "@/lib/farms-copy";
 import {
   sameFarmSourceRevision,
   settledFarmSupplyReview,
   useFarmSourceWrite,
 } from "@/lib/use-farm-source-write";
-
-const reviewPage: FarmBatchFilter = { scope: "current", page: 1 };
 
 type Props = {
   farmId: string;
@@ -91,7 +89,7 @@ export function FarmSourceDeleteDialog(props: Props) {
     }
     setChanged(false);
     const attempt = { kind: "delete_source" as const, source: shown ?? source };
-    void write.submit(attempt, reviewPage, () => {
+    void write.submit(attempt, () => {
       toast(c.deletedSource);
       write.reset();
       onClose();
@@ -135,12 +133,7 @@ export function FarmSourceDeleteDialog(props: Props) {
       returnFocusRef={returnFocusRef}
     >
       {body}
-      <FarmSupplyWriteFeedback
-        write={write}
-        saleMode={source?.sale_mode}
-        filter={reviewPage}
-        onClose={close}
-      />
+      <FarmSupplyWriteFeedback write={write} saleMode={source?.sale_mode} onClose={close} />
     </ConfirmationDialog>
   );
 }

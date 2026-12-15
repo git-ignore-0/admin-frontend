@@ -186,7 +186,6 @@ it("blocks overlapping writers and survives route remounts within the same sessi
     checkOtherWriters = () => {
       const batch = {} as FarmStockBatch;
       const detail = source as FarmProductDetail;
-      const filter = { scope: "current" as const, page: 1 };
       expect(
         link.submit(
           [
@@ -206,13 +205,13 @@ it("blocks overlapping writers and survives route remounts within the same sessi
           confirmed,
         ),
       ).toBeUndefined();
-      void sourceWrite.submit({ kind: "delete_source", source: detail }, filter, confirmed);
-      void sourceWrite.submit({ kind: "edit", source: detail, batch }, filter, confirmed, {
+      void sourceWrite.submit({ kind: "delete_source", source: detail }, confirmed);
+      void sourceWrite.submit({ kind: "edit", source: detail, batch }, confirmed, {
         start_date: "2026-12-01",
         end_date: "2026-12-31",
         quantity_units: 2,
       });
-      void sourceWrite.submit({ kind: "cancel", source: detail, batch }, filter, confirmed);
+      void sourceWrite.submit({ kind: "cancel", source: detail, batch }, confirmed);
       expect(
         bulk.submit(
           {
