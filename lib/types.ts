@@ -1,16 +1,6 @@
+import type { AdminCoupon } from "@/lib/csa-coupons";
+import type { CommerceSaleMode } from "@/lib/commerce-quantity";
 export type Locale = "vi" | "en";
-
-export type Dashboard = {
-  upcoming: number;
-  drafts: number;
-  incomplete_translations: number;
-  recent_activity: Array<{
-    action: string;
-    entity_type: string;
-    entity_id: string;
-    created_at: string;
-  }>;
-};
 
 export type PaginationMeta = { page: number; page_size: number; total: number };
 
@@ -30,7 +20,43 @@ export type StoreCategory = {
   updated_at: string;
 };
 
+export type ProductStatus = "draft" | "active" | "discontinued";
+
+export type ProductLockReason = {
+  code:
+    | "stock_batch"
+    | "legacy_supply"
+    | "store_order"
+    | "csa_hold"
+    | "farm_link"
+    | "csa_history"
+    | "csa_quota"
+    | "pending_supply_request"
+    | "store_reservation";
+  id?: string;
+  farm_id?: string;
+  farm_name_vi?: string;
+  farm_name_en?: string;
+  label?: string;
+  /** For an order reason: a deleted order still blocks but cannot be opened. */
+  deleted?: boolean;
+};
+
+type ProductCapability = { allowed: boolean; reasons: ProductLockReason[] };
+
+export type ProductCapabilities = {
+  edit_sale_mode?: ProductCapability;
+  edit_identity: ProductCapability;
+  edit_csa: ProductCapability;
+  delete: ProductCapability;
+};
+
 export type StoreProduct = {
+  price_basis_quantity?: number;
+  min_order_quantity?: number;
+  max_order_quantity?: number;
+  available_quantity?: number;
+  sale_mode?: CommerceSaleMode;
   id: string;
   category_id: string;
   category_slug: string;
@@ -45,47 +71,32 @@ export type StoreProduct = {
   csa_quota_cost: number;
   primary_image_id: string | null;
   primary_image: MediaAsset | null;
-  is_active: boolean;
-  is_published: boolean;
-  translations: Array<StoreTranslation & { short_description: string }>;
+  status: ProductStatus;
+  capabilities?: ProductCapabilities;
+  translations: Array<
+    StoreTranslation & {
+      subtitle?: string;
+      short_description: string;
+      description_document?: TiptapDocument | null;
+    }
+  >;
   created_at: string;
   updated_at: string;
 };
 
-export type MembershipStatus = "scheduled" | "active" | "ended" | "revoked";
+export type StoreProductDetail = StoreProduct & {
+  capabilities: ProductCapabilities;
+  version: number;
+};
+
+export const membershipStatuses = ["active", "frozen", "scheduled", "ended", "revoked"] as const;
+export type MembershipStatus = (typeof membershipStatuses)[number];
 export type MembershipQuotaPolicy = "expire" | "rollover";
 
 export type WebsiteAccount = {
   id: string;
   name: string;
-  email: string;
-};
-
-export type CSACustomerStatus = "active" | "scheduled" | "history_only" | "new";
-
-export type CSAMembershipSummary = {
-  id: string;
-  status: MembershipStatus;
-  start_date?: string;
-};
-
-export type MembershipCustomer = {
-  id: string;
-  name: string;
-  phone: string | null;
-  user: WebsiteAccount | null;
-};
-
-export type CSACustomer = MembershipCustomer & {
-  province_code: string | null;
-  ward_code: string | null;
-  address: string;
-  created_at: string;
-  updated_at: string;
-  current_membership: CSAMembershipSummary | null;
-  next_scheduled_membership: CSAMembershipSummary | null;
-  status: CSACustomerStatus;
-  memberships?: AdminMembership[];
+  email: string | null;
 };
 
 export type MembershipAuditActor = WebsiteAccount;
@@ -110,6 +121,8 @@ export type CSAContractVersion = {
 };
 
 export type AdminCSAContract = CSAContractSummary & {
+  membership_id: string;
+  user_id: string;
   available_locales: Array<"vi" | "en">;
   issued_at: string;
   revoked_at: string | null;
@@ -161,7 +174,6 @@ export type MembershipPackage = {
     description: string;
   }>;
   price_options: MembershipPackagePriceOption[];
-  quota_policy: MembershipQuotaPolicy;
   items: MembershipPackageItem[];
   is_active: boolean;
   created_at: string;
@@ -225,11 +237,10 @@ export type MembershipCycle = {
 
 export type AdminMembership = {
   id: string;
-  customer_id: string;
-  user_id: string | null;
+  user_id: string;
   package_id: string;
   price_option_id: string;
-  customer: MembershipCustomer;
+  user: WebsiteAccount & { phone: string | null };
   status: MembershipStatus;
   package_name: string;
   package_description: string;
@@ -248,6 +259,7 @@ export type AdminMembership = {
   quota_policy: MembershipQuotaPolicy;
   start_date: string;
   end_date: string;
+  extension_end_date?: string;
   activated_at: string;
   current_slot?: boolean | null;
   revoked_at?: string | null;
@@ -263,9 +275,6 @@ export type CSAPurchaseRequestStatus =
 
 export type CSAPurchaseRefundStatus = "not_applicable" | "pending" | "completed";
 
-export type CSAPurchaseCustomerResolution =
-  "keep_existing" | "use_request_data" | "reject_conflict";
-
 export type CSAPurchasePayment = {
   id: string;
   installment_sequence: number;
@@ -277,7 +286,6 @@ export type CSAPurchasePayment = {
   confirmed_at: string | null;
   confirmed_by: { id: string; name: string } | null;
   rejected_at: string | null;
-  rejected_by?: { id: string; name: string } | null;
   rejection_reason: string | null;
   note: string | null;
 };
@@ -308,8 +316,7 @@ export type CSAPurchaseRequest = {
   payments?: CSAPurchasePayment[];
   payment_summary?: CSAPurchasePaymentSummary | null;
   contract?: CSAContractSummary | null;
-  user: { id: string; name: string; email: string } | null;
-  customer_id: string | null;
+  user: WebsiteAccount | null;
   membership_id: string | null;
   name: string;
   phone: string;
@@ -319,6 +326,7 @@ export type CSAPurchaseRequest = {
   package_snapshot: { id: string; name: string };
   price_option_snapshot: { id: string; name: string; duration_months: number };
   amount: string;
+  initial_payment_amount?: string | null;
   currency: string;
   transfer_content: string;
   bank_bin: string;
@@ -343,31 +351,6 @@ export type CSAPurchaseRequest = {
   updated_at: string;
 };
 
-export type CSAPurchaseResolutionContext = {
-  customer: {
-    id: string;
-    name: string;
-    phone: string;
-    province_code: string;
-    ward_code: string;
-    address: string;
-    memberships: Array<{
-      id: string;
-      package_name: string;
-      status: MembershipStatus;
-      start_date: string;
-      end_date: string;
-    }>;
-  };
-  request: {
-    name: string;
-    phone: string;
-    province_code: string;
-    ward_code: string;
-    address: string;
-  };
-};
-
 export type MembershipBank = {
   bin: string;
   name: string;
@@ -388,6 +371,7 @@ export type MembershipPaymentSettings = {
 
 export type MembershipUsage = {
   id: string;
+  order_id?: string | null;
   membership_id: string;
   status: "applied" | "reversed";
   note: string;
@@ -406,19 +390,35 @@ export type MembershipUsage = {
   }>;
 };
 
+export const adminUserStatuses = [
+  "active",
+  "suspended",
+  "deletion_requested",
+  "anonymized",
+] as const;
+export type AdminUserStatus = (typeof adminUserStatuses)[number];
+
 export type AdminUserListItem = {
   id: string;
   name: string;
-  email: string;
+  email: string | null;
+  email_verified: boolean;
+  login_phone_number: string | null;
   phone: string;
   province_code: string;
   ward_code: string;
   address: string;
-  has_csa_customer: boolean;
-  status: string;
+  has_csa_membership: boolean;
+  csa_summary?: AdminUserCsaSummary | null;
+  status: AdminUserStatus;
   date_joined: string;
   points_balance: number;
 };
+
+export type AdminAccountSummary = Pick<
+  AdminUserListItem,
+  "id" | "name" | "email" | "email_verified" | "login_phone_number" | "status" | "date_joined"
+> & { locale: Locale };
 
 export type AdministrativeUnit = {
   code: string;
@@ -459,18 +459,55 @@ export type ShippingSettings = {
 export type InvitedAdminUser = {
   id: string;
   name: string;
-  email: string;
-  status: string;
+  email: string | null;
+  status: AdminUserStatus;
   referred_at: string;
 };
 
-export type AdminUserDetail = AdminUserListItem & {
-  referral_code: string;
-  source: "organic" | "referred";
-  referrer: { id: string; name: string } | null;
-  invited_count: number;
-  invited_users: InvitedAdminUser[];
+export type AdminUserAccountAction = "suspend" | "reactivate" | "reset-password";
+
+export type UserShippingAddress = {
+  id: string;
+  recipient_name: string;
+  phone_number: string;
+  province_code: string;
+  ward_code: string;
+  address: string;
+  is_supported: boolean;
+  shipping_fee_vnd: string | null;
+  created_at: string;
+  updated_at: string;
 };
+
+export type AdminUserCsaSummary = {
+  membership_id: string;
+  package_name: string;
+  duration_months: number;
+  status: MembershipStatus;
+  start_date: string;
+  end_date: string;
+  last_receipt_date: string;
+};
+
+export type UserInternalTexts = {
+  note: string;
+  sales_rep: string;
+  customer_support: string;
+};
+
+export type AdminUserDetail = AdminUserListItem &
+  UserInternalTexts & {
+    account_actions?: AdminUserAccountAction[];
+    can_edit_shipping_address?: boolean;
+    shipping_address?: UserShippingAddress | null;
+    can_edit_internal_texts?: boolean;
+    referral_code: string;
+    source: "organic" | "referred";
+    referrer: { id: string; name: string } | null;
+    invited_count: number;
+    store_order_count: number;
+    csa_summary: AdminUserCsaSummary | null;
+  };
 
 export type PointDirection = "credit" | "debit";
 
@@ -566,7 +603,7 @@ export type RedemptionDetail = RedemptionListItem & {
   internal_note: string;
 };
 
-export type PointHistoryMeta = PaginationMeta & { balance: number };
+export type PointHistoryMeta = PaginationMeta & { balance: number; can_adjust_points: boolean };
 
 export type ExternalLink = {
   id?: number;
@@ -606,12 +643,38 @@ export type TrackerFarm = {
   updated_at: string;
 };
 
+export type FarmDeleteReason =
+  | {
+      code: "supplying_product" | "legacy_supply" | "stock_history";
+      id: string;
+      label: string;
+      name_vi: string;
+      name_en: string;
+    }
+  | {
+      code: "store_order" | "farm_supply_request";
+      id: string;
+      label: string;
+      /** A deleted order still blocks, as stock history, but cannot be opened. */
+      deleted?: boolean;
+    }
+  /** Deleting would take stock that orders or CSA selections still hold. */
+  | { code: "stock_reserved" };
+
+export type FarmDeleteCapability = {
+  allowed: boolean;
+  reasons: FarmDeleteReason[];
+  /** The Farm's supply as Core read it; the deletion is refused once it changed. */
+  revision?: string;
+};
+
 export type Farm = {
   id: string;
   name_en: string;
   name_vi: string;
   location_en: string;
   location_vi: string;
+  contact_phone: string;
   description_en: string;
   description_vi: string;
   image: MediaAsset | null;
@@ -619,12 +682,19 @@ export type Farm = {
   is_active: boolean;
   in_stock_product_count: number;
   out_of_stock_product_count: number;
+  capabilities?: { delete?: FarmDeleteCapability; can_add_supply?: boolean };
   version: number;
   created_at: string;
   updated_at: string;
 };
 
+export const farmSupplyStatuses = ["supplying", "removed"] as const;
+export type FarmSupplyStatus = (typeof farmSupplyStatuses)[number];
+export const farmSupplyFilters = [...farmSupplyStatuses, "all"] as const;
+export type FarmSupplyFilter = (typeof farmSupplyFilters)[number];
+
 export type FarmProduct = {
+  sale_mode?: CommerceSaleMode;
   id: string;
   farm_id: string;
   product_id: string;
@@ -635,8 +705,15 @@ export type FarmProduct = {
   unit_label_vi: string;
   unit_label_en: string;
   is_active: boolean;
+  product_status: ProductStatus;
+  supply_status: FarmSupplyStatus;
+  removed_at: string | null;
+  version: number;
+  supply_generation: number;
   initial_quantity: number;
   net_sold_quantity: number;
+  /** Absent until Core ships stock write-offs. */
+  written_off_quantity?: number;
   available_quantity: number;
   batch_count: number;
   active_batch_count: number;
@@ -644,38 +721,168 @@ export type FarmProduct = {
   next_expiry_date: string | null;
 };
 
-export type AvailableFarmProduct = Pick<FarmProduct, "sku" | "name_vi" | "name_en"> & {
-  id: string;
+export type FarmProductListItem = FarmProduct & {
+  primary_image: MediaAsset | null;
+  /** Free stock after order and CSA holds, as the stock ledger shows it; absent from an older Core. */
+  sellable_quantity?: number;
 };
 
-export type StockBatchStatus = "upcoming" | "active" | "expired" | "cancelled";
+export type AvailableFarmProduct = Pick<
+  FarmProduct,
+  | "id"
+  | "sku"
+  | "name_vi"
+  | "name_en"
+  | "unit_size"
+  | "unit_label_vi"
+  | "unit_label_en"
+  | "sale_mode"
+>;
+
+export type LinkableFarmProduct = AvailableFarmProduct & {
+  primary_image: MediaAsset | null;
+} & (
+    | { link_state: "unlinked"; removed_source: null }
+    | {
+        link_state: "removed";
+        removed_source: Pick<FarmProduct, "id" | "version" | "supply_generation">;
+      }
+  );
+
+export type FarmSupplyShortfall = {
+  required_units: number;
+  remaining_units: number;
+  shortfall_units: number;
+  sale_mode?: CommerceSaleMode;
+};
+
+export type FarmSourceBlocker = {
+  code: string;
+  context?:
+    | { orders: Array<{ id: string; reference_code: string }>; has_more: boolean }
+    | FarmSupplyShortfall
+    | { source_id: string; version: number }
+    | { reasons: FarmDeleteReason[] };
+};
+
+export type FarmSourceCapabilities = {
+  can_remove: boolean;
+  can_readd: boolean;
+  can_create_batch: boolean;
+  /** Absent from an older Core; the delete action stays hidden then. */
+  can_delete?: boolean;
+  blockers: Partial<Record<"remove" | "readd" | "create_batch" | "delete", FarmSourceBlocker>>;
+};
+
+export type FarmProductDetail = FarmProduct & { capabilities: FarmSourceCapabilities };
+export const farmBatchScopes = ["current", "history", "all"] as const;
+export type FarmBatchScope = (typeof farmBatchScopes)[number];
+export const stockBatchStatuses = ["upcoming", "active", "expired", "cancelled"] as const;
+export type StockBatchStatus = (typeof stockBatchStatuses)[number];
 
 export type FarmStockBatch = {
+  sale_mode: CommerceSaleMode;
+  unit_size: string;
+  unit_label_vi: string;
+  unit_label_en: string;
   id: string;
   farm_product_id: string;
   start_date: string;
   end_date: string;
   quantity_units: number;
   net_sold_quantity: number;
+  /** Absent until Core ships stock write-offs; the write-off action stays hidden then. */
+  written_off_quantity?: number;
   remaining_quantity: number;
   available_quantity: number;
   status: StockBatchStatus;
   version: number;
+  source_version: number;
+  supply_generation: number;
+  is_historical: boolean;
+  /** True while nothing has happened to the batch, so a mistaken entry can be deleted. */
+  deletable?: boolean;
   created_at: string;
   updated_at: string;
 };
 
-export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "quantity_units">;
+export const manualStockWriteOffKinds = ["damaged", "lost"] as const;
+export type ManualStockWriteOffKind = (typeof manualStockWriteOffKinds)[number];
+export const stockWriteOffKinds = ["expired", "cancelled", ...manualStockWriteOffKinds] as const;
+export type StockWriteOffKind = (typeof stockWriteOffKinds)[number];
+
+export type StockWriteOffInput = {
+  kind: ManualStockWriteOffKind;
+  quantity: number;
+  reason: string;
+  idempotency_key: string;
+};
+
+export type StockWriteOff = {
+  id: string;
+  batch_id: string;
+  kind: StockWriteOffKind;
+  quantity: number;
+  effective_date: string;
+  reason: string;
+  actor_id: string | null;
+  created_at: string;
+};
+
+export type StockBatchInput = Pick<FarmStockBatch, "start_date" | "end_date" | "quantity_units"> & {
+  sale_mode?: CommerceSaleMode;
+};
 
 export type StoreOrderStatus =
-  "payment_pending" | "pending_review" | "pending_delivery" | "delivered" | "cancelled";
+  | "pending_review"
+  | "preparing"
+  | "pending_delivery"
+  | "shipping"
+  | "delivered"
+  | "completed"
+  | "cancelled";
 
-export type StorePaymentStatus =
-  "not_required" | "unconfirmed" | "received" | "refund_required" | "refunded";
+/** Where an order came from; set when it is created and never changed. */
+export type StoreOrderSource = "customer" | "admin" | "csa_round";
 
-export type StoreOrderSort = "created_desc" | "created_asc" | "deadline_asc" | "total_desc";
+export type StorePaymentStatus = "not_required" | "unconfirmed" | "received" | "refunded";
+
+export type StorePaymentMethod = "cash" | "bank_transfer";
+
+export type SortDirection = "asc" | "desc";
+export type ListSort<C extends string = string> = `${C}_${SortDirection}`;
+// The orders Core accepts per list. The BFF and each list's URL reader share these.
+export const storeOrderSorts = [
+  "created_desc",
+  "created_asc",
+  "delivery_date_desc",
+  "delivery_date_asc",
+  "total_desc",
+  "total_asc",
+] as const satisfies readonly ListSort[];
+export const storeProductSorts = [
+  "name_asc",
+  "name_desc",
+  "price_asc",
+  "price_desc",
+  "updated_asc",
+  "updated_desc",
+] as const satisfies readonly ListSort[];
+export const adminUserSorts = [
+  "name_asc",
+  "name_desc",
+  "created_asc",
+  "created_desc",
+] as const satisfies readonly ListSort[];
+export type StoreOrderSort = (typeof storeOrderSorts)[number];
+export type StoreProductSort = (typeof storeProductSorts)[number];
+export type AdminUserSort = (typeof adminUserSorts)[number];
 
 export type StoreOrderLine = {
+  names?: Partial<Record<Locale, string>>;
+  unit_labels?: Partial<Record<Locale, string>>;
+  price_basis_quantity?: number;
+  sale_mode?: CommerceSaleMode;
   id: string;
   product_id: string;
   sku: string;
@@ -690,6 +897,11 @@ export type StoreOrderLine = {
   quota_units: number;
   cash_quantity: number;
   cash_subtotal_vnd: string;
+  /** As ordered; equal to the current figures until the order is prepared. */
+  ordered_quantity: number;
+  ordered_quota_quantity: number;
+  ordered_cash_quantity: number;
+  ordered_cash_subtotal_vnd: string;
 };
 
 export type StoreSourceCandidate = {
@@ -703,6 +915,26 @@ export type StoreSourceCandidate = {
   available_quantity: number;
 };
 
+/** One line of the prepare request: the quantity actually prepared and the Farm it comes from. */
+export type StorePrepareLine = { line_id: string; quantity: number; farm_id: string };
+
+export type StoreSourceFarm = {
+  farm_id: string;
+  farm_name: string;
+  available_quantity: number;
+  eligible: boolean;
+};
+
+export type StoreSourceLine = {
+  sale_mode?: CommerceSaleMode;
+  line_id: string;
+  product_id: string;
+  required_quantity: number;
+  assigned_farm_id: string | null;
+  suggested_farm_id: string | null;
+  farms: StoreSourceFarm[];
+};
+
 export type StoreOrderAllocationDraft = {
   line_id: string;
   batch_id: string;
@@ -710,19 +942,55 @@ export type StoreOrderAllocationDraft = {
 };
 
 export type StoreOrderAllocation = StoreOrderAllocationDraft & {
+  sale_mode?: CommerceSaleMode;
   id: string;
   product_id: string;
   farm_id: string;
   farm_name: string;
   start_date: string;
   end_date: string;
-  restocked_quantity: number;
-  restock_remaining_quantity: number;
-  restock_eligible: boolean;
-  restock_unavailable_reason: string | null;
 };
 
+export type StoreOrderPaymentQr = {
+  bank_bin: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  amount_vnd: number;
+  transfer_content: string;
+  qr_payload: {
+    acqId: string;
+    accountNo: string;
+    accountName: string;
+    amount: number;
+    addInfo: string;
+  };
+};
+
+export type StoreOrderCoupon = Pick<
+  AdminCoupon,
+  "code" | "discount_type" | "discount_value" | "maximum_discount_amount"
+>;
+
 export type StoreOrder = {
+  buyer_user_id?: string | null;
+  /** Present on Admin-created orders only. */
+  creation?: { actor_id: string | null };
+  source: StoreOrderSource;
+  /** Core's verdict: not delivered although the delivery date has passed. */
+  is_overdue: boolean;
+  /** What Core lets the Admin do next; the CMS never infers it from the status. */
+  allowed_actions: string[];
+  placed_at: string;
+  /** Chosen when the Admin confirms the payment; kept after a refund. */
+  payment_method: StorePaymentMethod | null;
+  /** Where to pay while money is due; Core omits it once paid or without an account. */
+  payment_qr?: StoreOrderPaymentQr | null;
+  admin_note?: string;
+  csa?: {
+    round: import("@/lib/csa-rounds").CSARound;
+    selection: import("@/lib/csa-rounds").CSASelection;
+  };
   id: string;
   reference_code: string;
   status: StoreOrderStatus;
@@ -737,41 +1005,46 @@ export type StoreOrder = {
     address: string;
   };
   subtotal_vnd: string;
+  ordered_subtotal_vnd: string;
+  /** The discount code's terms when the order was placed; null without a code. */
+  coupon: StoreOrderCoupon | null;
+  discount_amount_vnd: string;
+  ordered_discount_amount_vnd: string;
   shipping_fee_vnd: string;
+  delivery_date?: string | null;
+  shipping_benefit?: {
+    reason: "csa_companion_delivery";
+    round_id: string;
+    selection_id: string;
+    csa_order_id: string;
+    delivery_date?: string;
+    delivery_at?: string;
+    decided_at: string;
+  } | null;
   shipping_discount_reason: string | null;
   total_vnd: string;
-  payment: {
-    status: StorePaymentStatus;
-    bank_bin: string;
-    bank_name: string;
-    account_number: string;
-    account_name: string;
-    transfer_content: string;
-    qr_payload: {
-      acqId: string;
-      accountNo: string;
-      accountName: string;
-      amount: number;
-      addInfo: string;
-    };
-    received_at: string | null;
-    refunded_at: string | null;
-    refund_amount_vnd: string | null;
-    refund_note: string;
-  } | null;
-  expires_at: string | null;
+  ordered_total_vnd: string;
   server_time: string;
-  transfer_reported_at: string | null;
-  approved_at: string | null;
+  confirmed_at: string | null;
+  confirmed_by: string | null;
+  prepared_at: string | null;
+  prepared_by: string | null;
+  shipping_at: string | null;
+  shipping_by: string | null;
+  payment_received_at: string | null;
+  payment_received_by: string | null;
   delivered_at: string | null;
+  delivered_by: string | null;
   cancelled_at: string | null;
+  cancelled_by: string | null;
   cancellation_reason: string | null;
   reconciliation_note: string;
   created_at: string;
   updated_at: string;
   allocation_suggestion?: StoreOrderAllocationDraft[];
   source_inventory?: {
-    refresh_required_before_approve: boolean;
+    refresh_required_before_prepare: boolean;
+    lines: StoreSourceLine[];
     product_reservations: Array<{
       product_id: string;
       reserved_quantity: number;
@@ -783,8 +1056,16 @@ export type StoreOrder = {
   allocations?: StoreOrderAllocation[];
 };
 
+/** The Admin actions of an order, named as in `allowed_actions`. */
 export type StoreOrderAction =
-  "approve" | "cancel" | "record-payment" | "refund" | "deliver" | "restock";
+  | "confirm"
+  | "prepare"
+  | "start_delivery"
+  | "deliver"
+  | "record_payment"
+  | "cancel"
+  | "edit_note"
+  | "change_delivery_date";
 
 export type MediaAsset = {
   id: string;

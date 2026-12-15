@@ -28,6 +28,19 @@ function requiredOrigin(name: string) {
 
 export const authOrigin = () => requiredOrigin("AUTH_ORIGIN");
 export const adminOrigin = () => requiredOrigin("ADMIN_ORIGIN");
+
+export function publicFeOrigin(): string | null {
+  const configured = process.env.PUBLIC_FE_ORIGIN?.trim();
+  // Reject URL components that the parser can normalize away (e.g. /dir/.. or ?).
+  if (!configured || !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(configured)) return null;
+  try {
+    const origin = requiredOrigin("PUBLIC_FE_ORIGIN");
+    return origin.startsWith("https://") || process.env.NODE_ENV === "development" ? origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export const oauthClientId = () => required("ADMIN_OAUTH_CLIENT_ID");
 export const oauthClientSecret = () => required("ADMIN_OAUTH_CLIENT_SECRET");
 export const sessionSecret = () => {

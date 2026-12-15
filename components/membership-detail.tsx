@@ -1,22 +1,36 @@
 "use client";
+import { Button, Table, Badge, Alert } from "@mantine/core";
+import { DataState, FormTextarea, Status as UiStatus } from "@/components/nfv-controls";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
+import { refreshAdminMembershipOwner } from "@/lib/admin-users-query";
+import {
+  csaCustomerHref,
+  readCsaCustomerListContext,
+  requireMembershipOwner,
+} from "@/lib/csa-customers-query";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { DetailBackLink } from "@/components/detail-back-link";
+import { csaRoundsCopy } from "@/lib/csa-rounds-copy";
 import { MembershipStatusBadge } from "@/components/membership-status-badge";
 import { Pagination } from "@/components/pagination";
 import { useToast } from "@/components/toast-provider";
 import { formatAdminDate, formatAdminDateTime, membershipLastReceiptDate } from "@/lib/admin-date";
+import { requirePaginatedList } from "@/lib/api-response";
 import { api, apiEnvelope, apiFile } from "@/lib/client-api";
-import { requestErrorMessage } from "@/lib/client-error";
-import { formatMembershipMoney } from "@/lib/membership-format";
 import {
-  numericInputErrorMessage,
-  MAX_POSITIVE_INTEGER,
-  parsePositiveQuotaUnits,
-} from "@/lib/numeric-input";
+  invalidApiResponse,
+  isProtectedDataError,
+  requestErrorMessage,
+  type ClientApiError,
+} from "@/lib/client-error";
+import { formatMembershipMoney } from "@/lib/membership-format";
 import type {
   AdminCSAContract,
   AdminMembership,
@@ -26,7 +40,6 @@ import type {
   PaginationMeta,
 } from "@/lib/types";
 
-type UsageLineForm = { productId: string; units: string };
 type CycleQuantities = { granted: number; received: number; remaining: number };
 
 function cycleQuantities(cycle: MembershipCycle): CycleQuantities | null {
@@ -62,10 +75,22 @@ function quantity(value: number | undefined): string {
 }
 
 export function MembershipDetail({ membershipId }: { membershipId: string }) {
+  return <MembershipDetailContent key={membershipId} membershipId={membershipId} />;
+}
+
+function MembershipDetailContent({ membershipId }: { membershipId: string }) {
   const { locale, t } = useAdminI18n();
+  const client = useQueryClient();
+  const csaListContext = readCsaCustomerListContext(useSearchParams() ?? new URLSearchParams());
   const toast = useToast();
+  const isCurrent = useIsAdminQueryScopeCurrent();
   const savingRef = useRef(false);
-  const attemptedUsageRef = useRef("");
+  const mounted = useRef(false);
+  const accessRevision = useRef(0);
+  const revoked = useRef(false);
+  const reads = useRef(new Map<string, AbortController>());
+  const objectUrls = useRef(new Map<string, number>());
+  const [accessLost, setAccessLost] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const revokeButtonRef = useRef<HTMLButtonElement>(null);
   const [item, setItem] = useState<AdminMembership | null>(null);
@@ -79,76 +104,196 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
   const [contractLoading, setContractLoading] = useState(false);
   const [contractError, setContractError] = useState("");
   const [contractPdfError, setContractPdfError] = useState("");
-  const downloadingContractRef = useRef(new Set<string>());
   const [downloadingContracts, setDownloadingContracts] = useState<Set<string>>(new Set());
-  const [createOpen, setCreateOpen] = useState(false);
-  const [usageLines, setUsageLines] = useState<UsageLineForm[]>([]);
-  const [usageUnitErrors, setUsageUnitErrors] = useState<Record<number, string>>({});
-  const [usageNote, setUsageNote] = useState("");
-  const [idempotencyKey, setIdempotencyKey] = useState("");
-  const [undoItem, setUndoItem] = useState<MembershipUsage | null>(null);
-  const [undoReason, setUndoReason] = useState("");
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [revokeReason, setRevokeReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
 
+  const cleanupReads = useCallback(() => {
+    reads.current.forEach((controller) => controller.abort());
+    reads.current.clear();
+    objectUrls.current.forEach((timer, url) => {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    });
+    objectUrls.current.clear();
+  }, []);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      accessRevision.current += 1;
+      cleanupReads();
+    };
+  }, [cleanupReads]);
+
+  const ownsAccess = useCallback(
+    (revision = accessRevision.current) =>
+      mounted.current && isCurrent() && !revoked.current && revision === accessRevision.current,
+    [isCurrent],
+  );
+
+  const retire = useCallback(
+    (cause: unknown) => {
+      revoked.current = true;
+      accessRevision.current += 1;
+      cleanupReads();
+      setAccessLost(true);
+      setItem(null);
+      setHistory(null);
+      setHistoryMeta(null);
+      setContract(null);
+      setRevokeOpen(false);
+      setRevokeReason("");
+      setDownloadingContracts(new Set());
+      setLoading(false);
+      setLoadError(() => cause);
+    },
+    [cleanupReads],
+  );
+
+  const startRead = useCallback(
+    (key: string) => {
+      reads.current.get(key)?.abort();
+      const controller = new AbortController();
+      reads.current.set(key, controller);
+      const revision = accessRevision.current;
+      const current = () =>
+        mounted.current &&
+        isCurrent() &&
+        revision === accessRevision.current &&
+        !controller.signal.aborted;
+      const finish = () => {
+        if (reads.current.get(key) === controller) reads.current.delete(key);
+      };
+      return { signal: controller.signal, current, finish };
+    },
+    [isCurrent],
+  );
+
   const loadMembership = useCallback(async () => {
+    const read = startRead("membership");
     setLoading(true);
     try {
       const latest = await api<AdminMembership>(
         `admin/memberships/${membershipId}?locale=${locale}`,
+        { signal: read.signal },
+        { shouldRedirectToLogin: read.current },
       );
+      if (!read.current()) return null;
+      if (latest?.id !== membershipId) throw invalidApiResponse();
+      requireMembershipOwner(latest);
+      if (revoked.current) {
+        revoked.current = false;
+        setAccessLost(false);
+      }
       setItem(latest);
       setLoadError(null);
       return latest;
     } catch (caught) {
-      setLoadError(() => caught);
+      if (read.current()) {
+        if (isProtectedDataError(caught) || (caught as ClientApiError | null)?.status === 404)
+          retire(caught);
+        else setLoadError(() => caught);
+      }
       return null;
     } finally {
-      setLoading(false);
+      if (read.current()) setLoading(false);
+      read.finish();
     }
-  }, [locale, membershipId]);
+  }, [locale, membershipId, retire, startRead]);
 
   const loadHistory = useCallback(async () => {
+    if (!ownsAccess()) return;
+    const read = startRead("history");
     setHistory(null);
     setHistoryError("");
     try {
       const payload = await apiEnvelope<MembershipUsage[], PaginationMeta>(
         `admin/memberships/${membershipId}/history?page=${historyPage}&locale=${locale}`,
+        { signal: read.signal },
+        { shouldRedirectToLogin: read.current },
       );
-      setHistory(payload.data);
-      setHistoryMeta(payload.meta ?? null);
+      if (!read.current()) return;
+      const { data, meta } = requirePaginatedList(
+        payload,
+        (usage) => {
+          if (usage?.membership_id !== membershipId || !usage.id || !Array.isArray(usage.lines))
+            throw invalidApiResponse();
+        },
+        historyPage,
+      );
+      setHistory(data);
+      setHistoryMeta(meta);
     } catch (caught) {
-      setHistoryError(requestErrorMessage(caught, t));
+      if (!read.current()) return;
+      if (isProtectedDataError(caught)) retire(caught);
+      else setHistoryError(requestErrorMessage(caught, t));
+    } finally {
+      read.finish();
     }
-  }, [historyPage, locale, membershipId, t]);
+  }, [historyPage, locale, membershipId, ownsAccess, retire, startRead, t]);
 
   const contractId = item?.contract?.id ?? "";
+  const membershipUserId = item?.user_id;
+  const currentContractId = useRef("");
+  currentContractId.current = contractId;
   const contractVersions: CSAContractVersion[] = [...(contract?.versions ?? [])].sort(
     (left, right) => left.version_number - right.version_number,
   );
   const loadContract = useCallback(async () => {
+    const read = startRead("contract");
     setContractError("");
     setContractPdfError("");
-    if (!contractId) {
+    if (!contractId || !ownsAccess()) {
       setContract(null);
       setContractLoading(false);
+      read.finish();
       return;
     }
     setContractLoading(true);
     try {
-      setContract(await api<AdminCSAContract>(`admin/memberships/${membershipId}/contract`));
-    } catch {
-      setContract(null);
-      setContractError(t.memberships.contractUnavailable);
+      const latest = await api<AdminCSAContract>(
+        `admin/memberships/${membershipId}/contract`,
+        { signal: read.signal },
+        { shouldRedirectToLogin: read.current },
+      );
+      if (!read.current()) return;
+      if (
+        latest?.id !== contractId ||
+        latest.membership_id !== membershipId ||
+        latest.user_id !== membershipUserId ||
+        !Array.isArray(latest.available_locales)
+      )
+        throw invalidApiResponse();
+      setContract(latest);
+    } catch (caught) {
+      if (!read.current()) return;
+      if (isProtectedDataError(caught)) retire(caught);
+      else {
+        setContract(null);
+        setContractError(t.memberships.contractUnavailable);
+      }
     } finally {
-      setContractLoading(false);
+      if (read.current()) setContractLoading(false);
+      read.finish();
     }
-  }, [contractId, membershipId, t.memberships.contractUnavailable]);
+  }, [
+    contractId,
+    membershipId,
+    membershipUserId,
+    ownsAccess,
+    retire,
+    startRead,
+    t.memberships.contractUnavailable,
+  ]);
 
   useEffect(() => void loadMembership(), [loadMembership]);
-  useEffect(() => void loadHistory(), [loadHistory]);
+  useEffect(() => {
+    if (!accessLost) void loadHistory();
+  }, [accessLost, loadHistory]);
   useEffect(() => void loadContract(), [loadContract]);
 
   async function downloadContract(localeToDownload: "vi" | "en", versionId?: string) {
@@ -157,142 +302,62 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
       ? version.available_locales.includes(localeToDownload)
       : !versionId && contract?.available_locales.includes(localeToDownload);
     const downloadKey = `${versionId ?? "current"}:${localeToDownload}`;
-    if (!available || downloadingContractRef.current.has(downloadKey)) return;
-    downloadingContractRef.current.add(downloadKey);
-    setDownloadingContracts(new Set(downloadingContractRef.current));
+    const requestKey = `pdf:${downloadKey}`;
+    if (
+      !available ||
+      !contractId ||
+      contract?.id !== contractId ||
+      !ownsAccess() ||
+      reads.current.has(requestKey)
+    )
+      return;
+    const read = startRead(requestKey);
+    setDownloadingContracts((current) => new Set(current).add(downloadKey));
     setContractPdfError("");
     try {
       const file = await apiFile(
         `admin/memberships/${membershipId}/contract/pdf?locale=${localeToDownload}${versionId ? `&version_id=${encodeURIComponent(versionId)}` : ""}`,
+        { signal: read.signal },
       );
+      if (!read.current() || currentContractId.current !== contractId) return;
+      if (!file.blob.size) throw invalidApiResponse();
       const objectUrl = URL.createObjectURL(file.blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
       anchor.download = file.filename;
       anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
-    } catch {
-      setContractPdfError(t.memberships.contractPdfUnavailable);
+      objectUrls.current.set(
+        objectUrl,
+        window.setTimeout(() => {
+          URL.revokeObjectURL(objectUrl);
+          objectUrls.current.delete(objectUrl);
+        }, 1_000),
+      );
+    } catch (caught) {
+      if (!read.current()) return;
+      if (isProtectedDataError(caught)) retire(caught);
+      else setContractPdfError(t.memberships.contractPdfUnavailable);
     } finally {
-      downloadingContractRef.current.delete(downloadKey);
-      setDownloadingContracts(new Set(downloadingContractRef.current));
+      if (read.current())
+        setDownloadingContracts((current) => {
+          const active = new Set(current);
+          active.delete(downloadKey);
+          return active;
+        });
+      read.finish();
     }
   }
 
-  function openCreate() {
-    if (!item?.quota?.length || item.status !== "active" || saving) return;
-    setUsageLines([{ productId: item.quota[0].product_id, units: "1" }]);
-    setUsageUnitErrors({});
-    setUsageNote("");
-    setIdempotencyKey(crypto.randomUUID());
-    attemptedUsageRef.current = "";
-    setActionError("");
-    setCreateOpen(true);
-  }
-
-  function closeDialogs() {
+  function closeRevokeDialog() {
     if (saving) return;
-    setCreateOpen(false);
-    setUndoItem(null);
     setRevokeOpen(false);
     setActionError("");
-    setUndoReason("");
     setRevokeReason("");
-    setUsageUnitErrors({});
-  }
-
-  function updateUsageLine(index: number, patch: Partial<UsageLineForm>) {
-    setUsageLines((current) =>
-      current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)),
-    );
-  }
-
-  async function createUsage() {
-    if (!item || savingRef.current || item.status !== "active") return;
-    const productIds = usageLines.map((line) => line.productId);
-    const validatedLines: Array<{ productId: string; units: number }> = [];
-    const nextUnitErrors: Record<number, string> = {};
-    usageLines.forEach((line, index) => {
-      const parsed = parsePositiveQuotaUnits(line.units);
-      if (parsed.error) {
-        nextUnitErrors[index] = numericInputErrorMessage(
-          parsed.error,
-          { ...t.common.numericInput, decimalFormat: t.memberships.quotaUnitsFormat },
-          MAX_POSITIVE_INTEGER,
-        );
-      } else {
-        validatedLines[index] = { productId: line.productId, units: parsed.value };
-      }
-    });
-    setUsageUnitErrors(nextUnitErrors);
-    if (
-      !usageLines.length ||
-      productIds.some((id) => !id) ||
-      new Set(productIds).size !== productIds.length ||
-      Object.keys(nextUnitErrors).length
-    ) {
-      if (!Object.keys(nextUnitErrors).length) setActionError(t.memberships.usageValidation);
-      return;
-    }
-    const signature = JSON.stringify({ lines: validatedLines, note: usageNote.trim() });
-    const requestKey =
-      attemptedUsageRef.current && attemptedUsageRef.current !== signature
-        ? crypto.randomUUID()
-        : idempotencyKey;
-    if (requestKey !== idempotencyKey) setIdempotencyKey(requestKey);
-    attemptedUsageRef.current = signature;
-    savingRef.current = true;
-    setSaving(true);
-    setActionError("");
-    try {
-      await api<MembershipUsage>(`admin/membership-usage?locale=${locale}`, {
-        method: "POST",
-        body: JSON.stringify({
-          membership_id: item.id,
-          idempotency_key: requestKey,
-          lines: validatedLines.map((line) => ({
-            product_id: line.productId,
-            units: line.units,
-          })),
-          note: usageNote.trim(),
-        }),
-      });
-      await Promise.all([loadMembership(), loadHistory()]);
-      setCreateOpen(false);
-      attemptedUsageRef.current = "";
-      toast(t.memberships.usageCreated);
-    } catch (caught) {
-      setActionError(requestErrorMessage(caught, t));
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  }
-
-  async function undoUsage() {
-    if (!undoItem || savingRef.current || !undoReason.trim()) return;
-    savingRef.current = true;
-    setSaving(true);
-    setActionError("");
-    try {
-      await api<MembershipUsage>(`admin/membership-usage/${undoItem.id}/undo?locale=${locale}`, {
-        method: "POST",
-        body: JSON.stringify({ reason: undoReason.trim() }),
-      });
-      await Promise.all([loadMembership(), loadHistory()]);
-      setUndoItem(null);
-      setUndoReason("");
-      toast(t.memberships.usageUndone);
-    } catch (caught) {
-      setActionError(requestErrorMessage(caught, t));
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
   }
 
   async function revokeMembership() {
-    if (!item || savingRef.current || !revokeReason.trim()) return;
+    if (!item || saving || savingRef.current || !revokeReason.trim() || !ownsAccess()) return;
+    const revision = accessRevision.current;
     savingRef.current = true;
     setSaving(true);
     setActionError("");
@@ -303,7 +368,12 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
           method: "POST",
           body: JSON.stringify({ reason: revokeReason.trim() }),
         },
+        { shouldRedirectToLogin: () => ownsAccess(revision) },
       );
+      if (!ownsAccess(revision)) return;
+      if (revoked?.id !== membershipId) throw invalidApiResponse();
+      requireMembershipOwner(revoked, item.user_id);
+      void refreshAdminMembershipOwner(client, item.user_id, false);
       setItem((current) =>
         current
           ? {
@@ -315,34 +385,38 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
           : revoked,
       );
       await Promise.all([loadMembership(), loadContract()]);
+      if (!ownsAccess(revision)) return;
       setRevokeOpen(false);
       setRevokeReason("");
       toast(t.memberships.revokeSuccess);
     } catch (caught) {
-      setActionError(requestErrorMessage(caught, t));
+      if (ownsAccess(revision)) {
+        if (isProtectedDataError(caught)) retire(caught);
+        else setActionError(requestErrorMessage(caught, t));
+      }
     } finally {
       savingRef.current = false;
-      setSaving(false);
+      if (mounted.current && isCurrent()) setSaving(false);
     }
   }
 
   if (loadError && !item)
     return (
       <div className="panel load-error-state">
-        <p className="error-box" role="alert">
+        <Alert color="red" role="alert">
           {requestErrorMessage(loadError, t)}
-        </p>
-        <button
-          className="button secondary"
+        </Alert>
+        <Button
+          type="submit"
+          variant="default"
           disabled={loading}
           onClick={() => void loadMembership()}
         >
           {t.common.retry}
-        </button>
+        </Button>
       </div>
     );
   if (!item) return <div className="panel">{t.memberships.loadingDetail}</div>;
-  const selected = new Set(usageLines.map((line) => line.productId).filter(Boolean));
   const revokedActor = item.revoked_by
     ? [item.revoked_by.name, item.revoked_by.email].filter(Boolean).join(" · ")
     : "";
@@ -374,21 +448,24 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
   return (
     <>
       <div className="detail-page-heading membership-detail-heading">
-        <DetailBackLink href={`/csa-customers/${item.customer_id}`} label={t.csaCustomers.back} />
+        <DetailBackLink
+          href={csaCustomerHref(csaListContext, item.user_id)}
+          label={t.csaCustomers.back}
+        />
       </div>
       {loadError && (
         <div className="load-error-state">
-          <p className="error-box" role="alert">
+          <Alert color="red" role="alert">
             {requestErrorMessage(loadError, t)}
-          </p>
-          <button
-            className="button secondary"
+          </Alert>
+          <Button
+            variant="default"
             disabled={loading}
             onClick={() => void loadMembership()}
             type="button"
           >
             {t.common.retry}
-          </button>
+          </Button>
         </div>
       )}
       <section className="membership-hero" aria-labelledby="membership-summary-title">
@@ -403,6 +480,12 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
             {formatAdminDate(item.start_date)} –{" "}
             {formatAdminDate(membershipLastReceiptDate(item.end_date))}
           </p>
+          {item.extension_end_date && (
+            <p>
+              {t.memberships.extensionEndDate}: {formatAdminDate(item.extension_end_date)}
+            </p>
+          )}
+          {item.status === "frozen" && <p>{csaRoundsCopy(locale).frozenHint}</p>}
           {item.snapshot_complete === false && (
             <p className="membership-snapshot-warning">
               <span aria-hidden="true">⚠</span>
@@ -436,18 +519,10 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
           )}
         </div>
         <div className="membership-hero-actions">
-          {item.status === "active" && (
-            <button
-              className="button"
-              disabled={saving || !item.quota?.length}
-              onClick={openCreate}
-            >
-              {t.memberships.createUsage}
-            </button>
-          )}
           {(item.status === "active" || item.status === "scheduled") && (
-            <button
-              className="button danger"
+            <Button
+              type="submit"
+              color="red"
               disabled={saving}
               onClick={() => {
                 setRevokeReason("");
@@ -457,11 +532,11 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
               ref={revokeButtonRef}
             >
               {t.memberships.revokeButton}
-            </button>
+            </Button>
           )}
         </div>
       </section>
-      {item.status === "scheduled" && <p className="notice-box">{t.memberships.scheduledNotice}</p>}
+      {item.status === "scheduled" && <Alert color="yellow">{t.memberships.scheduledNotice}</Alert>}
       <div className="membership-detail-grid">
         <section className="panel membership-wide">
           <div className="panel-head">
@@ -485,7 +560,9 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
             <DetailRow
               label={t.memberships.policy}
               value={
-                item.quota_policy === "expire"
+                item.quota_policy === "expire" &&
+                item.status !== "active" &&
+                item.status !== "scheduled"
                   ? t.membershipCatalog.expire
                   : t.membershipCatalog.rollover
               }
@@ -508,19 +585,15 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
             <p>{t.memberships.contractLoading}</p>
           ) : contractError ? (
             <div className="load-error-state">
-              <p className="error-box" role="alert">
+              <Alert color="red" role="alert">
                 {contractError}
-              </p>
-              <button
-                className="button secondary"
-                onClick={() => void loadContract()}
-                type="button"
-              >
+              </Alert>
+              <Button variant="default" onClick={() => void loadContract()} type="button">
                 {t.common.retry}
-              </button>
+              </Button>
             </div>
           ) : !contract ? (
-            <div className="empty compact">{t.memberships.contractEmpty}</div>
+            <DataState kind="empty" title={t.memberships.contractEmpty} compact />
           ) : (
             <>
               <dl className="detail-list">
@@ -537,8 +610,8 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
               {!contract.current_version && !contract.versions?.length ? (
                 <div className="membership-contract-actions">
                   {contract.available_locales.includes("vi") && (
-                    <button
-                      className="button secondary"
+                    <Button
+                      variant="default"
                       disabled={downloadingContracts.has("current:vi")}
                       onClick={() => void downloadContract("vi")}
                       type="button"
@@ -546,11 +619,11 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
                       {downloadingContracts.has("current:vi")
                         ? t.memberships.downloadingContract
                         : t.memberships.downloadContractVi}
-                    </button>
+                    </Button>
                   )}
                   {contract.available_locales.includes("en") && (
-                    <button
-                      className="button secondary"
+                    <Button
+                      variant="default"
                       disabled={downloadingContracts.has("current:en")}
                       onClick={() => void downloadContract("en")}
                       type="button"
@@ -558,7 +631,7 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
                       {downloadingContracts.has("current:en")
                         ? t.memberships.downloadingContract
                         : t.memberships.downloadContractEn}
-                    </button>
+                    </Button>
                   )}
                 </div>
               ) : null}
@@ -577,7 +650,7 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
                               {t.memberships.contractVersion} {version.version_number}
                             </h4>
                             {current && (
-                              <span className="badge">{t.memberships.contractCurrentVersion}</span>
+                              <Badge color="gray">{t.memberships.contractCurrentVersion}</Badge>
                             )}
                           </div>
                           <dl className="membership-contract-version-meta">
@@ -622,8 +695,8 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
                             {version.available_locales.map((pdfLocale) => {
                               const key = `${version.id}:${pdfLocale}`;
                               return (
-                                <button
-                                  className="button secondary"
+                                <Button
+                                  variant="default"
                                   disabled={downloadingContracts.has(key)}
                                   key={pdfLocale}
                                   onClick={() => void downloadContract(pdfLocale, version.id)}
@@ -634,7 +707,7 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
                                     : pdfLocale === "vi"
                                       ? t.memberships.downloadContractVi
                                       : t.memberships.downloadContractEn}
-                                </button>
+                                </Button>
                               );
                             })}
                           </div>
@@ -645,9 +718,9 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
                 )}
               </div>
               {contractPdfError && (
-                <p className="error-box" role="alert">
+                <Alert color="red" role="alert">
                   {contractPdfError}
-                </p>
+                </Alert>
               )}
             </>
           )}
@@ -657,50 +730,50 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
             <h2>{t.memberships.cycles}</h2>
           </div>
           {!cycleRows.length ? (
-            <div className="empty compact">{t.memberships.noCycles}</div>
+            <DataState kind="empty" title={t.memberships.noCycles} compact />
           ) : (
-            <div className="table-wrap">
-              <table aria-label={t.memberships.cycles} className="table cycle-quota-table">
-                <thead>
-                  <tr>
-                    <th>{t.memberships.cycleReceipt}</th>
-                    <th>{t.memberships.cycleRange}</th>
-                    <th>{t.memberships.granted}</th>
-                    <th>{t.memberships.received}</th>
-                    <th>{t.memberships.remaining}</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <Table.ScrollContainer type="native" minWidth={600} className="table-wrap">
+              <Table aria-label={t.memberships.cycles} className="cycle-quota-table">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>{t.memberships.cycleReceipt}</Table.Th>
+                    <Table.Th>{t.memberships.cycleRange}</Table.Th>
+                    <Table.Th>{t.memberships.granted}</Table.Th>
+                    <Table.Th>{t.memberships.received}</Table.Th>
+                    <Table.Th>{t.memberships.remaining}</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
                   {cycleRows.map(({ cycle, quantities }) => (
-                    <tr key={cycle.sequence}>
-                      <td>
+                    <Table.Tr key={cycle.sequence}>
+                      <Table.Td>
                         <strong>
                           {t.memberships.cycle.replace("{number}", String(cycle.sequence))}
                         </strong>
-                      </td>
-                      <td>
+                      </Table.Td>
+                      <Table.Td>
                         {formatAdminDate(cycle.start_date)} –{" "}
                         {formatAdminDate(membershipLastReceiptDate(cycle.end_date))}
-                      </td>
-                      <td>{quantity(quantities?.granted)}</td>
-                      <td>{quantity(quantities?.received)}</td>
-                      <td>
+                      </Table.Td>
+                      <Table.Td>{quantity(quantities?.granted)}</Table.Td>
+                      <Table.Td>{quantity(quantities?.received)}</Table.Td>
+                      <Table.Td>
                         <strong>{quantity(quantities?.remaining)}</strong>
-                      </td>
-                    </tr>
+                      </Table.Td>
+                    </Table.Tr>
                   ))}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <th scope="row">{t.memberships.total}</th>
-                    <td />
-                    <td>{quantity(cycleTotal?.granted)}</td>
-                    <td>{quantity(cycleTotal?.received)}</td>
-                    <td>{quantity(cycleTotal?.remaining)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+                </Table.Tbody>
+                <Table.Tfoot>
+                  <Table.Tr>
+                    <Table.Th scope="row">{t.memberships.total}</Table.Th>
+                    <Table.Td />
+                    <Table.Td>{quantity(cycleTotal?.granted)}</Table.Td>
+                    <Table.Td>{quantity(cycleTotal?.received)}</Table.Td>
+                    <Table.Td>{quantity(cycleTotal?.remaining)}</Table.Td>
+                  </Table.Tr>
+                </Table.Tfoot>
+              </Table>
+            </Table.ScrollContainer>
           )}
         </section>
       </div>
@@ -709,39 +782,37 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
           <h2>{t.memberships.usageHistory}</h2>
         </div>
         {historyError && (
-          <p className="error-box" role="alert">
+          <Alert color="red" role="alert">
             {historyError}
-          </p>
+          </Alert>
         )}
         {!history ? (
           historyError ? null : (
             <p>{t.memberships.loadingHistory}</p>
           )
         ) : !history.length ? (
-          <div className="empty compact">{t.memberships.noUsage}</div>
+          <DataState kind="empty" title={t.memberships.noUsage} compact />
         ) : (
           <div className="usage-list">
             {history.map((usage) => (
               <article className="usage-card" key={usage.id}>
                 <div className="usage-card-head">
                   <div>
-                    <span className={`badge membership-status ${usage.status}`}>
-                      {t.memberships.usageStatuses[usage.status]}
-                    </span>
+                    <UiStatus
+                      domain="membership-usage"
+                      status={usage.status}
+                      label={t.memberships.usageStatuses[usage.status]}
+                    />
                     <time>{formatAdminDateTime(usage.created_at)}</time>
                   </div>
-                  {usage.status === "applied" && item.status !== "revoked" && (
-                    <button
-                      className="button secondary"
-                      disabled={saving}
-                      onClick={() => {
-                        setUndoItem(usage);
-                        setUndoReason("");
-                        setActionError("");
-                      }}
+                  {usage.order_id && (
+                    <Button
+                      component={Link}
+                      variant="default"
+                      href={`/store-orders/${usage.order_id}`}
                     >
-                      {t.memberships.undoUsage}
-                    </button>
+                      {csaRoundsCopy(locale).order}
+                    </Button>
                   )}
                 </div>
                 <ul>
@@ -749,7 +820,7 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
                     <li key={line.product_id}>
                       <strong>{line.product_name}</strong>
                       {line.snapshot_complete === false && (
-                        <span className="badge warm">{t.memberships.legacySnapshotWarning}</span>
+                        <Badge color="orange">{t.memberships.legacySnapshotWarning}</Badge>
                       )}
                       <span>
                         {line.units} {t.memberships.units}
@@ -794,136 +865,6 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
           />
         )}
       </section>
-      {createOpen && (
-        <ConfirmationDialog
-          busy={saving}
-          busyLabel={t.memberships.creatingUsage}
-          cancelLabel={t.memberships.cancel}
-          confirmLabel={t.memberships.confirmUsage}
-          error={actionError}
-          fallbackFocusRef={headingRef}
-          onCancel={closeDialogs}
-          onConfirm={createUsage}
-          title={t.memberships.createUsageTitle}
-        >
-          <p>{t.memberships.createUsageBody}</p>
-          <div className="usage-lines">
-            {usageLines.map((line, index) => (
-              <div className="usage-line" key={index}>
-                <label className="field">
-                  <span>{t.memberships.product} *</span>
-                  <select
-                    aria-label={`${t.memberships.product} ${index + 1}`}
-                    className="input"
-                    disabled={saving}
-                    onChange={(event) => updateUsageLine(index, { productId: event.target.value })}
-                    value={line.productId}
-                  >
-                    {item.quota
-                      ?.filter(
-                        (quota) =>
-                          !selected.has(quota.product_id) || quota.product_id === line.productId,
-                      )
-                      .map((quota) => (
-                        <option key={quota.product_id} value={quota.product_id}>
-                          {quota.product_name} ({t.memberships.remaining}: {quota.remaining_units})
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>{t.memberships.units} *</span>
-                  <input
-                    aria-label={`${t.memberships.units} ${index + 1}`}
-                    aria-invalid={Boolean(usageUnitErrors[index])}
-                    className="input"
-                    disabled={saving}
-                    inputMode="decimal"
-                    onChange={(event) => {
-                      updateUsageLine(index, {
-                        units: event.target.value.replace(/,/g, "."),
-                      });
-                      setUsageUnitErrors((current) => ({ ...current, [index]: "" }));
-                    }}
-                    type="text"
-                    value={line.units}
-                  />
-                  {usageUnitErrors[index] ? (
-                    <small className="field-error" role="alert">
-                      {usageUnitErrors[index]}
-                    </small>
-                  ) : null}
-                </label>
-                <button
-                  className="button secondary"
-                  disabled={saving || usageLines.length === 1}
-                  onClick={() =>
-                    setUsageLines((current) =>
-                      current.filter((_, lineIndex) => lineIndex !== index),
-                    )
-                  }
-                  type="button"
-                >
-                  {t.memberships.removeLine}
-                </button>
-              </div>
-            ))}
-          </div>
-          <button
-            className="button secondary add-usage-line"
-            disabled={saving || selected.size >= (item.quota?.length ?? 0)}
-            onClick={() => {
-              const next = item.quota?.find((quota) => !selected.has(quota.product_id));
-              if (next)
-                setUsageLines((current) => [
-                  ...current,
-                  { productId: next.product_id, units: "1" },
-                ]);
-            }}
-            type="button"
-          >
-            {t.memberships.addLine}
-          </button>
-          <label className="field usage-note">
-            <span>{t.memberships.note}</span>
-            <textarea
-              className="textarea"
-              disabled={saving}
-              maxLength={500}
-              onChange={(event) => setUsageNote(event.target.value)}
-              value={usageNote}
-            />
-          </label>
-        </ConfirmationDialog>
-      )}
-      {undoItem && (
-        <ConfirmationDialog
-          busy={saving}
-          busyLabel={t.memberships.undoingUsage}
-          cancelLabel={t.memberships.cancel}
-          confirmDisabled={!undoReason.trim()}
-          confirmLabel={t.memberships.confirmUndo}
-          danger
-          error={actionError}
-          fallbackFocusRef={headingRef}
-          onCancel={closeDialogs}
-          onConfirm={undoUsage}
-          title={t.memberships.undoTitle}
-        >
-          <p>{t.memberships.undoBody}</p>
-          <label className="field">
-            <span>{t.memberships.reason} *</span>
-            <textarea
-              autoFocus
-              className="textarea"
-              disabled={saving}
-              maxLength={1000}
-              onChange={(event) => setUndoReason(event.target.value)}
-              value={undoReason}
-            />
-          </label>
-        </ConfirmationDialog>
-      )}
       {revokeOpen && (
         <ConfirmationDialog
           busy={saving}
@@ -935,16 +876,16 @@ export function MembershipDetail({ membershipId }: { membershipId: string }) {
           error={actionError}
           fallbackFocusRef={headingRef}
           returnFocusRef={revokeButtonRef}
-          onCancel={closeDialogs}
+          onCancel={closeRevokeDialog}
           onConfirm={revokeMembership}
           title={t.memberships.revokeTitle}
         >
           <p>{t.memberships.revokeBody.replace("{package}", item.package_name)}</p>
           <label className="field">
             <span>{t.memberships.revokeReason}</span>
-            <textarea
+            <FormTextarea
               autoFocus
-              className="textarea"
+
               disabled={saving}
               maxLength={500}
               onChange={(event) => setRevokeReason(event.target.value)}

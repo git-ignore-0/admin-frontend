@@ -1,0 +1,7 @@
+.descriptionEditor :global(.tiptap) {
+  min-height: 10rem;
+  padding: var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-md);
+  font-size: var(--mantine-font-size-sm);
+  overflow-wrap: anywhere;
+}

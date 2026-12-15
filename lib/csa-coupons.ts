@@ -1,13 +1,19 @@
 import type { AdminDictionary, AdminLocale } from "@/lib/admin-i18n";
-import { adminDateInputToIso, formatAdminDate } from "@/lib/admin-date";
+import { adminDateInputToIso } from "@/lib/admin-date";
+import { formatZonedDateTimeInput } from "@/lib/zoned-date-time";
+import { requireResponseEntity } from "@/lib/api-response";
+import { invalidApiResponse, isApiObject, requestErrorMessage } from "@/lib/client-error";
 import { formatMembershipMoney } from "@/lib/membership-format";
 
 export type CouponStatus = "active" | "inactive" | "scheduled" | "expired" | "exhausted";
 export type CouponDiscountType = "percent" | "fixed";
 export type CouponPaymentType = "full" | "installment";
+export const applicationScopes = ["csa", "store", "both"] as const;
+export type CouponApplicationScope = (typeof applicationScopes)[number];
 
 export type AdminCoupon = {
   id: string;
+  application_scope?: CouponApplicationScope;
   code: string;
   discount_type: CouponDiscountType;
   discount_value: string;
@@ -33,30 +39,34 @@ export type AdminCoupon = {
   updated_at: string;
 };
 
-export type CouponOptions = Array<{
-  id: string;
-  name: string;
-  price_options: Array<{
-    id: string;
-    duration_months: number;
-    payment_plans: Array<{
-      id: string;
-      name: string;
-      payment_type: CouponPaymentType;
-      installment_count: number;
-    }>;
-  }>;
-}>;
-
-export type CouponPreview = {
-  payment_type: CouponPaymentType;
-  payment_plan_total_before_discount: string;
-  initial_payment_before_discount: string;
-  initial_payment_after_discount: string;
-  customer_payable_total: string;
-  discount_amount: string;
-  installments: Array<{ sequence: number; amount: string }>;
-};
+export function requireAdminCoupon(row: AdminCoupon, id?: string) {
+  requireResponseEntity(row, id);
+  const money = (value: unknown) => typeof value === "string" && /^\d+(?:\.\d+)?$/u.test(value);
+  if (
+    typeof row.code !== "string" ||
+    !["percent", "fixed"].includes(row.discount_type) ||
+    !["active", "inactive", "scheduled", "expired", "exhausted"].includes(row.status) ||
+    (row.application_scope !== undefined && !applicationScopes.includes(row.application_scope)) ||
+    typeof row.is_active !== "boolean" ||
+    !money(row.discount_value) ||
+    (row.maximum_discount_amount !== null && !money(row.maximum_discount_amount)) ||
+    (row.minimum_amount !== null && !money(row.minimum_amount)) ||
+    !Number.isSafeInteger(row.usage_limit) ||
+    row.usage_limit < 1 ||
+    !Number.isSafeInteger(row.used_count) ||
+    row.used_count < 0 ||
+    ![row.starts_at, row.expires_at].every(
+      (date) => typeof date === "string" && Number.isFinite(Date.parse(date)),
+    ) ||
+    !isApiObject(row.scope) ||
+    !Array.isArray(row.scope.packages) ||
+    !Array.isArray(row.scope.price_options) ||
+    !Array.isArray(row.scope.payment_types) ||
+    !Array.isArray(row.scope.installment_counts)
+  )
+    throw invalidApiResponse();
+  return row;
+}
 
 export function couponOffer(
   coupon: Pick<AdminCoupon, "discount_type" | "discount_value">,
@@ -68,6 +78,8 @@ export function couponOffer(
 }
 
 export function couponScopeSummary(coupon: AdminCoupon, t: AdminDictionary) {
+  const application = t.csaCoupons.applicationScopes[coupon.application_scope ?? "csa"];
+  if (coupon.application_scope === "store") return application;
   const durationLabels = coupon.scope.price_options.map((item) =>
     t.csaCoupons.months.replace("{count}", String(item.duration_months)),
   );
@@ -75,60 +87,27 @@ export function couponScopeSummary(coupon: AdminCoupon, t: AdminDictionary) {
   const countLabels = coupon.installment_counts.map((count) =>
     t.csaCoupons.count.replace("{count}", String(count)),
   );
-  return (
-    [
-      ...coupon.scope.packages.map((item) => item.name),
-      ...durationLabels,
-      ...paymentLabels,
-      ...countLabels,
-    ].join(" · ") || t.csaCoupons.all
-  );
+  return [
+    application,
+    ...coupon.scope.packages.map((item) => item.name),
+    ...durationLabels,
+    ...paymentLabels,
+    ...countLabels,
+  ].join(" · ");
 }
 
 export function couponErrorMessage(error: unknown, t: AdminDictionary): string {
   if (!(error instanceof Error)) return t.common.requestFailed;
-  if (error.message in t.csaCoupons.errors) {
+  if (Object.prototype.hasOwnProperty.call(t.csaCoupons.errors, error.message)) {
     return t.csaCoupons.errors[error.message as keyof typeof t.csaCoupons.errors];
   }
-  if (["network_error", "upstream_timeout", "upstream_unavailable"].includes(error.message))
-    return t.common.networkError;
-  if (["forbidden", "csrf_rejected"].includes(error.message)) return t.common.forbidden;
-  return t.common.requestFailed;
+  return requestErrorMessage(error, t);
 }
 
-export function couponDateInput(value: string, { end = false }: { end?: boolean } = {}): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  if (end && date.getUTCHours() === 17 && date.getUTCMinutes() === 0) {
-    date.setUTCDate(date.getUTCDate() - 1);
-  }
-  return formatAdminDate(date.toISOString(), "");
-}
-
-export function couponDateToApi(
-  value: string,
-  { end = false }: { end?: boolean } = {},
-): string | null {
-  const iso = adminDateInputToIso(value);
-  if (!iso) return null;
-  if (!end) return `${iso}T00:00:00+07:00`;
-  const next = new Date(`${iso}T00:00:00Z`);
-  next.setUTCDate(next.getUTCDate() + 1);
-  return `${next.toISOString().slice(0, 10)}T00:00:00+07:00`;
-}
-
-export function couponTimeInput(value: string, { end = false }: { end?: boolean } = {}) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  if (end && date.getUTCHours() === 17 && date.getUTCMinutes() === 0) return "23:59";
-  const local = new Date(date.getTime() + 7 * 60 * 60 * 1000);
-  return `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
-}
-
-export function couponDateTimeInput(value: string, { end = false }: { end?: boolean } = {}) {
-  const date = adminDateInputToIso(couponDateInput(value, { end }));
-  const time = couponTimeInput(value, { end });
-  return date && time ? `${date}T${time}` : "";
+export function couponDateTimeInput(value: string) {
+  return Number.isFinite(Date.parse(value))
+    ? formatZonedDateTimeInput(value, "Asia/Ho_Chi_Minh")
+    : "";
 }
 
 export function couponDateTimeToApi(value: string): string | null {

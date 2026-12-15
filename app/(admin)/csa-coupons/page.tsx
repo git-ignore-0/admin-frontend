@@ -1,5 +1,3 @@
-import Link from "next/link";
-
 import { CSACouponList } from "@/components/csa-coupon-list";
 import { PageHeading } from "@/components/page-heading";
 import { adminDictionaries } from "@/lib/admin-i18n";
@@ -14,15 +12,7 @@ export default async function Page() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading
-        title={t.csaCoupons.title}
-        description={t.csaCoupons.description}
-        action={
-          <Link className="button" href="/csa-coupons/new">
-            {t.csaCoupons.create}
-          </Link>
-        }
-      />
+      <PageHeading title={t.csaCoupons.title} visuallyHiddenTitle />
       <CSACouponList />
     </>
   );

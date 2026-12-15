@@ -2,6 +2,8 @@ node_modules/
 .next/
 out/
 coverage/
+/playwright-report/
+/test-results/
 .vercel/
 /cpanel-deploy/
 /node-compile-cache/
@@ -9,5 +11,20 @@ coverage/
 !.env.example
 *.log
 .DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
 /cpanel-deploy*.zip
+/cpanel-deploy-passenger.zip.tmp.*
 *.tsbuildinfo
+__pycache__/
+/.ruff_cache/
+/docs/ui-reference/
+
+# Local agent state and credentials
+/.archive/
+/.superpowers/
+/.aws/
+/.claude/settings.local.json
+/CLAUDE.local.md

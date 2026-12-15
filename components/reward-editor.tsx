@@ -1,14 +1,22 @@
 "use client";
 
-import Image from "next/image";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
+import { DataState, FormField, FormInput, FormTextarea, Section } from "@/components/nfv-controls";
+
+import { Alert, Button, Checkbox, Group, SimpleGrid, Stack } from "@mantine/core";
+
+import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
+import { AdminImagePicker } from "@/components/admin-image-picker";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { RecoveryAlert } from "@/components/recovery-alert";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { useAdminRecordScope } from "@/components/admin-query-provider";
 import { useToast } from "@/components/toast-provider";
+import { requireResponseEntity } from "@/lib/api-response";
 import { api } from "@/lib/client-api";
-import { requestErrorMessage } from "@/lib/client-error";
+import { isProtectedDataError, requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import { mediaUrlForWidth } from "@/lib/media";
 import { isSupportedImageFile } from "@/lib/image-validation";
 import {
@@ -17,6 +25,8 @@ import {
   sanitizeIntegerInput,
 } from "@/lib/numeric-input";
 import type { Locale, MediaAsset, Reward } from "@/lib/types";
+import { requireReward } from "@/lib/rewards";
+import { rewardHref } from "@/lib/reward-navigation";
 
 type TranslationForm = { name: string; shortDescription: string };
 type TranslationState = Record<Locale, TranslationForm>;
@@ -44,9 +54,34 @@ function translationsFromReward(reward: Reward): TranslationState {
 
 export function RewardEditor({ rewardId }: { rewardId?: string }) {
   const { t } = useAdminI18n();
+  const params = useSearchParams();
+  const listHref = rewardHref(params);
+  const breadcrumbs = useMemo(
+    () => [
+      { label: t.common.rewards, href: listHref },
+      { label: rewardId ? t.rewards.editTitle : t.rewards.newTitle },
+    ],
+    [listHref, rewardId, t],
+  );
+  return (
+    <>
+      <AdminBreadcrumbForRoute
+        pathname={rewardId ? `/rewards/${rewardId}` : "/rewards/new"}
+        search={params.toString()}
+        items={breadcrumbs}
+      />
+      <RewardRecord key={rewardId ?? "new"} rewardId={rewardId} />
+    </>
+  );
+}
+
+function RewardRecord({ rewardId }: { rewardId?: string }) {
+  const { t } = useAdminI18n();
   const toast = useToast();
   const router = useRouter();
+  const params = useSearchParams();
   const savingRef = useRef(false);
+  const scope = useAdminRecordScope(rewardId ?? "new-reward");
   const [loading, setLoading] = useState(Boolean(rewardId));
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -63,12 +98,13 @@ export function RewardEditor({ rewardId }: { rewardId?: string }) {
 
   useEffect(() => {
     if (!rewardId) return;
-    const controller = new AbortController();
+    const { signal, current } = scope.beginRead();
     setLoading(true);
     setLoadError(null);
-    api<Reward>(`admin/rewards/${rewardId}`, { signal: controller.signal })
-      .then((reward) => {
-        if (controller.signal.aborted) return;
+    api<Reward>(`admin/rewards/${rewardId}`, { signal })
+      .then((row) => {
+        if (!current()) return;
+        const reward = requireReward(row, rewardId);
         setPointCost(String(reward.point_cost));
         setIsActive(reward.is_active);
         setImage(reward.image);
@@ -76,13 +112,21 @@ export function RewardEditor({ rewardId }: { rewardId?: string }) {
         setTranslations(translationsFromReward(reward));
       })
       .catch((caught) => {
-        if (!controller.signal.aborted) setLoadError(() => caught);
+        if (!current()) return;
+        if (isProtectedDataError(caught) || (caught as ClientApiError | null)?.status === 404) {
+          scope.retire();
+          setPointCost("");
+          setImage(null);
+          setSelectedImage(null);
+          setTranslations(emptyTranslations);
+          setLoading(false);
+        }
+        setLoadError(() => caught);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (current()) setLoading(false);
       });
-    return () => controller.abort();
-  }, [loadAttempt, rewardId]);
+  }, [loadAttempt, rewardId, scope]);
 
   useEffect(() => {
     if (!selectedImage || typeof URL.createObjectURL !== "function") {
@@ -101,9 +145,7 @@ export function RewardEditor({ rewardId }: { rewardId?: string }) {
     }));
   }
 
-  function selectImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  function selectImage(file: File | undefined) {
     if (!file) return;
     if (!isSupportedImageFile(file)) {
       setError(t.rewards.imageTypeError);
@@ -115,7 +157,8 @@ export function RewardEditor({ rewardId }: { rewardId?: string }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (savingRef.current || uploading) return;
+    const current = scope.capture();
+    if (!current() || loadError || loading || savingRef.current || uploading) return;
     setError("");
     const parsedPointCost = parsePositiveInteger(pointCost);
     if (parsedPointCost.error) {
@@ -142,6 +185,8 @@ export function RewardEditor({ rewardId }: { rewardId?: string }) {
         const body = new FormData();
         body.append("image", selectedImage);
         savedImage = await api<MediaAsset>("admin/rewards/media", { method: "POST", body });
+        if (!current()) return;
+        requireResponseEntity(savedImage);
         setImage(savedImage);
         setSelectedImage(null);
         setUploading(false);
@@ -161,9 +206,11 @@ export function RewardEditor({ rewardId }: { rewardId?: string }) {
         method: rewardId ? "PATCH" : "POST",
         body: JSON.stringify(payload),
       });
+      if (!current()) return;
+      requireReward(reward, rewardId);
       toast(rewardId ? t.rewards.updated : t.rewards.created);
       if (!rewardId) {
-        router.replace(`/rewards/${reward.id}`);
+        router.replace(rewardHref(params, reward.id));
         keepLockedForNavigation = true;
       } else {
         setPointCost(String(reward.point_cost));
@@ -172,157 +219,148 @@ export function RewardEditor({ rewardId }: { rewardId?: string }) {
         setTranslations(translationsFromReward(reward));
       }
     } catch (caught) {
+      if (!current()) return;
+      if (isProtectedDataError(caught) || (caught as ClientApiError | null)?.status === 404) {
+        scope.retire();
+        setLoading(false);
+        setUploading(false);
+        savingRef.current = false;
+        setSaving(false);
+        setPointCost("");
+        setImage(null);
+        setSelectedImage(null);
+        setTranslations(emptyTranslations);
+        setLoadError(() => caught);
+        return;
+      }
       setError(requestErrorMessage(caught, t));
     } finally {
-      setUploading(false);
-      if (!keepLockedForNavigation) {
+      if (current()) setUploading(false);
+      if (current() && !keepLockedForNavigation) {
         savingRef.current = false;
         setSaving(false);
       }
     }
   }
 
-  if (loading) return <div className="panel">{t.rewards.loadingDetail}</div>;
+  if (loading) return <DataState kind="loading" title={t.rewards.loadingDetail} />;
   if (loadError)
     return (
-      <div className="panel load-error-state">
-        <p className="error-box" role="alert">
-          {requestErrorMessage(loadError, t)}
-        </p>
-        <button className="button secondary" onClick={() => setLoadAttempt((value) => value + 1)}>
-          {t.common.retry}
-        </button>
-      </div>
+      <RecoveryAlert
+        message={requestErrorMessage(loadError, t)}
+        retryLabel={t.common.retry}
+        onRetry={() => setLoadAttempt((value) => value + 1)}
+      />
     );
+  const imageSrc = previewUrl || (image ? mediaUrlForWidth(image, 480) : "");
 
   return (
-    <form className="reward-editor" noValidate onSubmit={submit}>
-      {error && (
-        <p className="error-box" role="alert">
-          {error}
-        </p>
-      )}
-      <section className="panel reward-basics" aria-labelledby="reward-basics-title">
-        <div className="panel-head">
-          <div>
-            <h2 id="reward-basics-title">{t.rewards.basics}</h2>
-            <p className="muted-copy">{t.rewards.basicsHelp}</p>
-          </div>
-        </div>
-        <div className="reward-image-field">
-          <div className="reward-image-preview">
-            {previewUrl || image ? (
-              <Image
-                alt={translations.vi.name || t.rewards.imageAlt}
-                height={180}
-                src={previewUrl || mediaUrlForWidth(image!, 480)}
-                unoptimized
-                width={240}
-              />
-            ) : (
-              <span>{t.rewards.noImage}</span>
-            )}
-          </div>
-          <div>
-            <label className="button secondary reward-upload-button">
-              <span>
-                {uploading ? t.rewards.uploading : selectedImage?.name || t.rewards.chooseImage}
-              </span>
-              <input
-                accept="image/jpeg,image/png,image/webp"
-                disabled={uploading || saving}
-                onChange={selectImage}
-                type="file"
-              />
-            </label>
-            <small className="muted-copy">{t.rewards.imageHelp}</small>
-          </div>
-        </div>
-        <div className="form-grid reward-number-fields">
-          <label className="field">
-            <span>{t.rewards.pointCost} *</span>
-            <input
-              aria-invalid={Boolean(pointCostError)}
-              className="input"
-              disabled={saving}
-              inputMode="numeric"
-              onChange={(event) => {
-                setPointCost(sanitizeIntegerInput(event.target.value));
-                setPointCostError("");
+    <form noValidate onSubmit={submit}>
+      <Stack gap="md" miw={0}>
+        {error && (
+          <Alert color="danger" role="alert">
+            {error}
+          </Alert>
+        )}
+        <Section title={t.rewards.basics}>
+          <Stack gap="md">
+            <AdminImagePicker
+              items={
+                imageSrc
+                  ? [
+                      {
+                        id: image?.id ?? "selected-image",
+                        src: imageSrc,
+                        alt: translations.vi.name || t.rewards.imageAlt,
+                      },
+                    ]
+                  : []
+              }
+              maxItems={1}
+              labels={{
+                choose: t.rewards.chooseImage,
+                replace: t.storeCatalog.replaceImage,
+                remove: t.storeCatalog.removeImage,
+                uploading: uploading ? t.rewards.uploading : undefined,
               }}
-              required
-              type="text"
-              value={pointCost}
+              fileName={selectedImage?.name}
+              busy={saving || uploading}
+              onChooseFiles={(files) => selectImage(files[0])}
             />
-            {pointCostError ? (
-              <small className="field-error" role="alert">
-                {pointCostError}
-              </small>
-            ) : null}
-          </label>
-          <label className="checkbox field full">
-            <input
+            <FormField
+              label={`${t.rewards.pointCost} *`}
+              error={pointCostError}
+              hint={t.rewards.basicsHelp}
+            >
+              <FormInput
+                disabled={saving}
+                inputMode="numeric"
+                onChange={(event) => {
+                  setPointCost(sanitizeIntegerInput(event.target.value));
+                  setPointCostError("");
+                }}
+                required
+                type="text"
+                value={pointCost}
+              />
+            </FormField>
+            <Checkbox
               checked={isActive}
               disabled={saving}
               onChange={(event) => setIsActive(event.target.checked)}
-              type="checkbox"
+              label={t.rewards.activeHelp}
             />
-            <span>{t.rewards.activeHelp}</span>
-          </label>
-        </div>
-      </section>
-
-      <section className="reward-translation-grid" aria-label={t.rewards.translations}>
-        {(["vi", "en"] as const).map((locale) => (
-          <div className="panel" key={locale}>
-            <div className="panel-head">
-              <h2>{locale === "vi" ? t.common.vietnamese : t.common.english}</h2>
-              <span className="locale-code">{locale.toUpperCase()}</span>
-            </div>
-            <div className="form-grid one">
-              <label className="field">
-                <span>{t.rewards.name} *</span>
-                <input
-                  className="input"
-                  disabled={saving}
-                  maxLength={240}
-                  onChange={(event) => updateTranslation(locale, "name", event.target.value)}
-                  required
-                  value={translations[locale].name}
-                />
-              </label>
-              <label className="field">
-                <span>{t.rewards.shortDescription}</span>
-                <textarea
-                  className="textarea"
-                  disabled={saving}
-                  maxLength={800}
-                  onChange={(event) =>
-                    updateTranslation(locale, "shortDescription", event.target.value)
-                  }
-                  value={translations[locale].shortDescription}
-                />
-              </label>
-            </div>
-          </div>
-        ))}
-      </section>
-
-      <div className="form-actions">
-        <Link
-          aria-disabled={saving || uploading}
-          className="button secondary"
-          href="/rewards"
-          onClick={(event) => {
-            if (saving || uploading) event.preventDefault();
-          }}
+          </Stack>
+        </Section>
+        <SimpleGrid
+          component="section"
+          aria-label={t.rewards.translations}
+          cols={{ base: 1, md: 2 }}
+          spacing="md"
         >
-          {t.rewards.cancel}
-        </Link>
-        <button className="button" disabled={saving || uploading} type="submit">
-          {saving ? t.rewards.saving : t.rewards.save}
-        </button>
-      </div>
+          {(["vi", "en"] as const).map((locale) => (
+            <Section key={locale} title={locale === "vi" ? t.common.vietnamese : t.common.english}>
+              <Stack gap="md">
+                <FormField label={`${t.rewards.name} *`}>
+                  <FormInput
+                    disabled={saving}
+                    maxLength={240}
+                    onChange={(event) => updateTranslation(locale, "name", event.target.value)}
+                    required
+                    value={translations[locale].name}
+                  />
+                </FormField>
+                <FormField label={t.rewards.shortDescription}>
+                  <FormTextarea
+                    disabled={saving}
+                    maxLength={800}
+                    onChange={(event) =>
+                      updateTranslation(locale, "shortDescription", event.target.value)
+                    }
+                    value={translations[locale].shortDescription}
+                  />
+                </FormField>
+              </Stack>
+            </Section>
+          ))}
+        </SimpleGrid>
+        <Group justify="flex-end" gap="sm">
+          <Button
+            component={AdminNavigationLink}
+            aria-disabled={saving || uploading}
+            variant="default"
+            href={rewardHref(params)}
+            onClick={(event) => {
+              if (saving || uploading) event.preventDefault();
+            }}
+          >
+            {t.rewards.cancel}
+          </Button>
+          <Button disabled={saving || uploading} loading={saving || uploading} type="submit">
+            {saving ? t.rewards.saving : t.rewards.save}
+          </Button>
+        </Group>
+      </Stack>
     </form>
   );
 }

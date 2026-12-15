@@ -1,4 +1,8 @@
 "use client";
+import { DataState } from "@/components/nfv-controls";
+import { Alert, Button, Group, SimpleGrid, Stack } from "@mantine/core";
+
+import { FormField, FormSelect, FormInput, Section } from "@/components/nfv-controls";
 
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
@@ -21,7 +25,7 @@ export function StoreCategoryEditor({ categoryId }: { categoryId?: string }) {
   const router = useRouter();
   const savingRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const [all, setAll] = useState<StoreCategory[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -69,7 +73,11 @@ export function StoreCategoryEditor({ categoryId }: { categoryId?: string }) {
   function fail(message: string, field?: string) {
     setError(message);
     requestAnimationFrame(() => {
-      const input = field ? formRef.current?.querySelector<HTMLElement>(`[name="${field}"]`) : null;
+      const input = field
+        ? formRef.current?.querySelector<HTMLElement>(
+            `[data-focus-field="${field}"], [name="${field}"]:not([type="hidden"])`,
+          )
+        : null;
       (input ?? errorRef.current)?.focus();
     });
   }
@@ -125,16 +133,13 @@ export function StoreCategoryEditor({ categoryId }: { categoryId?: string }) {
 
   if (loadError)
     return (
-      <div className="panel">
-        <p className="error-box" role="alert">
-          {loadError}
-        </p>
-        <button className="button secondary" onClick={() => setRetry((value) => value + 1)}>
-          {t.common.retry}
-        </button>
-      </div>
+      <DataState
+        kind="error"
+        title={loadError}
+        action={{ label: t.common.retry, onClick: () => setRetry((value) => value + 1) }}
+      />
     );
-  if (!loaded) return <p role="status">{copy.loading}</p>;
+  if (!loaded) return <DataState kind="loading" title={copy.loading} />;
   const excluded = categoryId ? categoryDescendantIds(all, categoryId) : new Set<string>();
   const parents = categoryTreeRows(all).filter(
     ({ category, depth }) =>
@@ -144,84 +149,75 @@ export function StoreCategoryEditor({ categoryId }: { categoryId?: string }) {
       !excluded.has(category.id),
   );
   return (
-    <form className="catalog-editor" noValidate onSubmit={submit} ref={formRef}>
-      {error && (
-        <p className="error-box" ref={errorRef} role="alert" tabIndex={-1}>
-          {error}
-        </p>
-      )}
-      <BilingualContentFields
-        busy={busy}
-        completionLabels={{ complete: copy.complete, incomplete: copy.incomplete }}
-        defaultLocale={locale}
-        descriptionLabel={copy.descriptionLabel}
-        descriptionMaxLength={10000}
-        languageLabels={{ vi: t.common.vietnamese, en: t.common.english }}
-        nameLabel={copy.categoryName}
-        onChange={setContent}
-        requireNames={active}
-        title={copy.translationSection}
-        value={content}
-      />
-      <section className="catalog-editor-section">
-        <h2>{copy.category}</h2>
-        <div className="form-grid">
-          <label className="field">
-            <span>{copy.parent}</span>
-            <select
-              className="input"
-              disabled={busy}
-              name="parent_id"
-              value={parentId}
-              onChange={(event) => setParentId(event.target.value)}
-            >
-              <option value="">{copy.root}</option>
-              {parents.map(({ category, depth }) => (
-                <option key={category.id} value={category.id}>
-                  {"— ".repeat(depth - 1)}
-                  {categoryName(category, locale)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>{copy.order}</span>
-            <input
-              className="input"
-              disabled={busy}
-              inputMode="numeric"
-              name="sort_order"
-              value={order}
-              onChange={(event) => setOrder(event.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>{copy.status}</span>
-            <select
-              className="input"
-              disabled={busy}
-              value={active ? "active" : "inactive"}
-              onChange={(event) => setActive(event.target.value === "active")}
-            >
-              <option value="inactive">{copy.inactive}</option>
-              <option value="active">{copy.active}</option>
-            </select>
-          </label>
-        </div>
-      </section>
-      <div className="catalog-editor-actions">
-        <button
-          className="button secondary"
-          disabled={busy}
-          onClick={() => router.back()}
-          type="button"
-        >
-          {copy.cancel}
-        </button>
-        <button className="button" disabled={busy} type="submit">
-          {busy ? copy.saving : copy.save}
-        </button>
-      </div>
+    <form noValidate onSubmit={submit} ref={formRef}>
+      <Stack gap="md" miw={0}>
+        {error && (
+          <Alert color="red" ref={errorRef} role="alert" tabIndex={-1}>
+            {error}
+          </Alert>
+        )}
+        <BilingualContentFields
+          busy={busy}
+          completionLabels={{ complete: copy.complete, incomplete: copy.incomplete }}
+          defaultLocale={locale}
+          descriptionLabel={copy.descriptionLabel}
+          descriptionMaxLength={10000}
+          languageLabels={{ vi: t.common.vietnamese, en: t.common.english }}
+          nameLabel={copy.categoryName}
+          onChange={setContent}
+          requireNames={active}
+          title={copy.translationSection}
+          value={content}
+        />
+        <Section title={copy.category}>
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+            <FormField label={copy.parent}>
+              <FormSelect
+                disabled={busy}
+                data-focus-field="parent_id"
+                name="parent_id"
+                value={parentId}
+                onChange={(selection) => setParentId(selection ?? "")}
+                data={[
+                  { value: "", label: copy.root },
+                  ...parents.map(({ category, depth }) => ({
+                    value: category.id,
+                    label: "— ".repeat(depth - 1) + categoryName(category, locale),
+                  })),
+                ]}
+              />
+            </FormField>
+            <FormField label={copy.order}>
+              <FormInput
+                disabled={busy}
+                inputMode="numeric"
+                name="sort_order"
+                value={order}
+                onChange={(event) => setOrder(event.target.value)}
+              />
+            </FormField>
+            <FormField label={copy.status}>
+              <FormSelect
+                disabled={busy}
+                value={active ? "active" : "inactive"}
+                onChange={(selection) => setActive((selection ?? "") === "active")}
+                data={[
+                  { value: "inactive", label: copy.inactive },
+                  { value: "active", label: copy.active },
+                ]}
+              />
+            </FormField>
+          </SimpleGrid>
+        </Section>
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" disabled={busy} onClick={() => router.back()} type="button">
+            {copy.cancel}
+          </Button>
+          <Button disabled={busy} loading={busy} type="submit">
+            {busy ? copy.saving : copy.save}
+          </Button>
+        </Group>
+      </Stack>
     </form>
   );
 }

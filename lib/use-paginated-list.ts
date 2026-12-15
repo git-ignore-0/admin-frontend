@@ -1,66 +1,127 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { requirePaginatedList } from "@/lib/api-response";
 import type { ApiEnvelope } from "@/lib/client-api";
+import { isProtectedDataError, isRequestCanceled } from "@/lib/client-error";
 import type { PaginationMeta } from "@/lib/types";
 
-type PaginatedListOptions<T> = {
-  fetchPage: (page: number) => Promise<ApiEnvelope<T[], PaginationMeta>>;
+type PaginatedListOptions<T, M extends PaginationMeta> = {
+  fetchPage: (page: number, signal: AbortSignal) => Promise<ApiEnvelope<T[], M>>;
   getErrorMessage: (error: unknown) => string;
+  validateRecord?: (record: T) => void;
   initialPage?: number;
   controlledPage?: number;
   onPage?: (page: number) => void;
+  enabled?: boolean;
+  /** Identify the applied query. Only its current page may expose data or errors. */
+  requestKey?: string;
 };
 
-export function usePaginatedList<T>({
+export function usePaginatedList<T, M extends PaginationMeta = PaginationMeta>({
   fetchPage,
   getErrorMessage,
+  validateRecord,
   initialPage = 1,
   controlledPage,
   onPage,
-}: PaginatedListOptions<T>) {
+  enabled = true,
+  requestKey,
+}: PaginatedListOptions<T, M>) {
   const [items, setItems] = useState<T[] | null>(null);
-  const [meta, setMeta] = useState<PaginationMeta | null>(null);
+  const [meta, setMeta] = useState<M | null>(null);
   const [localPage, setLocalPage] = useState(initialPage);
   const page = controlledPage ?? localPage;
   const setPage = onPage ?? setLocalPage;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadVersion, setReloadVersion] = useState(0);
-  const requestId = useRef(0);
+  const key = useMemo(() => ({ page, requestKey, fetchPage }), [fetchPage, page, requestKey]);
+  const [settledKey, setSettledKey] = useState<typeof key>();
+  const activeRequest = useRef<AbortController | null>(null);
+  const cancelActiveRequest = useCallback(() => {
+    const previous = activeRequest.current;
+    activeRequest.current = null;
+    previous?.abort();
+  }, []);
+
+  useLayoutEffect(() => {
+    setItems(null);
+    setMeta(null);
+    setError("");
+    return cancelActiveRequest;
+  }, [cancelActiveRequest, enabled, key]);
 
   useEffect(() => {
-    const currentRequest = ++requestId.current;
+    if (!enabled) {
+      setItems(null);
+      setMeta(null);
+      setError("");
+      return;
+    }
+    const controller = new AbortController();
+    activeRequest.current = controller;
     setLoading(true);
     setError("");
 
-    void fetchPage(page)
-      .then((payload) => {
-        if (currentRequest !== requestId.current) return;
-        setItems(payload.data);
-        setMeta(payload.meta ?? null);
-      })
-      .catch((caught: unknown) => {
-        if (currentRequest === requestId.current) setError(getErrorMessage(caught));
-      })
-      .finally(() => {
-        if (currentRequest === requestId.current) setLoading(false);
-      });
+    async function loadPage() {
+      try {
+        const payload = await fetchPage(page, controller.signal);
+        if (activeRequest.current !== controller) return;
+        const { data, meta } = requirePaginatedList(payload, validateRecord, page);
+        const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
+        if (controlledPage === undefined && page > lastPage) {
+          setLocalPage(lastPage);
+          return;
+        }
+        setItems(data);
+        setMeta(meta);
+      } catch (error) {
+        if (activeRequest.current === controller && !isRequestCanceled(error, controller.signal)) {
+          if (isProtectedDataError(error)) {
+            setItems(null);
+            setMeta(null);
+          }
+          setError(getErrorMessage(error));
+        }
+      } finally {
+        if (activeRequest.current === controller) {
+          activeRequest.current = null;
+          setSettledKey(key);
+          setLoading(false);
+        }
+      }
+    }
 
+    void loadPage();
     return () => {
-      if (currentRequest === requestId.current) requestId.current += 1;
+      if (activeRequest.current === controller) cancelActiveRequest();
     };
-  }, [fetchPage, getErrorMessage, page, reloadVersion]);
+  }, [
+    cancelActiveRequest,
+    controlledPage,
+    enabled,
+    fetchPage,
+    getErrorMessage,
+    key,
+    page,
+    reloadVersion,
+    validateRecord,
+  ]);
 
-  const reload = useCallback(() => setReloadVersion((current) => current + 1), []);
-  const replaceData = useCallback((nextItems: T[], nextMeta?: PaginationMeta | null) => {
-    requestId.current += 1;
-    setItems(nextItems);
-    if (nextMeta !== undefined) setMeta(nextMeta);
-    setError("");
-    setLoading(false);
-  }, []);
-
-  return { error, items, loading, meta, page, reload, replaceData, setPage };
+  const reload = useCallback(() => {
+    cancelActiveRequest();
+    setReloadVersion((current) => current + 1);
+  }, [cancelActiveRequest]);
+  const showResult = enabled && key === settledKey;
+  return {
+    error: showResult ? error : "",
+    items: showResult ? items : null,
+    loading: enabled && (!showResult || loading),
+    meta: showResult ? meta : null,
+    page,
+    reload,
+    setPage,
+  };
 }

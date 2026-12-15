@@ -1,287 +1,598 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-
-import { useAdminI18n } from "@/components/admin-i18n-provider";
-import { ConfirmationDialog } from "@/components/confirmation-dialog";
-import { DetailPageHeading } from "@/components/detail-page-heading";
+import { captureDashboardChange } from "@/lib/admin-dashboard-cache";
 import {
+  ActionIcon,
+  Alert,
   Button,
-  DataState,
-  FormCheckbox,
-  FormField,
-  FormInput,
-  FormTextarea,
-  Section,
-} from "@/components/nfv-controls";
-import { StoreOrderAllocationEditor } from "@/components/store-order-allocation-editor";
+  Checkbox,
+  Grid,
+  Group,
+  Input,
+  Paper,
+  Skeleton,
+  Stack,
+  Text,
+  Textarea,
+  Title,
+  Tooltip,
+  VisuallyHidden,
+} from "@mantine/core";
+import { useElementSize } from "@mantine/hooks";
+import { IconCopy, IconNotes, IconRefresh } from "@tabler/icons-react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
+import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { AdminDateInput } from "@/components/admin-date-input";
+import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
+import { CSAOrderPanel } from "@/components/csa-order-panel";
+import { ConfirmationDialog } from "@/components/confirmation-dialog";
+import { StoreOrderDelete, useStoreOrderDeleteIntent } from "@/components/store-order-delete";
+import { FormSelect } from "@/components/nfv-controls";
+import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
+import { RecoveryAlert } from "@/components/recovery-alert";
 import { StoreOrderProducts } from "@/components/store-order-products";
-import { StoreOrderStatusBadge } from "@/components/store-order-status";
-import { StoreOrderTotals, StoreRecipientSummary } from "@/components/store-order-summary";
-import { useToast } from "@/components/toast-provider";
-import { formatAdminDate, formatAdminDateTime } from "@/lib/admin-date";
-import { requestErrorMessage } from "@/lib/client-error";
 import {
+  StoreOrderPrintDialog,
+  StoreOrderPrintButton,
+} from "@/components/store-order-print-dialog";
+import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
+import { StoreOrderStatusBadge } from "@/components/store-order-status";
+import { StoreOrderSummary } from "@/components/store-order-summary";
+import { useToast } from "@/components/toast-provider";
+import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
+import { useAcknowledgeStoreOrderCreation } from "@/lib/use-store-order-creation";
+import {
+  adminDateInputToIso,
+  adminTodayIso,
+  formatAdminDateTime,
+  isoDateToAdminInput,
+} from "@/lib/admin-date";
+import { useStoreOrderMutation } from "@/lib/use-store-order-mutation";
+import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
+import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
+import { formatCommerceQuantity } from "@/lib/commerce-quantity";
+import {
+  duplicateStoreOrderHref,
+  formatStoreDeliveryDate,
   formatStoreMoney,
   getStoreOrder,
   getStoreOrderActions,
   getStoreOrderPrimaryAction,
   IdempotencyKeyStore,
-  mutateStoreOrder,
-  storeDeadlineRemainingMs,
-  validateStoreAllocations,
+  inspectStorePrepareDraft,
+  isStoreOrderDetailLocation,
+  isStoreOrderMissing,
+  previewStorePreparedTotals,
+  readStoreOrderListContext,
+  reconcileStorePrepareDraft,
+  reflectsStoreOrderAction,
+  storeOrderListHref,
+  storePaymentMethods,
+  type StorePrepareDraft,
 } from "@/lib/store-orders";
 import {
   storeCancellationReason,
+  storeOrderActionLabel,
+  storeOrderActionTitle,
+  storeOrderConflictMessage,
   storeOrdersCopy,
-  storeRestockUnavailableReason,
+  storePaymentMethodLabel,
 } from "@/lib/store-orders-copy";
-import type { StoreOrder, StoreOrderAction, StoreOrderAllocationDraft } from "@/lib/types";
+import type { StoreOrder, StoreOrderAction, StorePaymentMethod } from "@/lib/types";
+import { StoreOrderNoteDialog } from "@/components/store-order-note-dialog";
+import {
+  actionTextError,
+  trimActionText,
+  STORE_REASON_MAX_LENGTH,
+  STORE_NOTE_MAX_LENGTH,
+  type StoreOrderActionPayload,
+} from "@/lib/store-order-action";
+import styles from "./store-order-detail.module.css";
 
-function TimelineRow({ label, value }: { label: string; value: string | null | undefined }) {
-  if (!value) return null;
+export function StoreOrderDetail({
+  orderId,
+  listSearch = "",
+  publicOrigin = null,
+}: {
+  orderId: string;
+  listSearch?: string;
+  publicOrigin?: string | null;
+}) {
+  const routeId = orderId.toLowerCase();
   return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{formatAdminDateTime(value)}</dd>
-    </div>
+    <StoreOrderDetailContent
+      key={routeId}
+      orderId={routeId}
+      pathname={`/store-orders/${encodeURIComponent(orderId)}`}
+      listSearch={listSearch}
+      publicOrigin={publicOrigin}
+    />
   );
 }
 
-export function StoreOrderDetail({ orderId }: { orderId: string }) {
+function StoreOrderDetailContent({
+  orderId,
+  pathname,
+  listSearch,
+  publicOrigin,
+}: {
+  orderId: string;
+  pathname: string;
+  listSearch: string;
+  publicOrigin: string | null;
+}) {
   const { locale, t } = useAdminI18n();
+  const router = useRouter();
   const toast = useToast();
   const c = storeOrdersCopy(locale);
+  const { ref: layoutRef, width: contentWidth } = useElementSize();
+  const historyHeading = useId();
+  const deliveryDateId = useId();
+  const isSessionCurrent = useIsAdminQueryScopeCurrent();
+  const latestCopy = useRef({ t, c, locale });
+  latestCopy.current = { t, c, locale };
+  const mounted = useRef(false);
+  const isMounted = useCallback(() => mounted.current && isSessionCurrent(), [isSessionCurrent]);
+  const mutation = useStoreOrderMutation(orderId);
+  const { intent: savedIntent, controls } = mutation;
   const [order, setOrder] = useState<StoreOrder | null>(null);
+  const deletion = useStoreOrderDeleteIntent(orderId, order);
+  const {
+    controls: deleteControls,
+    clear: clearDeleteIntent,
+    confirmDeleted,
+    outcome: deleteOutcome,
+    reread: deleteReread,
+  } = deletion;
+  const pendingIntent = savedIntent?.phase === "unknown" ? savedIntent.payload : null;
+  const unresolved = pendingIntent !== null;
+  const prepareInFlight =
+    (savedIntent?.phase === "pending" || savedIntent?.phase === "unknown") &&
+    savedIntent.payload.action === "prepare";
+  const deleteLocked = Boolean(order?.source === "admin" && deletion.locked);
+  const orderLabel = order?.reference_code ?? t.breadcrumb.orderDetails;
+  const breadcrumbs = useMemo(() => {
+    const href = storeOrderListHref(readStoreOrderListContext(new URLSearchParams(listSearch)));
+    const fragment = UUID_PATH_SEGMENT.test(orderId) ? `#store-order-${orderId}` : "";
+    return [{ label: t.common.storeOrders, href: href + fragment }, { label: orderLabel }];
+  }, [listSearch, orderId, orderLabel, t.common.storeOrders]);
+  const breadcrumb = (
+    <AdminBreadcrumbForRoute pathname={pathname} search={listSearch} items={breadcrumbs} />
+  );
+  useAcknowledgeStoreOrderCreation(order?.id);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [draft, setDraft] = useState<StoreOrderAllocationDraft[]>([]);
-  const [tick, setTick] = useState(0);
-  const draftInitialized = useRef(false);
-  const receivedAt = useRef(Date.now());
+  const [draft, setDraft] = useState<StorePrepareDraft>(() => new Map());
+  const csaRevision = useRef<string | null>(null);
+  const latestDetailReadFinishedAt = useRef(0);
   const requestId = useRef(0);
-  const expiryReloaded = useRef<string | null>(null);
+  const readController = useRef<AbortController | null>(null);
+  const { shareOrder, sharingOrderId, cancelShare } = useStoreOrderShare(publicOrigin, orderId);
+  const [printOpener, setPrintOpener] = useState<HTMLButtonElement | null>(null);
+  const refreshControl = useRef<HTMLButtonElement>(null);
+  const initialRead = useRef(false);
   const submitting = useRef(false);
   const idempotencyKeys = useRef(new IdempotencyKeyStore());
   const [action, setAction] = useState<StoreOrderAction | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<StorePaymentMethod | null>(null);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const [deliveryDate, setDeliveryDate] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionConflict, setActionConflict] = useState(false);
-  const [reloadRequired, setReloadRequired] = useState(false);
-  const [actionBusy, setActionBusy] = useState(false);
-  const [restock, setRestock] = useState<Record<string, number>>({});
-  const restockLedgerAtOpen = useRef<Record<string, number>>({});
+  const [reloadConflictGate, setReloadConflictGate] = useState(false);
+  const confirmedAction = savedIntent?.phase === "confirmed" ? savedIntent.receipt : null;
+  const intentRetired = savedIntent?.phase === "retired";
+  const reloadRequired = reloadConflictGate || confirmedAction !== null || intentRetired;
+  const actionBusy = savedIntent?.phase === "pending";
 
-  const load = useCallback(async () => {
-    const current = ++requestId.current;
-    setLoading(true);
-    try {
-      const next = await getStoreOrder(orderId);
-      if (current !== requestId.current) return;
-      receivedAt.current = Date.now();
-      setOrder(next);
-      setError("");
-      setReloadRequired(false);
-      if (!draftInitialized.current) {
-        setDraft(next.allocation_suggestion ?? []);
-        draftInitialized.current = true;
-      }
-    } catch (caught) {
-      if (current === requestId.current) setError(requestErrorMessage(caught, t));
-    } finally {
-      if (current === requestId.current) setLoading(false);
-    }
-  }, [orderId, t]);
-
-  useEffect(() => {
-    void load();
-    return () => {
-      requestId.current += 1;
-    };
-  }, [load]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setTick((value) => value + 1), 60_000);
-    return () => window.clearInterval(timer);
+  const applyOrder = useCallback((next: StoreOrder) => {
+    const selection = next.csa?.selection;
+    const revision = selection ? `${selection.id}:${selection.revision}:${selection.state}` : null;
+    const preserveDraft = revision === csaRevision.current;
+    csaRevision.current = revision;
+    setOrder(next);
+    setDraft((previous) =>
+      reconcileStorePrepareDraft(
+        next,
+        latestCopy.current.locale,
+        preserveDraft ? previous : undefined,
+      ),
+    );
   }, []);
 
-  const remaining = order ? storeDeadlineRemainingMs(order, receivedAt.current, Date.now()) : null;
-  useEffect(() => {
-    if (!order?.expires_at || remaining !== 0 || expiryReloaded.current === order.expires_at)
+  const discardPendingReads = useCallback(() => {
+    requestId.current += 1;
+    readController.current?.abort();
+    readController.current = null;
+    setLoading(false);
+  }, []);
+
+  // Set once the order is deleted and the page is moving to the list.
+  const leaving = useRef(false);
+  const [deleted, setDeleted] = useState(false);
+  const retireOrder = useCallback(
+    (discardIntent: boolean) => {
+      discardPendingReads();
+      cancelShare();
+      setPrintOpener(null);
+      setOrder(null);
+      setDraft(new Map());
+      csaRevision.current = null;
+      setAction(null);
+      setActionError("");
+      setActionConflict(false);
+      setPaymentMethod(null);
+      setConfirmed(false);
+      setReason("");
+      setNote("");
+      setDeliveryDate("");
+      idempotencyKeys.current = new IdempotencyKeyStore();
+      if (discardIntent) {
+        controls.retire();
+      }
+      setReloadConflictGate(true);
+    },
+    [cancelShare, controls, discardPendingReads],
+  );
+
+  const load = useCallback(async () => {
+    const latestIntent = controls.read();
+    if (!isMounted() || submitting.current || latestIntent?.phase === "pending") return;
+    const changed = captureDashboardChange();
+    const confirmation = latestIntent?.phase === "confirmed" ? latestIntent.receipt : null;
+    const current = ++requestId.current;
+    readController.current?.abort();
+    const controller = new AbortController();
+    readController.current = controller;
+    const isCurrent = () =>
+      isMounted() && !controller.signal.aborted && current === requestId.current;
+    setLoading(true);
+    try {
+      const next = await getStoreOrder(orderId, controller.signal, {
+        shouldRedirectToLogin: isCurrent,
+      });
+      if (!isCurrent()) return;
+      if (confirmation && !reflectsStoreOrderAction(next, confirmation)) {
+        setError("");
+        return;
+      }
+      applyOrder(next);
+      setError("");
+      setReloadConflictGate(false);
+      if (confirmation) controls.clear();
+    } catch (caught) {
+      if (!isCurrent()) return;
+      if (isStoreOrderMissing(caught)) {
+        const deletion = deleteControls.read();
+        if (deletion?.phase === "pending" || deletion?.phase === "unknown") {
+          confirmDeleted(deletion, [], changed);
+          return;
+        }
+        if (deletion?.phase === "confirmed" && deletion.receipt.kind === "deleted") return;
+        // The deleted order is gone for good: the list is on its way, not a failed read.
+        if (leaving.current) return;
+      }
+      const { message, status } = (caught ?? {}) as { message?: string; status?: number };
+      if (isProtectedDataError(caught) || status === 404) retireOrder(true);
+      else if (message === "invalid_response") retireOrder(false);
+      setError(requestErrorMessage(caught, latestCopy.current.t));
+    } finally {
+      if (readController.current === controller) readController.current = null;
+      if (isCurrent()) {
+        latestDetailReadFinishedAt.current = performance.now();
+        setLoading(false);
+      }
+    }
+  }, [applyOrder, confirmDeleted, controls, deleteControls, isMounted, orderId, retireOrder]);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      requestId.current += 1;
+      readController.current?.abort();
+      initialRead.current = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!isMounted() || deleteOutcome?.kind !== "denied" || !isStoreOrderDetailLocation(orderId))
       return;
-    expiryReloaded.current = order.expires_at;
+    const current = deleteControls.read();
+    if (current?.phase !== "confirmed" || current.receipt !== deleteOutcome) return;
+    clearDeleteIntent();
+    retireOrder(true);
+    setError(requestErrorMessage(deleteOutcome.error, latestCopy.current.t));
+  }, [clearDeleteIntent, deleteControls, deleteOutcome, isMounted, orderId, retireOrder]);
+  useEffect(() => {
+    if (!isMounted() || deleteOutcome?.kind !== "deleted" || !isStoreOrderDetailLocation(orderId))
+      return;
+    const current = deleteControls.read();
+    if (current?.phase !== "confirmed" || current.receipt !== deleteOutcome) return;
+    clearDeleteIntent();
+    retireOrder(false);
+    leaving.current = true;
+    setDeleted(true);
+    toast(latestCopy.current.c.deleted.replace("{code}", deleteOutcome.code));
+    router.replace("/store-orders");
+  }, [
+    clearDeleteIntent,
+    deleteControls,
+    deleteOutcome,
+    isMounted,
+    orderId,
+    retireOrder,
+    router,
+    toast,
+  ]);
+  useLayoutEffect(() => {
+    if (!isMounted() || loading || !order || !deleteReread || actionBusy) return;
+    const current = deleteControls.read();
+    if (current?.phase !== "unknown" || current.payload.reread !== deleteReread) return;
+    deleteControls.settle(current, {
+      ...current,
+      payload: { ...current.payload, reread: "checked" },
+    });
+    // A page read overlapped the reconciliation. Read again before enabling writes.
+    if (latestDetailReadFinishedAt.current > deleteReread.startedAt) {
+      void load();
+    } else {
+      applyOrder(deleteReread.order);
+    }
+  }, [actionBusy, applyOrder, deleteControls, deleteReread, isMounted, load, loading, order]);
+  useEffect(() => {
+    if (actionBusy || initialRead.current) return;
+    initialRead.current = true;
     void load();
-  }, [load, order?.expires_at, remaining, tick]);
+  }, [actionBusy, load]);
+
+  const refreshOrder = () => {
+    if (!loading && !actionBusy && !readController.current) void load();
+  };
 
   if (!order) {
     return (
-      <DataState
-        kind={error ? "error" : "loading"}
-        title={error || c.detailLoading}
-        action={error ? { label: t.common.retry, onClick: () => void load() } : undefined}
-      />
+      <Stack gap="md" miw={0} ref={layoutRef}>
+        {breadcrumb}
+        <VisuallyHidden component="h1">{t.breadcrumb.orderDetails}</VisuallyHidden>
+        {loading || deleted ? (
+          <>
+            <Stack gap="xs" aria-hidden>
+              <Skeleton height="var(--mantine-h1-font-size)" width="12rem" maw="100%" />
+              <Skeleton height="var(--mantine-font-size-sm)" width="8rem" maw="100%" />
+            </Stack>
+            <Grid
+              gutter="md"
+              className={styles.layout}
+              classNames={
+                contentWidth >= 880
+                  ? { inner: styles.desktopGrid, col: styles.desktopColumn }
+                  : undefined
+              }
+            >
+              <Grid.Col className={styles.products} miw={0}>
+                <StoreOrderProducts />
+              </Grid.Col>
+              {contentWidth >= 880 && (
+                <Grid.Col className={styles.information} miw={0}>
+                  <Paper p="md" aria-hidden>
+                    <Stack gap="sm">
+                      <Skeleton height="var(--mantine-font-size-md)" width="7rem" />
+                      <Skeleton height="var(--mantine-font-size-sm)" />
+                      <Skeleton height="var(--mantine-font-size-sm)" />
+                    </Stack>
+                  </Paper>
+                </Grid.Col>
+              )}
+            </Grid>
+          </>
+        ) : (
+          <RecoveryAlert
+            message={confirmedAction ? c.mutationConfirmedReload : error}
+            retryLabel={t.common.retry}
+            onRetry={refreshOrder}
+          />
+        )}
+      </Stack>
     );
   }
 
   const currentOrder = order;
-  const deadlineLabel =
-    currentOrder.status === "payment_pending" ? c.paymentDeadline : c.reviewDeadline;
-  const remainingMinutes = remaining === null ? null : Math.ceil(remaining / 60_000);
   const actions = getStoreOrderActions(currentOrder);
+  const visibleActions = actions.filter((item) => item !== "edit_note");
+  // An unresolved request may be replayed, but is not a new permission on this snapshot.
+  const recoveryAction =
+    pendingIntent && !actions.includes(pendingIntent.action) ? pendingIntent.action : null;
+  const replaying = pendingIntent?.orderId === orderId && pendingIntent.action === action;
+  const recoveryDialog =
+    action !== null && (recoveryAction === action || (action === "prepare" && replaying));
   const primaryAction = getStoreOrderPrimaryAction(actions);
-  actions.sort((a, b) => Number(b === primaryAction) - Number(a === primaryAction));
-  const allocationsValid =
-    currentOrder.status !== "pending_review" || validateStoreAllocations(currentOrder, draft).valid;
+  visibleActions.sort((a, b) => Number(a === primaryAction) - Number(b === primaryAction));
+  const prepareDraft =
+    !prepareInFlight && actions.includes("prepare")
+      ? inspectStorePrepareDraft(currentOrder, draft, locale)
+      : null;
+  const actionLocked =
+    loading || Boolean(error) || reloadRequired || actionBusy || Boolean(deleteReread);
+  const fieldsLocked = actionLocked || unresolved;
+  const reasonRequired = action === "cancel" ? c.cancelReasonRequired : undefined;
+  // Money already received must be paid back by the Admin before the order is cancelled.
+  const refundNeeded = action === "cancel" && currentOrder.payment_status === "received";
+  const reasonError = reasonRequired
+    ? actionTextError(reason, STORE_REASON_MAX_LENGTH, c, reasonRequired)
+    : undefined;
+  const noteError =
+    action === "record_payment" ? actionTextError(note, STORE_NOTE_MAX_LENGTH, c) : undefined;
+  const newDeliveryDate = adminDateInputToIso(deliveryDate);
+  const deliveryDateError =
+    action !== "change_delivery_date"
+      ? undefined
+      : !newDeliveryDate || newDeliveryDate < adminTodayIso()
+        ? c.deliveryDateInvalid
+        : newDeliveryDate === currentOrder.delivery_date
+          ? c.deliveryDateUnchanged
+          : undefined;
+  const previewLines =
+    action === "prepare"
+      ? ((replaying ? pendingIntent.payload.lines : prepareDraft?.lines) ?? [])
+      : [];
+  const preview =
+    action === "prepare" ? previewStorePreparedTotals(currentOrder, previewLines) : null;
   const timeline = [
-    { label: c.createdAt, value: order.created_at },
-    { label: c.transferReportedAt, value: order.transfer_reported_at },
-    { label: c.paymentReceivedAt, value: order.payment?.received_at },
-    { label: c.approvedAt, value: order.approved_at },
+    { label: c.placedAt, value: order.placed_at },
+    { label: c.confirmedAt, value: order.confirmed_at },
+    { label: c.preparedAt, value: order.prepared_at },
+    { label: c.shippingAt, value: order.shipping_at },
     { label: c.deliveredAt, value: order.delivered_at },
+    { label: c.paymentReceivedAt, value: order.payment_received_at },
     { label: c.cancelledAt, value: order.cancelled_at },
-    { label: c.refundedAt, value: order.payment?.refunded_at },
-  ];
+  ]
+    .filter((event) => event.value)
+    .sort((a, b) => Date.parse(a.value!) - Date.parse(b.value!));
 
   function openAction(next: StoreOrderAction) {
-    if (error || reloadRequired) return;
+    if (
+      !isMounted() ||
+      currentOrder.id.toLowerCase() !== orderId ||
+      loading ||
+      error ||
+      reloadRequired ||
+      actionBusy ||
+      deleteLocked ||
+      submitting.current
+    )
+      return;
+    if (pendingIntent) {
+      if (pendingIntent.orderId !== orderId || pendingIntent.action !== next) return;
+      const { reason: sentReason, note: sentNote, payment_method } = pendingIntent.payload;
+      setReason(sentReason ?? "");
+      setNote(sentNote ?? "");
+      setPaymentMethod(payment_method ?? null);
+      setDeliveryDate(isoDateToAdminInput(pendingIntent.payload.delivery_date));
+      setAction(next);
+      setActionError(next === "prepare" ? c.prepareUncertain : c.mutationUncertain);
+      return;
+    }
+    if (!actions.includes(next) || (next === "prepare" && !prepareDraft?.lines)) return;
     setAction(next);
+    setPaymentMethod(null);
     setReason("");
     setNote("");
+    setDeliveryDate(isoDateToAdminInput(currentOrder.delivery_date));
     setConfirmed(false);
     setActionError("");
     setActionConflict(false);
-    restockLedgerAtOpen.current = Object.fromEntries(
-      (currentOrder.allocations ?? []).map((row) => [row.id, row.restocked_quantity]),
-    );
-    setRestock(
-      Object.fromEntries(
-        (currentOrder.allocations ?? [])
-          .filter((row) => row.restock_remaining_quantity > 0)
-          .map((row) => [row.id, 0]),
-      ),
-    );
   }
 
-  function actionPayload() {
+  function actionPayload(): StoreOrderActionPayload | null {
     if (!action) return null;
-    if (action === "approve") return { allocations: draft };
-    if (action === "cancel") return { reason: reason.trim(), reconciliation_note: note.trim() };
-    if (action === "record-payment") return { note: note.trim() };
-    if (action === "refund") return { amount_vnd: currentOrder.total_vnd, note: note.trim() };
-    if (action === "restock")
-      return {
-        allocations: Object.entries(restock)
-          .filter(([, quantity]) => quantity > 0)
-          .map(([allocation_id, quantity]) => ({ allocation_id, quantity })),
-      };
+    if (action === "prepare") return prepareDraft?.lines ? { lines: prepareDraft.lines } : null;
+    if (action === "cancel")
+      return refundNeeded
+        ? { reason: trimActionText(reason), refund_confirmed: true }
+        : { reason: trimActionText(reason) };
+    if (action === "record_payment")
+      return paymentMethod ? { payment_method: paymentMethod, note: trimActionText(note) } : null;
+    if (action === "change_delivery_date")
+      return newDeliveryDate ? { delivery_date: newDeliveryDate } : null;
     return {};
   }
 
-  function restockIsValid() {
-    const limits = new Map(
-      (currentOrder.allocations ?? []).map((row) => [
-        row.id,
-        row.restock_eligible ? row.restock_remaining_quantity : 0,
-      ]),
-    );
-    const entries = Object.entries(restock);
-    return (
-      entries.some(([, quantity]) => quantity > 0) &&
-      entries.every(
-        ([id, quantity]) =>
-          Number.isSafeInteger(quantity) && quantity >= 0 && quantity <= (limits.get(id) ?? -1),
-      )
-    );
+  function validateActionInput() {
+    if (replaying) return undefined;
+    if (reasonError || noteError || deliveryDateError)
+      return reasonError ?? noteError ?? deliveryDateError;
+    if (action === "prepare" && !prepareDraft?.lines) return c.prepareInvalid;
+    if (action === "record_payment" && !paymentMethod) return c.paymentMethodRequired;
   }
 
   function actionDisabled() {
-    if (!action || loading || error || reloadRequired || !actions.includes(action)) return true;
-    if (action === "approve") return !allocationsValid;
-    if (action === "cancel") return !reason.trim();
-    if (action === "refund") return !note.trim() || !confirmed;
-    if (action === "deliver") return !confirmed;
-    if (action === "restock") return !restockIsValid();
-    return false;
-  }
-
-  function discardPendingReads() {
-    // Mutation results (including conflicts) supersede every older GET response.
-    requestId.current += 1;
-    setLoading(false);
+    if (!action || loading || error || reloadRequired || (!actions.includes(action) && !replaying))
+      return true;
+    if (replaying) return false;
+    return Boolean(
+      ((action === "record_payment" || action === "deliver" || refundNeeded) && !confirmed) ||
+      validateActionInput(),
+    );
   }
 
   async function submitAction() {
     if (
+      !isMounted() ||
       !action ||
+      currentOrder.id.toLowerCase() !== orderId ||
+      actionBusy ||
+      deleteLocked ||
       submitting.current ||
       loading ||
       error ||
       reloadRequired ||
-      !actions.includes(action)
+      (pendingIntent ? !replaying : !actions.includes(action))
     )
       return;
-    if (action === "cancel" && !reason.trim()) {
-      setActionError(c.cancelReasonRequired);
-      return;
-    }
-    if (action === "refund" && !note.trim()) {
-      setActionError(c.refundNoteRequired);
-      return;
-    }
-    if (action === "approve" && !allocationsValid) {
-      setActionError(c.approveAllocationInvalid);
-      return;
-    }
-    if (action === "restock" && !restockIsValid()) {
-      setActionError(c.restockInvalid);
+    const inputError = validateActionInput();
+    if (inputError) {
+      setActionError(inputError);
       return;
     }
     if (actionDisabled()) return;
-    const payload = actionPayload();
+    const payload = pendingIntent?.payload ?? actionPayload();
     if (!payload) return;
-    // Compare the ledger captured when opening this intent, not a background refresh.
-    // Reopening after a confirmed restock creates a new key; retries retain their key.
-    const restockRevision =
-      action === "restock"
-        ? Object.fromEntries(
-            (currentOrder.allocations ?? [])
-              .filter((row) => (restock[row.id] ?? 0) > 0)
-              .map((row) => [row.id, restockLedgerAtOpen.current[row.id]]),
-          )
-        : undefined;
-    const key = idempotencyKeys.current.forPayload(action, payload, restockRevision);
-    discardPendingReads();
-    submitting.current = true;
-    setActionBusy(true);
-    setActionError("");
-    setActionConflict(false);
-    try {
-      const updated = await mutateStoreOrder(currentOrder.id, action, {
-        idempotency_key: key,
+    const intent = pendingIntent ?? {
+      orderId,
+      action,
+      payload: {
+        idempotency_key: idempotencyKeys.current.forPayload(action, payload),
         ...payload,
+      },
+      confirmation: { action, deliveryDate: payload.delivery_date },
+    };
+    try {
+      const result = await mutation.submit(intent, isMounted, () => {
+        discardPendingReads();
+        submitting.current = true;
+        setActionError("");
+        setActionConflict(false);
       });
+      if (!result || !isMounted()) return;
       discardPendingReads();
-      receivedAt.current = Date.now();
-      setOrder(updated);
-      setError("");
-      setReloadRequired(false);
-      idempotencyKeys.current.clear(action);
-      setAction(null);
-      toast(c.mutationSuccess);
-    } catch (caught) {
-      discardPendingReads();
-      if ((caught as { status?: number }).status === 409) {
-        setReloadRequired(true);
+      if (result.kind === "saved") {
+        idempotencyKeys.current.clear(action);
+        setAction(null);
+        setError("");
+        if (result.order) {
+          applyOrder(result.order);
+          setReloadConflictGate(false);
+          toast(latestCopy.current.c.mutationSuccess);
+        }
+        return;
+      }
+      const { error: caught, kind } = result;
+      if (kind === "access" || kind === "missing") {
+        retireOrder(true);
+        setError(requestErrorMessage(caught, latestCopy.current.t));
+        return;
+      }
+      if (kind === "conflict") {
+        setReloadConflictGate(true);
         setActionConflict(true);
-        setActionError(c.conflict);
+        setActionError(storeOrderConflictMessage(caught.message, latestCopy.current.locale));
       } else {
-        setActionError(requestErrorMessage(caught, t));
+        const { t: dictionary, c: copy } = latestCopy.current;
+        const feedback =
+          caught.status === 408
+            ? dictionary.common.requestTimeout
+            : requestErrorMessage(caught, dictionary);
+        const uncertain = action === "prepare" ? copy.prepareUncertain : copy.mutationUncertain;
+        setActionError(kind === "unknown" ? `${feedback} ${uncertain}` : feedback);
       }
     } finally {
       submitting.current = false;
-      setActionBusy(false);
     }
   }
 
@@ -289,319 +600,428 @@ export function StoreOrderDetail({ orderId }: { orderId: string }) {
     setAction(null);
     setActionError("");
     setActionConflict(false);
+    if (action) idempotencyKeys.current.clear(action);
     await load();
   }
 
-  return (
-    <div className="store-order-detail-page">
-      <DetailPageHeading backHref="/store-orders" backLabel={c.back} title={order.reference_code} />
-      <header className="store-order-detail-header">
-        <div className="store-order-state-line">
-          <StoreOrderStatusBadge order={order} />
-          {order.expires_at && ["payment_pending", "pending_review"].includes(order.status) ? (
-            <div className="store-order-deadline">
-              <div>
-                <span>{deadlineLabel}</span>
-                <span>{formatAdminDateTime(order.expires_at)}</span>
-              </div>
-              <strong className="store-order-countdown">
-                {remainingMinutes
-                  ? c.remainingMinutes.replace("{count}", String(remainingMinutes))
-                  : c.expired}
-              </strong>
-            </div>
-          ) : null}
-        </div>
-        <Button variant="outline" disabled={loading} onClick={() => void load()} type="button">
-          {c.refresh}
-        </Button>
-      </header>
-      {error || reloadRequired ? (
-        <div className="error-box retry-error" role="alert">
-          <span>{error ? `${error} ${c.staleSnapshot}` : c.conflictReloadRequired}</span>
-          <Button variant="outline" disabled={loading} onClick={() => void load()} type="button">
-            {t.common.retry}
-          </Button>
-        </div>
-      ) : null}
-      {order.cancellation_reason ? (
-        <p className="store-order-cancellation-reason">
-          <strong>{c.cancellationReason}:</strong>{" "}
-          {storeCancellationReason(order.cancellation_reason, locale)}
-        </p>
-      ) : null}
-      {order.status === "cancelled" &&
-      (actions.includes("refund") || actions.includes("restock")) ? (
-        <ul className="store-order-pending-work">
-          {actions.includes("refund") ? <li>{c.refundPending}</li> : null}
-          {actions.includes("restock") ? <li>{c.restockPending}</li> : null}
-        </ul>
-      ) : null}
-      <div className="store-order-workspace">
-        <div className="store-order-main">
-          {order.status === "pending_review" ? (
-            <StoreOrderAllocationEditor
-              order={order}
-              value={draft}
-              onChange={setDraft}
-              disabled={loading || Boolean(error) || reloadRequired || actionBusy}
-            />
-          ) : (
-            <StoreOrderProducts order={order} />
-          )}
-          <Section title={c.recipientTitle}>
-            <StoreRecipientSummary order={order} />
-          </Section>
-          <Section title={c.timelineTitle} className="store-order-history">
-            <dl className="detail-list">
-              {timeline.map((event) => (
-                <TimelineRow key={event.label} label={event.label} value={event.value} />
-              ))}
-              {order.reconciliation_note ? (
-                <div>
-                  <dt>{c.reconciliationNote}</dt>
-                  <dd>{order.reconciliation_note}</dd>
-                </div>
-              ) : null}
-              {order.payment?.refund_note ? (
-                <div>
-                  <dt>{c.refundNote}</dt>
-                  <dd>{order.payment.refund_note}</dd>
-                </div>
-              ) : null}
-            </dl>
-          </Section>
-        </div>
-        <aside className="store-order-sidebar" aria-label={c.paymentSummary}>
-          <Section title={c.paymentSummary} className="store-order-payment">
-            <StoreOrderTotals order={order} />
-            {order.payment ? (
-              <div className="store-order-bank-disclosure">
-                <h3>{c.transferTitle}</h3>
-                <div className="store-order-bank-details">
-                  <dl className="detail-list">
-                    <div>
-                      <dt>{c.bank}</dt>
-                      <dd>
-                        {order.payment.bank_name} ({order.payment.bank_bin})
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{c.account}</dt>
-                      <dd>{order.payment.account_number}</dd>
-                    </div>
-                    <div>
-                      <dt>{c.accountName}</dt>
-                      <dd>{order.payment.account_name}</dd>
-                    </div>
-                    <div>
-                      <dt>{c.transferContent}</dt>
-                      <dd>{order.payment.transfer_content}</dd>
-                    </div>
-                  </dl>
-                </div>
-              </div>
-            ) : null}
-          </Section>
-          {actions.length ? (
-            <Section title={c.actions} className="store-order-actions">
-              {order.status === "pending_review" && !allocationsValid ? (
-                <p className="allocation-invalid store-order-action-hint">{c.allocationCheck}</p>
-              ) : null}
-              <div className="detail-actions">
-                {actions.map((item) => (
-                  <Button
-                    variant={item === primaryAction ? "primary" : "outline"}
-                    disabled={
-                      actionBusy ||
-                      loading ||
-                      Boolean(error) ||
-                      reloadRequired ||
-                      (item === "approve" && !allocationsValid)
-                    }
-                    className={item === "cancel" ? "store-order-cancel" : undefined}
-                    key={item}
-                    onClick={() => openAction(item)}
-                    type="button"
-                  >
-                    {c.actionLabels[item]}
-                  </Button>
-                ))}
-              </div>
-            </Section>
-          ) : null}
-        </aside>
-      </div>
+  const feedback = confirmedAction
+    ? c.mutationConfirmedReload
+    : intentRetired
+      ? c.mutationRetired
+      : error
+        ? `${error} ${c.staleSnapshot}`
+        : c.conflictReloadRequired;
 
-      {action ? (
+  return (
+    <Stack gap="md" miw={0} ref={layoutRef}>
+      {breadcrumb}
+      {printOpener && (
+        <StoreOrderPrintDialog
+          order={order}
+          opener={printOpener}
+          onClose={() => setPrintOpener(null)}
+        />
+      )}
+      <Group component="header" justify="space-between" align="flex-start" gap="md">
+        <Stack gap="xs" miw={0} style={{ overflowWrap: "anywhere" }}>
+          <Title order={1}>{order.reference_code}</Title>
+          <Group gap="sm">
+            <StoreOrderStatusBadge order={order} />
+            <Text size="sm">{c.sources[order.source]}</Text>
+            <Text size="sm" c="dimmed">
+              {c.placedAt}{" "}
+              <time dateTime={order.placed_at}>{formatAdminDateTime(order.placed_at)}</time>
+            </Text>
+          </Group>
+        </Stack>
+        <Group gap="sm" align="center">
+          <Tooltip label={c.refresh}>
+            <ActionIcon
+              ref={refreshControl}
+              variant="default"
+              type="button"
+              aria-label={c.refresh}
+              aria-busy={loading}
+              loading={loading}
+              disabled={actionBusy}
+              onClick={refreshOrder}
+            >
+              <IconRefresh size={17} aria-hidden />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip label={c.duplicateOrder}>
+            <ActionIcon
+              component={AdminNavigationLink}
+              href={duplicateStoreOrderHref(order.id)}
+              variant="default"
+              aria-label={c.duplicateOrder}
+            >
+              <IconCopy size={17} aria-hidden />
+            </ActionIcon>
+          </Tooltip>
+          {actions.includes("edit_note") && (
+            <Tooltip label={c.adminNote}>
+              <ActionIcon
+                variant="default"
+                type="button"
+                aria-label={c.adminNote}
+                disabled={
+                  actionLocked ||
+                  deleteLocked ||
+                  (pendingIntent !== null && pendingIntent.action !== "edit_note")
+                }
+                onClick={() => openAction("edit_note")}
+              >
+                <IconNotes size={17} aria-hidden />
+              </ActionIcon>
+            </Tooltip>
+          )}
+          <StoreOrderPrintButton disabled={loading || actionBusy} onClick={setPrintOpener} />
+          <StoreOrderShareButton
+            loading={sharingOrderId === orderId}
+            onClick={() =>
+              void shareOrder(
+                orderId,
+                (_reason, message) => {
+                  retireOrder(true);
+                  setError(message);
+                },
+                isMounted,
+              )
+            }
+          />
+          <StoreOrderDelete
+            order={currentOrder}
+            disabled={actionLocked}
+            mutation={mutation}
+            deletion={deletion}
+          />
+          {recoveryAction && (
+            <Button
+              variant="default"
+              disabled={actionLocked || deleteLocked}
+              onClick={() => openAction(recoveryAction)}
+              type="button"
+            >
+              {c.retryRequest}
+            </Button>
+          )}
+          {visibleActions.length > 0 && (
+            <Group role="group" aria-label={c.actions} gap="sm">
+              {visibleActions.map((item) => (
+                <Button
+                  variant={
+                    item === primaryAction ? "filled" : item === "cancel" ? "outline" : "default"
+                  }
+                  color={item === "cancel" ? "danger" : undefined}
+                  disabled={
+                    actionLocked ||
+                    deleteLocked ||
+                    (pendingIntent !== null && pendingIntent.action !== item) ||
+                    (!unresolved && item === "prepare" && !prepareDraft?.lines)
+                  }
+                  key={item}
+                  onClick={() => openAction(item)}
+                  type="button"
+                >
+                  {item === "prepare" && pendingIntent?.action === "prepare"
+                    ? c.retryRequest
+                    : storeOrderActionLabel(item, locale)}
+                </Button>
+              ))}
+            </Group>
+          )}
+        </Group>
+      </Group>
+      {!action &&
+        (error || (reloadRequired && !loading)) &&
+        (loading ? (
+          <Alert color="danger" role="alert">
+            {feedback}
+          </Alert>
+        ) : (
+          <RecoveryAlert message={feedback} retryLabel={t.common.retry} onRetry={refreshOrder} />
+        ))}
+      {order.cancellation_reason && (
+        <Alert color="neutral" role="note" title={c.cancellationReason}>
+          <Text size="sm" style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+            {storeCancellationReason(order.cancellation_reason, locale)}
+          </Text>
+        </Alert>
+      )}
+      {unresolved && !action && (
+        <Alert color="warning">{prepareInFlight ? c.prepareUncertain : c.mutationUncertain}</Alert>
+      )}
+      <CSAOrderPanel
+        order={order}
+        disabled={fieldsLocked}
+        onReload={() => {
+          // The reopen result supersedes any GET started before it completed.
+          void load();
+        }}
+        onAccessDenied={(caught) => {
+          retireOrder(true);
+          setError(requestErrorMessage(caught, t));
+        }}
+      />
+      <Grid
+        columns={12}
+        gutter="md"
+        align="start"
+        className={styles.layout}
+        classNames={
+          contentWidth >= 880 ? { inner: styles.desktopGrid, col: styles.desktopColumn } : undefined
+        }
+      >
+        <Grid.Col className={styles.products} miw={0}>
+          <StoreOrderProducts
+            order={order}
+            prepare={
+              prepareDraft
+                ? {
+                    selections: prepareDraft.selections,
+                    draft,
+                    onChange: (lineId, change) => {
+                      if (fieldsLocked) return;
+                      setDraft((previous) => {
+                        const entry = previous.get(lineId);
+                        return entry
+                          ? new Map(previous).set(lineId, { ...entry, ...change })
+                          : previous;
+                      });
+                    },
+                    disabled: fieldsLocked,
+                  }
+                : undefined
+            }
+          />
+        </Grid.Col>
+        <Grid.Col className={styles.information} miw={0}>
+          <StoreOrderSummary order={order} />
+        </Grid.Col>
+        <Grid.Col className={styles.history} miw={0}>
+          <Paper component="section" aria-labelledby={historyHeading} p="md">
+            <Stack gap="md">
+              <Title id={historyHeading} order={2} size="md" fw={600}>
+                {c.timelineTitle}
+              </Title>
+              <RecordDetailFields>
+                {timeline.map((event) => (
+                  <RecordDetailField key={event.label} label={event.label}>
+                    <time dateTime={event.value!}>{formatAdminDateTime(event.value!)}</time>
+                  </RecordDetailField>
+                ))}
+                {order.reconciliation_note && (
+                  <RecordDetailField label={c.reconciliationNote}>
+                    <Text component="span" style={{ whiteSpace: "pre-wrap" }}>
+                      {order.reconciliation_note}
+                    </Text>
+                  </RecordDetailField>
+                )}
+              </RecordDetailFields>
+            </Stack>
+          </Paper>
+        </Grid.Col>
+      </Grid>
+
+      {action === "edit_note" ? (
+        <StoreOrderNoteDialog
+          order={order}
+          mutation={mutation}
+          deletion={deletion}
+          disabled={loading || Boolean(error) || reloadRequired}
+          returnFocusRef={refreshControl}
+          isCurrentLocation={isMounted}
+          onClose={() => setAction(null)}
+          onConflict={() => setReloadConflictGate(true)}
+          onReload={() => void reloadConflict()}
+          onSaved={(updated) => {
+            discardPendingReads();
+            setAction(null);
+            if (updated) applyOrder(updated);
+            else void load();
+          }}
+          onUnavailable={(_, message) => {
+            retireOrder(true);
+            setError(message);
+          }}
+        />
+      ) : action ? (
         <ConfirmationDialog
           busy={actionBusy}
           busyLabel={c.saving}
           cancelLabel={c.cancelButton}
           confirmDisabled={actionDisabled()}
-          confirmLabel={c.actionLabels[action]}
-          danger={action === "cancel" || action === "refund"}
+          confirmLabel={recoveryDialog ? c.retryRequest : storeOrderActionLabel(action, locale)}
+          danger={action === "cancel"}
           error={actionError}
+          fallbackFocusRef={refreshControl}
           alternateLabel={actionConflict ? c.reloadAfterConflict : undefined}
           onAlternate={actionConflict ? () => void reloadConflict() : undefined}
           onCancel={() => !actionBusy && setAction(null)}
           onConfirm={() => void submitAction()}
-          title={c.actionTitles[action]}
+          title={
+            action === "prepare" && actionBusy
+              ? c.prepareSubmitting
+              : recoveryDialog
+                ? c.retryRequest
+                : storeOrderActionTitle(action, locale)
+          }
         >
-          <dl className="detail-list store-order-confirm-summary">
-            <div>
-              <dt>{c.reference}</dt>
-              <dd>{order.reference_code}</dd>
-            </div>
-            {action === "restock" || action === "deliver" ? (
-              <div>
-                <dt>{c.quantity}</dt>
-                <dd>
-                  {action === "restock"
-                    ? Object.values(restock)
-                        .filter((quantity) => Number.isSafeInteger(quantity) && quantity > 0)
-                        .reduce((total, quantity) => total + quantity, 0)
-                    : order.lines.reduce((total, line) => total + line.quantity, 0)}
-                </dd>
-              </div>
+          {loading ? (
+            <Text size="sm" c="dimmed" role="status">
+              {c.detailLoading}
+            </Text>
+          ) : error ? (
+            <RecoveryAlert message={error} retryLabel={t.common.retry} onRetry={refreshOrder} />
+          ) : null}
+          <RecordDetailFields>
+            <RecordDetailField label={c.reference}>{order.reference_code}</RecordDetailField>
+            {action === "prepare" && preview ? (
+              <>
+                <RecordDetailField label={c.prepareChanges}>
+                  <Stack gap={4}>
+                    {preview.rows.map(({ line, quantity }) => (
+                      <Text key={line.id}>
+                        {line.name} ·{" "}
+                        {quantity === line.ordered_quantity
+                          ? formatCommerceQuantity(quantity, line.sale_mode, locale)
+                          : c.orderedQuantity
+                              .replace(
+                                "{ordered}",
+                                formatCommerceQuantity(
+                                  line.ordered_quantity,
+                                  line.sale_mode,
+                                  locale,
+                                ),
+                              )
+                              .replace(
+                                "{current}",
+                                formatCommerceQuantity(quantity, line.sale_mode, locale),
+                              )}
+                      </Text>
+                    ))}
+                  </Stack>
+                </RecordDetailField>
+                <RecordDetailField label={c.prepareTotal}>
+                  {preview.total.toString() === order.ordered_total_vnd
+                    ? formatStoreMoney(order.ordered_total_vnd, locale)
+                    : `${formatStoreMoney(order.ordered_total_vnd, locale)} → ${formatStoreMoney(preview.total.toString(), locale)}`}
+                </RecordDetailField>
+              </>
+            ) : action === "change_delivery_date" ? (
+              <RecordDetailField label={c.deliveryDate}>
+                {formatStoreDeliveryDate(order)}
+              </RecordDetailField>
+            ) : action === "deliver" ? (
+              <RecordDetailField label={c.quantity}>
+                {order.lines.some((line) => line.sale_mode === "weight")
+                  ? order.lines.map((line) => (
+                      <Text key={line.id}>
+                        {line.name} ·{" "}
+                        {formatCommerceQuantity(line.quantity, line.sale_mode, locale)}
+                      </Text>
+                    ))
+                  : String(order.lines.reduce((total, line) => total + line.quantity, 0))}
+              </RecordDetailField>
             ) : (
-              <div>
-                <dt>{action === "refund" ? c.refundAmount : c.total}</dt>
-                <dd>{formatStoreMoney(order.total_vnd, locale)}</dd>
-              </div>
+              <RecordDetailField label={c.total}>
+                {formatStoreMoney(order.total_vnd, locale)}
+              </RecordDetailField>
             )}
-          </dl>
-          {action === "approve" ? <p>{c.approveAllocationInvalid}</p> : null}
-          {action === "cancel" ? (
-            <>
-              <FormField label={c.cancelReason}>
-                <FormTextarea
-                  aria-label={c.cancelReason}
-                  disabled={actionBusy}
-                  maxLength={1000}
-                  value={reason}
-                  onChange={(event) => {
-                    setReason(event.target.value);
-                    setActionError("");
-                  }}
-                />
-              </FormField>
-              <FormField label={c.note}>
-                <FormTextarea
-                  aria-label={c.note}
-                  disabled={actionBusy}
-                  maxLength={2000}
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                />
-              </FormField>
-            </>
-          ) : null}
-          {action === "record-payment" ? (
-            <FormField label={c.note}>
-              <FormTextarea
-                aria-label={c.note}
-                disabled={actionBusy}
-                maxLength={2000}
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
+          </RecordDetailFields>
+          {action === "prepare" && (
+            <Text size="sm" c="dimmed">
+              {c.prepareHint}
+            </Text>
+          )}
+          {action === "cancel" && ["pending_delivery", "shipping"].includes(order.status) && (
+            <Text size="sm" c="dimmed">
+              {c.cancelRestocks}
+            </Text>
+          )}
+          {action === "change_delivery_date" && (
+            <Input.Wrapper
+              id={deliveryDateId}
+              label={c.deliveryDateNew}
+              required
+              error={replaying ? undefined : deliveryDateError}
+            >
+              <AdminDateInput
+                id={deliveryDateId}
+                required
+                disabled={fieldsLocked}
+                value={deliveryDate}
+                pickerLabel={storeOrderCreateCopy(locale).datePicker}
+                min={adminTodayIso()}
+                aria-invalid={Boolean(!replaying && deliveryDateError)}
+                onValueChange={(value) => {
+                  setDeliveryDate(value);
+                  setActionError("");
+                }}
               />
-            </FormField>
-          ) : null}
-          {action === "refund" ? (
-            <>
-              <p>{c.refundHint}</p>
-              <FormField label={c.refundNote}>
-                <FormTextarea
-                  aria-label={c.refundNote}
-                  disabled={actionBusy}
-                  maxLength={2000}
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                />
-              </FormField>
-              <FormCheckbox
-                label={c.refundOutside}
-                checked={confirmed}
-                disabled={actionBusy}
-                onChange={(event) => setConfirmed(event.target.checked)}
-              />
-            </>
-          ) : null}
-          {action === "deliver" ? (
-            <FormCheckbox
-              label={c.deliveredConfirm}
-              checked={confirmed}
-              disabled={actionBusy}
-              onChange={(event) => setConfirmed(event.target.checked)}
+            </Input.Wrapper>
+          )}
+          {action === "record_payment" && (
+            <FormSelect
+              label={c.paymentMethod}
+              required
+              withAsterisk={false}
+              disabled={fieldsLocked}
+              value={paymentMethod}
+              onChange={(value) => {
+                if (fieldsLocked) return;
+                setPaymentMethod(storePaymentMethods.find((method) => method === value) ?? null);
+                setActionError("");
+              }}
+              data={storePaymentMethods.map((method) => ({
+                value: method,
+                label: storePaymentMethodLabel(method, locale),
+              }))}
             />
-          ) : null}
-          {action === "restock" ? (
-            <div className="form-grid one">
-              {(order.allocations ?? [])
-                .filter((row) => row.restock_remaining_quantity > 0)
-                .map((row) => {
-                  const line = order.lines.find((item) => item.id === row.line_id);
-                  const product = line?.name ?? row.product_id;
-                  const sku = line?.sku ?? row.product_id;
-                  const firstForLine =
-                    (order.allocations ?? []).find(
-                      (item) => item.line_id === row.line_id && item.restock_remaining_quantity > 0,
-                    )?.id === row.id;
-                  const label = c.restockQuantity
-                    .replace("{product}", product)
-                    .replace("{sku}", sku)
-                    .replace("{farm}", row.farm_name)
-                    .replace("{batch}", row.batch_id);
-                  return (
-                    <FormField label={label} className="store-restock-row" key={row.id}>
-                      {firstForLine ? <strong>{product}</strong> : null}
-                      <span className="table-secondary">
-                        {sku}
-                        {line ? ` · ${line.unit_size} ${line.unit_label}` : ""}
-                      </span>
-                      <span className="table-secondary">
-                        {row.farm_name} · {formatAdminDate(row.start_date)} –{" "}
-                        {formatAdminDate(row.end_date)}
-                      </span>
-                      <span className="table-secondary">
-                        {c.restockBatch.replace("{batch}", row.batch_id)}
-                      </span>
-                      <span className="table-secondary">
-                        {c.restockAllocation
-                          .replace("{allocated}", String(row.quantity))
-                          .replace("{restocked}", String(row.restocked_quantity))
-                          .replace("{remaining}", String(row.restock_remaining_quantity))}
-                      </span>
-                      {!row.restock_eligible ? (
-                        <span className="nfv-field-error">
-                          {storeRestockUnavailableReason(row.restock_unavailable_reason, locale)}
-                        </span>
-                      ) : null}
-                      <FormInput
-                        aria-invalid={
-                          !row.restock_eligible && (restock[row.id] ?? 0) > 0 ? "true" : undefined
-                        }
-                        aria-label={label}
-                        disabled={actionBusy}
-                        max={row.restock_eligible ? row.restock_remaining_quantity : 0}
-                        min={0}
-                        type="number"
-                        value={restock[row.id] ?? 0}
-                        onChange={(event) =>
-                          setRestock((current) => ({
-                            ...current,
-                            [row.id]: Number(event.target.value),
-                          }))
-                        }
-                      />
-                    </FormField>
-                  );
-                })}
-            </div>
-          ) : null}
+          )}
+          {reasonRequired && (
+            <Textarea
+              label={c.cancelReason}
+              required
+              withAsterisk={false}
+              disabled={fieldsLocked}
+              error={replaying ? undefined : reasonError}
+              value={reason}
+              onChange={(event) => {
+                setReason(event.currentTarget.value);
+                setActionError("");
+              }}
+            />
+          )}
+          {action === "record_payment" && (
+            <Textarea
+              label={c.note}
+              disabled={fieldsLocked}
+              error={replaying ? undefined : noteError}
+              value={note}
+              onChange={(event) => {
+                setNote(event.currentTarget.value);
+                setActionError("");
+              }}
+            />
+          )}
+          {(action === "record_payment" || action === "deliver" || refundNeeded) && (
+            <Checkbox
+              label={
+                refundNeeded
+                  ? c.refundConfirm
+                  : action === "record_payment"
+                    ? c.paymentConfirm
+                    : c.deliveredConfirm
+              }
+              checked={confirmed}
+              disabled={fieldsLocked}
+              onChange={(event) => setConfirmed(event.currentTarget.checked)}
+            />
+          )}
         </ConfirmationDialog>
       ) : null}
-    </div>
+    </Stack>
   );
 }

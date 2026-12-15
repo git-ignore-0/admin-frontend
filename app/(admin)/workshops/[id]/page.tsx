@@ -13,7 +13,7 @@ export default async function EditWorkshopPage({ params }: { params: Promise<{ i
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading title={t.page.editWorkshop} description={t.page.editWorkshopDescription} />
+      <PageHeading title={t.page.editWorkshop} visuallyHiddenTitle />
       <WorkshopEditor workshopId={id} />
     </>
   );

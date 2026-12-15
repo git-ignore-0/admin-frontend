@@ -1,99 +1,238 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import type { ApiEnvelope } from "@/lib/client-api";
-import {
-  listStoreOrders,
-  storeOrderStatusQuery,
-  type StoreOrderDisplayStatus,
-} from "@/lib/store-orders";
-import type { PaginationMeta, StoreOrder, StoreOrderSort } from "@/lib/types";
+import { isProtectedDataError, isRequestCanceled } from "@/lib/client-error";
+import { listStoreOrders, storeOrderListRevisionKey } from "@/lib/store-orders";
+import type {
+  PaginationMeta,
+  StoreOrder,
+  StoreOrderSort,
+  StoreOrderStatus,
+  StoreOrderSource,
+  StorePaymentStatus,
+} from "@/lib/types";
 
-type OrderPage = ApiEnvelope<StoreOrder[], PaginationMeta>;
+type OrderPage = ApiEnvelope<StoreOrder[], PaginationMeta> & {
+  receivedAt: number;
+  userId?: string;
+};
+const MAX_CACHED_PAGES = 24;
 
 /** Cache belongs to this mounted list; explicit reload invalidates every tab. */
 export function useStoreOrderList({
+  userId,
+  enabled,
+  retire,
+  page,
+  onPage,
+  isCurrentLocation,
   search,
   sort,
   status,
+  paymentStatus,
+  source,
+  overdue,
   getErrorMessage,
 }: {
+  userId?: string;
+  enabled: boolean;
+  retire: boolean;
+  page: number;
+  onPage: (page: number) => void;
+  isCurrentLocation: () => boolean;
   search: string;
   sort: StoreOrderSort;
-  status: StoreOrderDisplayStatus | "";
+  status: StoreOrderStatus | "";
+  paymentStatus: StorePaymentStatus | "";
+  source: StoreOrderSource | "";
+  overdue: boolean;
   getErrorMessage: (error: unknown) => string;
 }) {
-  const [page, setPage] = useState(1);
+  const isSessionCurrent = useIsAdminQueryScopeCurrent();
+  const { data: revision = 0 } = useQuery<number>({
+    queryKey: storeOrderListRevisionKey,
+    queryFn: skipToken,
+  });
   const [cache, setCache] = useState<Map<string, OrderPage>>(() => new Map());
-  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
-  const [version, setVersion] = useState(0);
+  const [failure, setFailure] = useState<{ key?: string; message: string } | null>(null);
+  const [refreshKey, setRefreshKey] = useState<string | null>(null);
   const requestId = useRef(0);
-  const key = JSON.stringify([search, sort, status, page]);
-  const allKey = JSON.stringify([search, sort, "", 1]);
+  const denied = failure !== null && failure.key === undefined;
+  const key = JSON.stringify([
+    revision,
+    userId,
+    search,
+    sort,
+    status,
+    paymentStatus,
+    source,
+    overdue,
+    page,
+  ]);
+  const activeKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeKey.current = enabled ? key : null;
+    return () => {
+      activeKey.current = null;
+    };
+  }, [enabled, key]);
+  useEffect(() => {
+    if (!retire) return;
+    setCache(new Map());
+    setRefreshKey(null);
+  }, [retire]);
+  useEffect(() => {
+    setCache((previous) => (previous.size ? new Map() : previous));
+  }, [revision]);
+  const retireAccess = useCallback((message: string) => {
+    requestId.current += 1;
+    setCache(new Map());
+    setRefreshKey(null);
+    setFailure({ message });
+  }, []);
+  const failedCurrentPage = failure?.key === key;
+  const allKey = JSON.stringify([revision, userId, search, sort, "", "", "", false, 1]);
   const payload = useMemo(() => {
     const exact = cache.get(key);
     if (exact) return exact;
     const all = cache.get(allKey);
     // A partial server page must never be mistaken for the whole collection.
-    if (!status || !all?.meta || all.meta.page !== 1 || all.data.length !== all.meta.total)
+    if (
+      userId !== undefined ||
+      overdue ||
+      (!status && !paymentStatus && !source) ||
+      !all?.meta ||
+      all.meta.page !== 1 ||
+      all.data.length !== all.meta.total
+    )
       return null;
-    const filter = storeOrderStatusQuery(status);
     const filtered = all.data.filter(
       (order) =>
-        order.status === filter.status &&
-        (!filter.paymentStatus || order.payment_status === filter.paymentStatus),
+        (!status || order.status === status) &&
+        (!paymentStatus || order.payment_status === paymentStatus) &&
+        (!source || order.source === source),
     );
     const pageSize = all.meta.page_size;
     return {
       data: filtered.slice((page - 1) * pageSize, page * pageSize),
       meta: { page, page_size: pageSize, total: filtered.length },
+      receivedAt: all.receivedAt,
     };
-  }, [cache, key, allKey, status, page]);
+  }, [cache, key, allKey, status, paymentStatus, source, overdue, page, userId]);
 
   useEffect(() => {
     const current = ++requestId.current;
-    if (!payload) {
-      void listStoreOrders({ page, search, sort, ...storeOrderStatusQuery(status) })
-        .then((next) => {
-          if (current !== requestId.current) return;
-          if (next.meta) {
-            const lastPage = Math.max(1, Math.ceil(next.meta.total / next.meta.page_size));
-            if (page > lastPage) {
-              // Orders can leave a filtered list while another admin is viewing it.
-              // Drop older pages too, then fetch the last remaining valid page.
-              setCache(new Map());
-              setFailure(null);
-              setPage(lastPage);
-              return;
-            }
+    const controller = new AbortController();
+    const isCurrent = () =>
+      current === requestId.current &&
+      activeKey.current === key &&
+      isSessionCurrent() &&
+      isCurrentLocation();
+    async function loadPage() {
+      try {
+        const next = await listStoreOrders(
+          {
+            userId,
+            page,
+            search,
+            sort,
+            paymentStatus,
+            source,
+            overdue,
+            status,
+          },
+          controller.signal,
+        );
+        if (!isCurrent()) return;
+        const pageResult = { ...next, receivedAt: performance.now(), userId };
+        if (next.meta) {
+          const lastPage = Math.max(1, Math.ceil(next.meta.total / next.meta.page_size));
+          if (page > lastPage) {
+            // Orders can leave a filtered list while another admin is viewing it.
+            // Drop older pages too, then fetch the last remaining valid page.
+            setCache(new Map([[key, pageResult]]));
+            setFailure(null);
+            onPage(lastPage);
+            return;
           }
-          setCache((previous) => new Map(previous).set(key, next));
-          setFailure(null);
-        })
-        .catch((error: unknown) => {
-          if (current === requestId.current) setFailure({ key, message: getErrorMessage(error) });
+        }
+        setCache((previous) => {
+          const pages = new Map(previous);
+          pages.delete(key);
+          pages.set(key, pageResult);
+          if (pages.size > MAX_CACHED_PAGES) {
+            const oldest = pages.keys().next().value;
+            if (oldest !== undefined) pages.delete(oldest);
+          }
+          return pages;
         });
+        setFailure(null);
+      } catch (error) {
+        if (!isCurrent() || isRequestCanceled(error, controller.signal)) return;
+        const message = getErrorMessage(error);
+        if (isProtectedDataError(error)) {
+          retireAccess(message);
+        } else {
+          // A failed retry does not restore access denied by an earlier read.
+          setFailure({ key: denied ? undefined : key, message });
+        }
+      } finally {
+        if (current === requestId.current && isSessionCurrent()) {
+          setRefreshKey((value) => (value === key ? null : value));
+        }
+      }
+    }
+    if (
+      enabled &&
+      isCurrentLocation() &&
+      (refreshKey === key || (!denied && !payload && !failedCurrentPage))
+    ) {
+      void loadPage();
     }
     return () => {
       if (current === requestId.current) requestId.current += 1;
+      controller.abort();
     };
-  }, [getErrorMessage, key, page, payload, search, sort, status, version]);
+  }, [
+    denied,
+    enabled,
+    failedCurrentPage,
+    getErrorMessage,
+    isCurrentLocation,
+    isSessionCurrent,
+    key,
+    onPage,
+    page,
+    payload,
+    search,
+    sort,
+    status,
+    paymentStatus,
+    source,
+    overdue,
+    userId,
+    refreshKey,
+    retireAccess,
+  ]);
 
   const reload = useCallback(() => {
-    requestId.current += 1;
-    setCache(new Map());
-    setFailure(null);
-    setVersion((current) => current + 1);
-  }, []);
-  const error = failure?.key === key ? failure.message : "";
+    if (!enabled || !isSessionCurrent() || !isCurrentLocation()) return;
+    setCache(payload ? new Map([[key, payload]]) : new Map());
+    if (!denied) setFailure(null);
+    setRefreshKey(key);
+  }, [denied, enabled, isCurrentLocation, isSessionCurrent, key, payload]);
+  const error = denied || failure?.key === key ? (failure?.message ?? "") : "";
   return {
-    items: payload?.data ?? null,
-    meta: payload?.meta ?? null,
-    loading: !payload && !error,
-    error,
-    page,
-    setPage,
+    items: !enabled || denied ? null : (payload?.data ?? null),
+    meta: !enabled || denied ? null : (payload?.meta ?? null),
+    loading: enabled && (refreshKey === key || (!payload && !error)),
+    error: enabled ? error : "",
+    accessDenied: denied,
+    retireAccess,
     reload,
   };
 }

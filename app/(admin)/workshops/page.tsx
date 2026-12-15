@@ -1,5 +1,3 @@
-import Link from "next/link";
-
 import { PageHeading } from "@/components/page-heading";
 import { WorkshopList } from "@/components/workshop-list";
 import { adminDictionaries } from "@/lib/admin-i18n";
@@ -14,15 +12,7 @@ export default async function WorkshopsPage() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading
-        title={t.common.workshops}
-        description={t.page.workshopsDescription}
-        action={
-          <Link className="button" href="/workshops/new">
-            {t.workshops.create}
-          </Link>
-        }
-      />
+      <PageHeading title={t.common.workshops} visuallyHiddenTitle />
       <WorkshopList />
     </>
   );

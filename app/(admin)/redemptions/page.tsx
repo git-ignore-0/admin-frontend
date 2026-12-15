@@ -12,7 +12,7 @@ export default async function RedemptionsPage() {
   const t = adminDictionaries[await getAdminLocale()];
   return (
     <>
-      <PageHeading title={t.common.redemptions} description={t.page.redemptionsDescription} />
+      <PageHeading title={t.common.redemptions} visuallyHiddenTitle />
       <RedemptionList />
     </>
   );

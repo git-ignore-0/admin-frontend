@@ -1,12 +1,7 @@
-# Natural Farming Vietnam Admin
+# Natural Farming Vietnam CMS Admin
 
-Next.js CMS admin dùng OAuth2 + PKCE và same-origin BFF để quản lý site settings/workshop.
+This Next.js CMS manages the website, customers, Store, CSA, and farms. Django Core enforces permissions and handles business logic through its API.
 
-Tài liệu canonical:
-
-- OAuth/session/BFF, route và workflow UI: [`../docs/admin-frontend.md`](../docs/admin-frontend.md);
-- setup local, quality gate và deploy: [`../docs/development-deployment.md`](../docs/development-deployment.md);
-- ranh giới toàn hệ thống: [`../docs/architecture-overview.md`](../docs/architecture-overview.md).
-
-Dependency, runtime và scripts lấy từ [`package.json`](package.json) cùng `pnpm-lock.yaml`. Mọi lệnh
-phải chạy trong `admin-frontend/`; không đưa OAuth secret/token vào browser code hoặc Git.
+- [Architecture, OAuth, BFF, and business contracts](docs/admin-frontend.md)
+- [Local development, checks, and deployment](docs/development.md)
+- [Example configuration](.env.example)

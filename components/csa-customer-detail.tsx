@@ -1,179 +1,348 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Accordion,
+  Button,
+  Drawer,
+  Paper,
+  Skeleton,
+  Stack,
+  Text,
+  VisuallyHidden,
+  getDefaultZIndex,
+} from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { CustomerMembershipCard } from "@/components/customer-membership-card";
 import { DetailBackLink } from "@/components/detail-back-link";
-import { LinkCustomerUserDialog } from "@/components/link-customer-user-dialog";
-import { useToast } from "@/components/toast-provider";
-import { api } from "@/lib/client-api";
-import { requestErrorMessage } from "@/lib/client-error";
-import type { CSACustomer } from "@/lib/types";
+import { DataState, Section } from "@/components/nfv-controls";
+import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
+import { recordDetailDrawer } from "@/components/record-detail-drawer";
+import { RecoveryAlert } from "@/components/recovery-alert";
+import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
+import { useAdminUserDetail, useAdminUserMemberships } from "@/lib/admin-users-query";
+import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
+import { Pagination } from "@/components/pagination";
+import {
+  csaCustomerAssignmentHref,
+  csaCustomerHref,
+  csaCustomerPath,
+  readCsaCustomerListContext,
+  type CustomerListContext,
+} from "@/lib/csa-customers-query";
+import {
+  USER_INTERNAL_TEXT_FIELDS,
+  userAccountPhone,
+  userInternalTextLabels,
+} from "@/lib/admin-users";
 import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 
-export function CSACustomerDetail({ customerId }: { customerId: string }) {
+const drawerZIndex = getDefaultZIndex("modal") - 1;
+const longText = { overflowWrap: "anywhere" } as const;
+const emptyField = (
+  <Text size="sm" c="dimmed">
+    —
+  </Text>
+);
+
+export function CSACustomerDetail({
+  userId,
+  intercepted = false,
+}: {
+  userId: string;
+  intercepted?: boolean;
+}) {
+  return <CustomerDetailView key={userId} userId={userId} intercepted={intercepted} />;
+}
+
+function CustomerDetailView({ userId, intercepted }: { userId: string; intercepted: boolean }) {
   const { locale, t } = useAdminI18n();
-  const toast = useToast();
+  const copy = t.csaCustomers;
+  const internalTextLabels = userInternalTextLabels(t);
+  const router = useRouter();
+  const params = useSearchParams();
+  const listContext = readCsaCustomerListContext(params ?? new URLSearchParams());
+  const backHref = csaCustomerHref(listContext);
+  const mobile = useMediaQuery("(max-width: 47.99em)");
+  const drawer = intercepted && !mobile;
+  const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const requestId = useRef(0);
-  const [item, setItem] = useState<CSACustomer | null>(null);
-  const [error, setError] = useState("");
-  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
-  const { provinceName, wardName } = useAdministrativeUnitNames(
-    item?.province_code ?? null,
-    item?.ward_code ?? null,
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const detail = useAdminUserDetail(userId, locale);
+  const validId = UUID_PATH_SEGMENT.test(userId);
+  const user =
+    (detail.error as ClientApiError | null)?.status === 404 ? undefined : detail.data?.data;
+  const item = user?.has_csa_membership ? user : undefined;
+  const address = item?.shipping_address;
+  const location = useAdministrativeUnitNames(
+    address?.province_code ?? null,
+    address?.ward_code ?? null,
     locale,
   );
-
-  const load = useCallback(() => {
-    const current = ++requestId.current;
-    setError("");
-    return api<CSACustomer>(`admin/csa-customers/${customerId}`)
-      .then((customer) => {
-        if (current === requestId.current) setItem(customer);
-      })
-      .catch((caught) => {
-        if (current === requestId.current) setError(requestErrorMessage(caught, t));
-      });
-  }, [customerId, t]);
+  const locality = [
+    location.wardName ?? address?.ward_code,
+    location.provinceName ?? address?.province_code,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const canAssign =
+    item?.status === "active" &&
+    !detail.error &&
+    !detail.isFetching &&
+    !detail.waitingForConnection;
+  const error = detail.accessDenied
+    ? t.common.forbidden
+    : detail.error
+      ? requestErrorMessage(detail.error, t)
+      : detail.waitingForConnection
+        ? t.users.offline
+        : "";
+  const breadcrumbs = useMemo(
+    () => [{ label: copy.title, href: backHref }, { label: item?.name || copy.profile }],
+    [backHref, copy.profile, copy.title, item?.name],
+  );
 
   useEffect(() => {
-    void load();
-    return () => {
-      requestId.current += 1;
-    };
-  }, [load]);
-
-  if (error) {
-    return (
-      <div className="error-box retry-error" role="alert">
-        <p>{error}</p>
-        <button className="button secondary" onClick={() => void load()} type="button">
-          {t.common.retry}
-        </button>
-      </div>
-    );
-  }
-  if (!item)
-    return <div className="panel customer-detail-loading">{t.csaCustomers.detailLoading}</div>;
-
-  const memberships = (item.memberships ?? [])
-    .map((membership, index) => ({
-      index,
-      membership,
-      startTime: Date.parse(membership.start_date ?? ""),
-    }))
-    .sort((left, right) => {
-      const leftHasValidDate = Number.isFinite(left.startTime);
-      const rightHasValidDate = Number.isFinite(right.startTime);
-      if (leftHasValidDate && rightHasValidDate) {
-        return right.startTime - left.startTime || left.index - right.index;
-      }
-      if (leftHasValidDate) return -1;
-      if (rightHasValidDate) return 1;
-      return left.index - right.index;
-    })
-    .map(({ membership }) => membership);
+    if (!drawer) headingRef.current?.focus({ preventScroll: !intercepted });
+  }, [drawer, intercepted]);
+  const title = item?.name || copy.profile;
+  const recovery = error && (
+    <RecoveryAlert
+      message={error}
+      retryLabel={t.common.retry}
+      onRetry={() => void detail.refetch({ cancelRefetch: false })}
+      loading={detail.isFetching}
+    />
+  );
+  const content = item ? (
+    <Stack gap="md">
+      {recovery}
+      <Section compactTitle title={copy.accountInformation}>
+        <RecordDetailFields>
+          <RecordDetailField label={copy.name}>{item.name}</RecordDetailField>
+          <RecordDetailField label={t.users.email}>{item.email || emptyField}</RecordDetailField>
+          <RecordDetailField label={copy.phone}>
+            {userAccountPhone(item) || emptyField}
+          </RecordDetailField>
+        </RecordDetailFields>
+      </Section>
+      <Section
+        compactTitle
+        title={copy.ongoing}
+        actions={
+          item.status === "active" && (
+            <Button
+              component={AdminNavigationLink}
+              href={csaCustomerAssignmentHref(listContext, item.id)}
+              data-disabled={!canAssign || undefined}
+              aria-disabled={!canAssign || undefined}
+              onClick={(event) => {
+                if (!canAssign) event.preventDefault();
+              }}
+              onAuxClick={(event) => {
+                if (!canAssign) event.preventDefault();
+              }}
+            >
+              {copy.assignAdditional}
+            </Button>
+          )
+        }
+      >
+        <MembershipGroup userId={item.id} group="ongoing" context={listContext} />
+      </Section>
+      <Paper withBorder p="md">
+        <Accordion
+          order={2}
+          value={historyOpen ? "history" : null}
+          onChange={(value) => setHistoryOpen(value === "history")}
+          styles={{
+            item: { borderBottom: 0 },
+            label: {
+              paddingBlock: "var(--mantine-spacing-xs)",
+              color: "var(--heading)",
+              fontSize: "var(--mantine-font-size-md)",
+              fontWeight: 600,
+            },
+            content: { padding: 0 },
+          }}
+        >
+          <Accordion.Item value="history">
+            <Accordion.Control px={0} bdrs="md">
+              {copy.membershipHistory}
+            </Accordion.Control>
+            <Accordion.Panel>
+              <MembershipGroup
+                userId={item.id}
+                group="history"
+                context={listContext}
+                enabled={historyOpen}
+              />
+            </Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
+      </Paper>
+      <Section compactTitle title={t.memberships.customerDetails}>
+        <RecordDetailFields>
+          <RecordDetailField label={t.users.shippingAddress.title}>
+            {address ? (
+              <Stack gap={4}>
+                <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
+                  {address.address}
+                </Text>
+                {locality && (
+                  <Text size="sm" c="dimmed">
+                    {locality}
+                  </Text>
+                )}
+              </Stack>
+            ) : (
+              <Text size="sm" c="dimmed">
+                {t.users.shippingAddress.empty}
+              </Text>
+            )}
+          </RecordDetailField>
+          {USER_INTERNAL_TEXT_FIELDS.map((field) => (
+            <RecordDetailField key={field} label={internalTextLabels[field]}>
+              {item[field].trim() ? (
+                <Text size="md" style={{ whiteSpace: "pre-wrap" }}>
+                  {item[field]}
+                </Text>
+              ) : (
+                emptyField
+              )}
+            </RecordDetailField>
+          ))}
+        </RecordDetailFields>
+      </Section>
+    </Stack>
+  ) : !validId || (detail.error as ClientApiError | null)?.status === 404 ? (
+    <DataState kind="empty" title={copy.invalidRecord} />
+  ) : recovery ? (
+    recovery
+  ) : user ? (
+    <DataState kind="empty" title={copy.noHistory} />
+  ) : (
+    <Paper component="section" p="md" aria-busy="true">
+      <VisuallyHidden role="status">{copy.detailLoading}</VisuallyHidden>
+      <Stack gap="sm" aria-hidden="true">
+        <Skeleton height={18} width="45%" />
+        <Skeleton height={40} />
+        <Skeleton height={40} />
+      </Stack>
+    </Paper>
+  );
 
   return (
     <>
-      <div className="detail-page-heading customer-detail-navigation">
-        <DetailBackLink href="/csa-customers" label={t.csaCustomers.back} />
-      </div>
-
-      <section className="panel customer-account-section" aria-labelledby="customer-account-title">
-        <div className="panel-head customer-account-heading">
-          <div>
-            <h1 id="customer-account-title" ref={headingRef} tabIndex={-1}>
-              {t.csaCustomers.accountInformation}
-            </h1>
-            <p>{item.user?.name || item.name}</p>
-          </div>
-          {!item.user && (
-            <button
-              className="button secondary"
-              onClick={() => setLinkDialogOpen(true)}
-              type="button"
-            >
-              {t.csaCustomers.linkUser}
-            </button>
-          )}
-        </div>
-        <dl className="detail-list customer-account-list">
-          <div>
-            <dt>{t.csaCustomers.name}</dt>
-            <dd>{item.user?.name || item.name || "—"}</dd>
-          </div>
-          <div>
-            <dt>Email</dt>
-            <dd>{item.user?.email || "—"}</dd>
-          </div>
-          <div>
-            <dt>{t.csaCustomers.phone}</dt>
-            <dd>{item.phone || "—"}</dd>
-          </div>
-          <div>
-            <dt>{t.csaCustomers.websiteAccount}</dt>
-            <dd>
-              <span className={`badge ${item.user ? "customer-account-linked" : "warm"}`}>
-                {item.user ? t.csaCustomers.linkedAccount : t.csaCustomers.unlinkedAccount}
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt>{t.csaCustomers.province}</dt>
-            <dd>{provinceName || "—"}</dd>
-          </div>
-          <div>
-            <dt>{t.csaCustomers.ward}</dt>
-            <dd>{wardName || "—"}</dd>
-          </div>
-          <div>
-            <dt>{t.csaCustomers.deliveryAddress}</dt>
-            <dd>{item.address || "—"}</dd>
-          </div>
-        </dl>
-        {!item.user && <p className="muted-copy">{t.csaCustomers.noLinkedAccountHelp}</p>}
-      </section>
-
-      <section
-        className="panel customer-membership-history"
-        aria-labelledby="customer-history-title"
-      >
-        <div className="panel-head customer-history-heading">
-          <h2 id="customer-history-title">{t.csaCustomers.membershipHistory}</h2>
-          <Link
-            className="button"
-            href={`/memberships/assign?customerId=${encodeURIComponent(item.id)}`}
-          >
-            {t.csaCustomers.assignPackage}
-          </Link>
-        </div>
-        {memberships.length ? (
-          <div className="customer-membership-list">
-            {memberships.map((membership) => (
-              <CustomerMembershipCard item={membership} key={membership.id} t={t} />
-            ))}
-          </div>
-        ) : (
-          <div className="empty customer-membership-empty">{t.csaCustomers.noHistory}</div>
-        )}
-      </section>
-
-      {linkDialogOpen && (
-        <LinkCustomerUserDialog
-          customerId={item.id}
-          fallbackFocusRef={headingRef}
-          onCancel={() => setLinkDialogOpen(false)}
-          onLinked={(customer) => {
-            setItem(customer);
-            setLinkDialogOpen(false);
-            toast(t.csaCustomers.linkedSuccess);
-          }}
-        />
+      <AdminBreadcrumbForRoute
+        pathname={`${csaCustomerPath}/${encodeURIComponent(userId)}`}
+        search={params?.toString()}
+        items={breadcrumbs}
+      />
+      {drawer ? (
+        <Drawer.Root
+          {...recordDetailDrawer.root}
+          opened
+          onClose={() => router.back()}
+          zIndex={drawerZIndex}
+          returnFocus={false}
+        >
+          <Drawer.Overlay />
+          <Drawer.Content>
+            <Drawer.Header>
+              <Drawer.Title style={longText}>{title}</Drawer.Title>
+              <Drawer.CloseButton
+                {...recordDetailDrawer.closeButton}
+                aria-label={t.common.close}
+                data-autofocus
+              />
+            </Drawer.Header>
+            <Drawer.Body>{content}</Drawer.Body>
+          </Drawer.Content>
+        </Drawer.Root>
+      ) : (
+        <Stack component="article" gap="md" aria-labelledby={headingId}>
+          <VisuallyHidden component="h1" id={headingId} ref={headingRef} tabIndex={-1}>
+            {title}
+          </VisuallyHidden>
+          {intercepted && <DetailBackLink href={backHref} label={copy.back} />}
+          {content}
+        </Stack>
       )}
     </>
+  );
+}
+
+function MembershipGroup({
+  userId,
+  group,
+  context,
+  enabled = true,
+}: {
+  userId: string;
+  group: "ongoing" | "history";
+  context: CustomerListContext;
+  enabled?: boolean;
+}) {
+  const { locale, t } = useAdminI18n();
+  const [page, setPage] = useState(1);
+  const query = useAdminUserMemberships(enabled ? userId : null, locale, group, page, enabled);
+  const meta = query.data?.meta;
+  useEffect(() => {
+    if (!meta) return;
+    const lastPage = Math.max(1, Math.ceil(meta.total / meta.page_size));
+    if (page > lastPage) setPage(lastPage);
+  }, [meta, page]);
+  if (!enabled) return null;
+  const error = query.accessDenied
+    ? t.common.forbidden
+    : query.error
+      ? requestErrorMessage(query.error, t)
+      : query.waitingForConnection
+        ? t.users.offline
+        : "";
+  const pageData = (query.error as ClientApiError | null)?.status === 404 ? undefined : query.data;
+  const recovery = error && (
+    <RecoveryAlert
+      message={error}
+      retryLabel={t.common.retry}
+      loading={query.isFetching}
+      onRetry={() => void query.refetch({ cancelRefetch: false })}
+    />
+  );
+  if (!pageData) {
+    return recovery || <DataState kind="loading" title={t.csaCustomers.detailLoading} />;
+  }
+  return (
+    <Stack gap="xs" mt="xs">
+      {recovery}
+      {pageData.data.length ? (
+        pageData.data.map((membership) => (
+          <CustomerMembershipCard key={membership.id} item={membership} t={t} context={context} />
+        ))
+      ) : (
+        <DataState
+          kind="empty"
+          title={group === "ongoing" ? t.csaCustomers.noOngoing : t.csaCustomers.noHistory}
+        />
+      )}
+      {meta && meta.total > meta.page_size && (
+        <Pagination
+          page={meta.page}
+          pageSize={meta.page_size}
+          total={meta.total}
+          onPage={setPage}
+          disabled={query.isFetching}
+          previousLabel={t.common.previous}
+          nextLabel={t.common.next}
+          summary={t.common.pagination}
+        />
+      )}
+    </Stack>
   );
 }

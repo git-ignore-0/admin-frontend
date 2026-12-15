@@ -2,13 +2,19 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
+import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderDetail } from "@/components/store-order-detail";
 import { ToastProvider } from "@/components/toast-provider";
+import type { AdminLocale } from "@/lib/admin-i18n";
 import { api } from "@/lib/client-api";
 import type { StoreOrder } from "@/lib/types";
-import { storeOrderFixture } from "@/tests/store-orders-fixture";
+import { selectOption } from "@/tests/select-option";
+import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
-vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
+vi.mock("@/lib/client-api", async () => {
+  const { createStoreOrderApiMock } = await import("@/tests/store-orders-fixture");
+  return createStoreOrderApiMock();
+});
 vi.mock("@/lib/use-administrative-unit-names", () => ({
   useAdministrativeUnitNames: () => ({ provinceName: null, wardName: null }),
 }));
@@ -16,6 +22,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   usePathname: () => "/store-orders/id",
 }));
+
+const batchA = "00000000-0000-4000-8000-0000000000a1";
+const farmA = "00000000-0000-4000-8000-0000000000b1";
 
 afterEach(() => {
   cleanup();
@@ -29,21 +38,28 @@ beforeEach(() => {
   });
 });
 
-function pending() {
-  const row = storeOrderFixture();
+function preparing(overrides: Partial<StoreOrder> = {}) {
+  const row = storeOrderFixture({ status: "preparing", ...overrides });
   return {
     ...row,
-    allocation_suggestion: [{ line_id: row.lines[0].id, batch_id: "batch-a", quantity: 3 }],
+    allocation_suggestion: [{ line_id: row.lines[0].id, batch_id: batchA, quantity: 3 }],
     source_inventory: {
-      refresh_required_before_approve: true,
+      refresh_required_before_prepare: true,
+      lines: [
+        sourceLineFixture(
+          row.lines[0],
+          [{ farm_id: farmA, farm_name: "Vườn A", available_quantity: 3, eligible: true }],
+          farmA,
+        ),
+      ],
       product_reservations: [],
       candidates: [
         {
           line_id: row.lines[0].id,
           product_id: row.lines[0].product_id,
-          farm_id: "farm-a",
+          farm_id: farmA,
           farm_name: "Vườn A",
-          batch_id: "batch-a",
+          batch_id: batchA,
           start_date: "2026-10-30",
           end_date: "2026-11-02",
           available_quantity: 3,
@@ -53,12 +69,15 @@ function pending() {
   };
 }
 
-function view(item: StoreOrder = pending()) {
+function view(item: StoreOrder = preparing(), locale: AdminLocale = "vi") {
   vi.mocked(api).mockResolvedValueOnce(item);
   return render(
-    <AdminI18nProvider initialLocale="vi">
+    <AdminI18nProvider initialLocale={locale}>
       <ToastProvider>
-        <StoreOrderDetail orderId={item.id} />
+        <AdminQueryProvider>
+          {" "}
+          <StoreOrderDetail orderId={item.id} />{" "}
+        </AdminQueryProvider>
       </ToastProvider>
     </AdminI18nProvider>,
   );
@@ -69,32 +88,53 @@ async function open(name: string) {
   return screen.getByRole("dialog");
 }
 
+function body(call: number) {
+  return JSON.parse(String(vi.mocked(api).mock.calls[call][1]?.body));
+}
+
 describe("Store order actions", () => {
-  it("requires recording payment before approval becomes available", async () => {
-    const item = pending();
+  it("confirms a waiting order without moving stock or recording payment", async () => {
+    const item = storeOrderFixture();
     view(item);
-    await screen.findByRole("button", { name: "Ghi nhận đã nhận tiền" });
-    expect(screen.queryByRole("button", { name: "Duyệt đơn" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Hủy đơn" })).toBeEnabled();
-    vi.mocked(api).mockResolvedValueOnce({ ...item, payment_status: "received" });
-    const dialog = await open("Ghi nhận đã nhận tiền");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Ghi nhận đã nhận tiền" }));
-    expect(await screen.findByRole("button", { name: "Duyệt đơn" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Ghi nhận đã nhận tiền" })).not.toBeInTheDocument();
-    const approval = await open("Duyệt đơn");
-    expect(within(approval).queryByRole("checkbox")).not.toBeInTheDocument();
-    expect(within(approval).getByRole("button", { name: "Duyệt đơn" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Xác nhận đơn" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Ghi nhận thanh toán" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Chuẩn bị hàng" })).not.toBeInTheDocument();
+    vi.mocked(api).mockResolvedValueOnce({
+      ...storeOrderFixture({ status: "preparing" }),
+      confirmed_at: "2026-10-31T10:00:00Z",
+    });
+    const dialog = await open("Xác nhận đơn");
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Xác nhận đơn" }));
+    expect(await screen.findByRole("button", { name: "Chuẩn bị hàng" })).toBeVisible();
+    expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/confirm`);
+    expect(body(1)).toEqual({ idempotency_key: "00000000-0000-4000-8000-000000000001" });
   });
 
-  it("allows a zero-total order to be approved without recording payment", async () => {
-    view({ ...pending(), total_vnd: "0", payment_status: "not_required" });
-    const dialog = await open("Duyệt đơn");
-    expect(within(dialog).getByRole("button", { name: "Duyệt đơn" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Ghi nhận đã nhận tiền" })).not.toBeInTheDocument();
+  it("prepares a zero-total order without recording payment", async () => {
+    view(
+      preparing({
+        coupon: {
+          code: "FREE",
+          discount_type: "percent",
+          discount_value: "100.00",
+          maximum_discount_amount: null,
+        },
+        discount_amount_vnd: "90000",
+        ordered_discount_amount_vnd: "90000",
+        shipping_fee_vnd: "0",
+        total_vnd: "0",
+        ordered_total_vnd: "0",
+        payment_status: "not_required",
+      }),
+    );
+    const dialog = await open("Chuẩn bị hàng");
+    expect(within(dialog).getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Ghi nhận thanh toán" })).not.toBeInTheDocument();
   });
 
-  it("approves a paid order with allocations and one synchronous submit", async () => {
-    const item = { ...pending(), payment_status: "received" as const };
+  it("prepares the full order with its Farm and one synchronous submit", async () => {
+    const item = preparing();
     let resolve!: (value: unknown) => void;
     view(item);
     vi.mocked(api).mockImplementationOnce(
@@ -103,80 +143,164 @@ describe("Store order actions", () => {
           resolve = done;
         }) as never,
     );
-    const dialog = await open("Duyệt đơn");
-    const confirm = within(dialog).getByRole("button", { name: "Duyệt đơn" });
+    const dialog = await open("Chuẩn bị hàng");
+    const confirm = within(dialog).getByRole("button", { name: "Chuẩn bị hàng" });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-    const [, init] = vi.mocked(api).mock.calls[1];
-    expect(JSON.parse(String(init?.body))).toEqual({
+    expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/prepare`);
+    expect(body(1)).toEqual({
       idempotency_key: "00000000-0000-4000-8000-000000000001",
-      allocations: item.allocation_suggestion,
+      lines: [{ line_id: item.lines[0].id, quantity: 3, farm_id: farmA }],
     });
-    resolve({ ...item, status: "pending_delivery", payment_status: "received" });
+    resolve({ ...item, status: "pending_delivery", prepared_at: "2026-10-31T10:00:00Z" });
+  });
+
+  it("lists each changed line and the new total before preparing fewer goods", async () => {
+    const item = preparing();
+    view(item);
+    const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
+    expect(quantity).toHaveValue("3");
+    fireEvent.change(quantity, { target: { value: "2" } });
+    vi.mocked(api).mockResolvedValueOnce({
+      ...item,
+      status: "pending_delivery",
+      prepared_at: "2026-10-31T10:00:00Z",
+    });
+    const dialog = await open("Chuẩn bị hàng");
+    expect(within(dialog).getByText("Rau muống · Đặt 3 → thực tế 2")).toBeVisible();
+    expect(within(dialog).getByText(/105\.000.*→.*75\.000/)).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Chuẩn bị hàng" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(body(1).lines).toEqual([{ line_id: item.lines[0].id, quantity: 2, farm_id: farmA }]);
+  });
+
+  it.each(["0", "4", ""])("blocks preparing a line with the quantity %j", async (raw) => {
+    view(preparing());
+    const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
+    fireEvent.change(quantity, { target: { value: raw } });
+    expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
+    expect(quantity).toHaveAccessibleDescription("Nhập số nguyên từ 1 đến 3.");
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a ready order's delivery", async () => {
+    const item = storeOrderFixture({ status: "pending_delivery" });
+    view(item);
+    vi.mocked(api).mockResolvedValueOnce({
+      ...storeOrderFixture({ status: "shipping" }),
+      shipping_at: "2026-10-31T10:00:00Z",
+    });
+    const dialog = await open("Bắt đầu giao");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Bắt đầu giao" }));
+    expect(await screen.findByRole("button", { name: "Xác nhận đã giao" })).toBeEnabled();
+    expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/start-delivery`);
+    expect(body(1)).toEqual({ idempotency_key: expect.any(String) });
   });
 
   it("requires a cancel reason and preserves the reason after a network failure with the same retry key", async () => {
-    const item = pending();
+    const item = preparing();
     view(item);
     vi.mocked(api).mockRejectedValue(new Error("network_error"));
     const dialog = await open("Hủy đơn");
     expect(within(dialog).getByRole("button", { name: "Hủy đơn" })).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText("Lý do hủy"), { target: { value: "Hết hàng" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Hủy đơn" }));
-    expect(await within(dialog).findByText(/Không kết nối được/)).toBeVisible();
+    expect(await within(dialog).findByText(/Không thể kết nối/)).toBeVisible();
     expect(within(dialog).getByLabelText("Lý do hủy")).toHaveValue("Hết hàng");
-    const firstPayload = JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body));
+    const firstPayload = body(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "Hủy đơn" }));
     await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
-    const secondPayload = JSON.parse(String(vi.mocked(api).mock.calls[2][1]?.body));
-    expect(secondPayload.idempotency_key).toBe(firstPayload.idempotency_key);
+    expect(body(2).idempotency_key).toBe(firstPayload.idempotency_key);
   });
 
-  it("records late payment on a cancelled order without presenting delivery or approval", async () => {
-    const item = {
-      ...pending(),
-      status: "cancelled" as const,
-      payment_status: "unconfirmed" as const,
-      cancelled_at: "2026-10-31T10:00:00Z",
-    };
+  it.each([
+    ["pending_review", false],
+    ["preparing", false],
+    ["pending_delivery", true],
+    ["shipping", true],
+  ] as const)(
+    "tells the Admin when cancelling a %s order returns stock",
+    async (status, returns) => {
+      view(storeOrderFixture({ status }));
+      const dialog = await open("Hủy đơn");
+      const note = "Hàng đã xuất kho sẽ tự hoàn về đúng lô cũ.";
+      if (returns) expect(within(dialog).getByText(note)).toBeVisible();
+      else expect(within(dialog).queryByText(note)).not.toBeInTheDocument();
+    },
+  );
+
+  it("changes the delivery date to a day from today on", async () => {
+    const item = storeOrderFixture({ delivery_date: "2099-11-04" });
     view(item);
-    vi.mocked(api).mockResolvedValueOnce({ ...item, payment_status: "refund_required" });
-    const dialog = await open("Ghi nhận đã nhận tiền");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Ghi nhận đã nhận tiền" }));
+    vi.mocked(api).mockResolvedValueOnce({ ...item, delivery_date: "2099-11-05" });
+    const dialog = await open("Đổi ngày giao");
+    const date = within(dialog).getByRole("textbox", { name: /Ngày giao mới/ });
+    const confirm = within(dialog).getByRole("button", { name: "Đổi ngày giao" });
+    expect(date).toHaveValue("04/11/2099");
+    expect(confirm).toBeDisabled();
+    fireEvent.change(date, { target: { value: "01/01/2020" } });
+    expect(within(dialog).getByText("Chọn ngày giao từ hôm nay trở đi.")).toBeVisible();
+    expect(confirm).toBeDisabled();
+    fireEvent.change(date, { target: { value: "05/11/2099" } });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-    expect(
-      await screen.findByText("Chờ hoàn tiền", { selector: ".store-order-status" }),
-    ).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Duyệt đơn" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Xác nhận đã giao" })).not.toBeInTheDocument();
+    expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/delivery-date`);
+    expect(body(1)).toEqual({ idempotency_key: expect.any(String), delivery_date: "2099-11-05" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("anchors the countdown to the receipt time of a mutation response", async () => {
-    const clientStart = Date.parse("2026-10-31T10:00:00Z");
-    const clock = vi.spyOn(Date, "now").mockReturnValue(clientStart);
-    const item = pending();
-    view(item);
-    expect(await screen.findByText("Còn 8 phút")).toBeVisible();
+  it("offers no delivery-date change for a CSA round order", async () => {
+    view(storeOrderFixture({ source: "csa_round" }));
+    await screen.findByRole("button", { name: "Hủy đơn" });
+    expect(screen.queryByRole("button", { name: "Đổi ngày giao" })).not.toBeInTheDocument();
+  });
 
-    clock.mockReturnValue(clientStart + 120_000);
-    vi.mocked(api).mockResolvedValueOnce({
-      ...item,
-      payment_status: "received",
-      server_time: "2026-10-31T10:02:00Z",
+  it("records payment on a delivered order with its method and an explicit confirmation", async () => {
+    const item = storeOrderFixture({
+      status: "delivered",
+      prepared_at: "2026-10-30T10:00:00Z",
+      delivered_at: "2026-10-31T09:00:00Z",
     });
-    const dialog = await open("Ghi nhận đã nhận tiền");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Ghi nhận đã nhận tiền" }));
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("Còn 6 phút")).toBeVisible();
-    clock.mockRestore();
+    view(item);
+    vi.mocked(api).mockResolvedValueOnce(
+      storeOrderFixture({
+        status: "completed",
+        payment_status: "received",
+        payment_method: "cash",
+        payment_received_at: "2026-10-31T10:00:00Z",
+      }),
+    );
+    const dialog = await open("Ghi nhận thanh toán");
+    const confirm = within(dialog).getByRole("button", { name: "Ghi nhận thanh toán" });
+    expect(confirm).toBeDisabled();
+    selectOption(within(dialog).getByRole("combobox", { name: "Phương thức thanh toán" }), "cash");
+    expect(confirm).toBeDisabled();
+    fireEvent.click(
+      within(dialog).getByLabelText(
+        "Tôi xác nhận đã nhận đủ tiền. Phương thức thanh toán không sửa được sau khi lưu.",
+      ),
+    );
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/record-payment`);
+    expect(body(1)).toEqual({
+      idempotency_key: expect.any(String),
+      payment_method: "cash",
+      note: "",
+    });
+    expect(
+      await screen.findByText("Hoàn thành", { selector: ".mantine-Badge-label" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ghi nhận thanh toán" })).not.toBeInTheDocument();
   });
 
   it("keeps a 400 validation failure distinct from a 409 reload conflict", async () => {
     view();
     vi.mocked(api).mockRejectedValueOnce(
-      Object.assign(new Error("validation_error"), { status: 400, field: "allocations" }),
+      Object.assign(new Error("validation_error"), { status: 400, field: "lines" }),
     );
     const dialog = await open("Hủy đơn");
     fireEvent.change(within(dialog).getByLabelText("Lý do hủy"), {
@@ -184,196 +308,13 @@ describe("Store order actions", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Hủy đơn" }));
 
-    expect(await within(dialog).findByText(/allocations/)).toBeVisible();
+    expect(await within(dialog).findByText(/lines/)).toBeVisible();
     expect(within(dialog).queryByRole("button", { name: "Tải trạng thái mới" })).toBeNull();
     expect(within(dialog).getByLabelText("Lý do hủy")).toHaveValue("Hết hàng");
   });
 
-  it("refunds only the snapshot total with a required note and explicit external confirmation", async () => {
-    const item = {
-      ...pending(),
-      status: "cancelled" as const,
-      payment_status: "refund_required" as const,
-      cancelled_at: "x",
-    };
-    view(item);
-    const dialog = await open("Xác nhận hoàn tiền");
-    expect(within(dialog).getByText(/105\.000/)).toBeVisible();
-    expect(within(dialog).getByText(item.reference_code)).toBeVisible();
-    expect(
-      within(dialog).getByText("Hoàn tiền thủ công cho khách trước khi xác nhận tại đây."),
-    ).toBeVisible();
-    expect(screen.getByText("Cần hoàn tiền")).toBeVisible();
-    const confirm = within(dialog).getByRole("button", { name: "Xác nhận hoàn tiền" });
-    expect(confirm).toBeDisabled();
-    fireEvent.change(within(dialog).getByLabelText("Ghi chú hoàn tiền"), {
-      target: { value: "Đã chuyển khoản" },
-    });
-    fireEvent.click(
-      within(dialog).getByLabelText("Tôi xác nhận đã chuyển trả tiền ngoài hệ thống."),
-    );
-    expect(confirm).toBeEnabled();
-  });
-
-  it("offers explicit restock quantities only for approved cancelled allocations", async () => {
-    const item = {
-      ...pending(),
-      status: "cancelled" as const,
-      payment_status: "refunded" as const,
-      approved_at: "x",
-      allocations: [
-        {
-          id: "allocation-a",
-          line_id: pending().lines[0].id,
-          product_id: pending().lines[0].product_id,
-          batch_id: "batch-a",
-          farm_id: "farm-a",
-          farm_name: "Vườn A",
-          start_date: "2026-10-30",
-          end_date: "2026-11-02",
-          quantity: 3,
-          restocked_quantity: 1,
-          restock_remaining_quantity: 2,
-          restock_eligible: true,
-          restock_unavailable_reason: null,
-        },
-      ],
-    };
-    view(item);
-    const dialog = await open("Hoàn tồn");
-    const quantity = within(dialog).getByLabelText(
-      "Số lượng hoàn · Rau muống (RAU-01) · Vườn A · batch batch-a",
-    );
-    const confirm = within(dialog).getByRole("button", { name: "Hoàn tồn" });
-    expect(quantity).toHaveAttribute("max", "2");
-    expect(quantity).toHaveValue(0);
-    fireEvent.change(quantity, { target: { value: "3" } });
-    expect(confirm).toBeDisabled();
-    fireEvent.change(quantity, { target: { value: "1.5" } });
-    expect(confirm).toBeDisabled();
-    fireEvent.change(quantity, { target: { value: "1" } });
-    expect(confirm).toBeEnabled();
-  });
-
-  it("identifies same-farm restock rows and submits only explicitly selected allocations", async () => {
-    const base = pending();
-    const secondLine = {
-      ...base.lines[0],
-      id: "line-b",
-      product_id: "product-b",
-      sku: "CA-02",
-      name: "Cà chua",
-      unit_size: "1",
-    };
-    const allocations = [
-      {
-        id: "allocation-a",
-        line_id: base.lines[0].id,
-        product_id: base.lines[0].product_id,
-        batch_id: "batch-a",
-        farm_id: "farm-a",
-        farm_name: "Vườn A",
-        start_date: "2026-10-30",
-        end_date: "2026-11-02",
-        quantity: 3,
-        restocked_quantity: 1,
-        restock_remaining_quantity: 2,
-        restock_eligible: true,
-        restock_unavailable_reason: null,
-      },
-      {
-        id: "allocation-b",
-        line_id: secondLine.id,
-        product_id: secondLine.product_id,
-        batch_id: "batch-b",
-        farm_id: "farm-a",
-        farm_name: "Vườn A",
-        start_date: "2026-10-31",
-        end_date: "2026-11-03",
-        quantity: 2,
-        restocked_quantity: 0,
-        restock_remaining_quantity: 2,
-        restock_eligible: true,
-        restock_unavailable_reason: null,
-      },
-    ];
-    const item = {
-      ...base,
-      lines: [base.lines[0], secondLine],
-      status: "cancelled" as const,
-      payment_status: "refunded" as const,
-      approved_at: "x",
-      allocations,
-    };
-    view(item);
-    vi.mocked(api).mockResolvedValueOnce(item);
-
-    const dialog = await open("Hoàn tồn");
-    expect(within(dialog).getByText("Rau muống")).toBeVisible();
-    expect(within(dialog).getByText("Cà chua")).toBeVisible();
-    const first = within(dialog).getByLabelText(
-      "Số lượng hoàn · Rau muống (RAU-01) · Vườn A · batch batch-a",
-    );
-    const second = within(dialog).getByLabelText(
-      "Số lượng hoàn · Cà chua (CA-02) · Vườn A · batch batch-b",
-    );
-    fireEvent.change(first, { target: { value: "1" } });
-    expect(second).toHaveValue(0);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Hoàn tồn" }));
-
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-    const [, init] = vi.mocked(api).mock.calls[1];
-    expect(JSON.parse(String(init?.body)).allocations).toEqual([
-      { allocation_id: "allocation-a", quantity: 1 },
-    ]);
-  });
-
-  it("keeps restock quantities in the dialog after a 409 conflict", async () => {
-    const base = pending();
-    const item = {
-      ...base,
-      status: "cancelled" as const,
-      payment_status: "refunded" as const,
-      approved_at: "x",
-      allocations: [
-        {
-          id: "allocation-a",
-          line_id: base.lines[0].id,
-          product_id: base.lines[0].product_id,
-          batch_id: "batch-a",
-          farm_id: "farm-a",
-          farm_name: "Vườn A",
-          start_date: "2026-10-30",
-          end_date: "2026-11-02",
-          quantity: 3,
-          restocked_quantity: 1,
-          restock_remaining_quantity: 2,
-          restock_eligible: true,
-          restock_unavailable_reason: null,
-        },
-      ],
-    };
-    view(item);
-    vi.mocked(api).mockRejectedValueOnce(
-      Object.assign(new Error("store_order_state_conflict"), { status: 409 }),
-    );
-    const dialog = await open("Hoàn tồn");
-    const quantity = within(dialog).getByRole("spinbutton");
-    fireEvent.change(quantity, { target: { value: "1" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Hoàn tồn" }));
-
-    expect(await within(dialog).findByRole("button", { name: "Tải trạng thái mới" })).toBeVisible();
-    expect(quantity).toHaveValue(1);
-  });
-
-  it("shows deliver only for pending delivery and reloads intentionally on a 409 conflict", async () => {
-    const item = {
-      ...pending(),
-      status: "pending_delivery" as const,
-      payment_status: "received" as const,
-      approved_at: "x",
-      expires_at: null,
-    };
+  it("delivers a shipping order and reloads intentionally on a 409 conflict", async () => {
+    const item = storeOrderFixture({ status: "shipping", payment_status: "received" });
     view(item);
     vi.mocked(api)
       .mockRejectedValueOnce(
@@ -388,8 +329,75 @@ describe("Store order actions", () => {
     await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
   });
 
+  it("refreshes preparation after a stock coverage conflict without replaying the mutation", async () => {
+    const item = preparing();
+    const [candidate] = item.source_inventory.candidates;
+    view(item);
+    vi.mocked(api)
+      .mockRejectedValueOnce(
+        Object.assign(new Error("store_allocation_stale"), {
+          status: 409,
+          payload: {
+            errors: [
+              {
+                code: "store_allocation_stale",
+                context: {
+                  line_id: item.lines[0].id,
+                  farm_id: farmA,
+                  product_id: candidate.product_id,
+                  available_quantity: 1,
+                },
+              },
+            ],
+          },
+        }),
+      )
+      .mockResolvedValueOnce({
+        ...item,
+        allocation_suggestion: [{ ...item.allocation_suggestion[0], quantity: 1 }],
+        source_inventory: {
+          ...item.source_inventory,
+          candidates: [{ ...candidate, available_quantity: 1 }],
+          lines: [
+            sourceLineFixture(
+              item.lines[0],
+              [{ farm_id: farmA, farm_name: "Vườn A", available_quantity: 1, eligible: false }],
+              null,
+              farmA,
+            ),
+          ],
+        },
+      });
+
+    const dialog = await open("Chuẩn bị hàng");
+    const confirm = within(dialog).getByRole("button", { name: "Chuẩn bị hàng" });
+    fireEvent.click(confirm);
+    const reload = await within(dialog).findByRole("button", { name: "Tải trạng thái mới" });
+    expect(confirm).toBeDisabled();
+    expect(api).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(reload);
+    const editor = screen.getByRole("region", { name: "Sản phẩm" });
+    await waitFor(() =>
+      expect(within(editor).getByRole("combobox")).toHaveAttribute("aria-invalid", "true"),
+    );
+    expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
+    // The Admin can lower the line so the Farm that has only 1 left serves it.
+    fireEvent.change(within(editor).getByRole("textbox"), { target: { value: "1" } });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled(),
+    );
+    expect(
+      vi.mocked(api).mock.calls.map(([path, init]) => [path, ...(init ? [init] : [])]),
+    ).toEqual([
+      [`admin/store-orders/${item.id}`, { signal: expect.any(AbortSignal) }],
+      [`admin/store-orders/${item.id}/prepare`, expect.objectContaining({ method: "POST" })],
+      [`admin/store-orders/${item.id}`, { signal: expect.any(AbortSignal) }],
+    ]);
+  });
+
   it("shows a stale snapshot warning and locks mutations when conflict reload fails", async () => {
-    const item = { ...pending(), payment_status: "received" as const };
+    const item = preparing();
     vi.mocked(api)
       .mockResolvedValueOnce(item)
       .mockRejectedValueOnce(
@@ -400,7 +408,10 @@ describe("Store order actions", () => {
     render(
       <AdminI18nProvider initialLocale="vi">
         <ToastProvider>
-          <StoreOrderDetail orderId={item.id} />
+          <AdminQueryProvider>
+            {" "}
+            <StoreOrderDetail orderId={item.id} />{" "}
+          </AdminQueryProvider>
         </ToastProvider>
       </AdminI18nProvider>,
     );
@@ -414,69 +425,119 @@ describe("Store order actions", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/chưa được làm mới/i);
-    expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
     fireEvent.click(within(alert).getByRole("button", { name: "Thử lại" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(screen.getByRole("button", { name: "Duyệt đơn" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled();
   });
 });
 
-function cancelledSources(): StoreOrder {
-  const item = pending();
-  const source = {
-    id: "a",
-    line_id: item.lines[0].id,
-    product_id: item.lines[0].product_id,
-    batch_id: "batch-a",
-    farm_id: "farm-a",
-    farm_name: "Vườn A",
-    start_date: "2026-10-01",
-    end_date: "2026-10-02",
-    quantity: 3,
-    restocked_quantity: 0,
-    restock_remaining_quantity: 3,
-    restock_eligible: false,
-    restock_unavailable_reason: "batch_expired",
-  };
-  return {
-    ...item,
-    status: "cancelled" as const,
-    payment_status: "refunded" as const,
-    approved_at: "2026-10-01T10:00:00Z",
-    allocations: [source],
-  };
-}
-
-it("does not offer restock when every remaining source is ineligible and explains why", async () => {
-  view(cancelledSources());
-  expect(await screen.findByText("Nguồn đã hết hạn, không thể hoàn tồn.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Hoàn tồn" })).not.toBeInTheDocument();
-});
-
-it("allows only eligible allocations in a mixed-source restock", async () => {
-  const item = cancelledSources();
-  item.allocations!.push({
-    ...item.allocations![0],
-    id: "b",
-    batch_id: "batch-b",
-    farm_name: "Vườn B",
-    restock_eligible: true,
-    restock_unavailable_reason: null,
-  });
+it("cancels an order whose payment was received only after the refund is confirmed", async () => {
+  const item = preparing({ payment_status: "received", payment_method: "cash" });
   view(item);
-  const dialog = await open("Hoàn tồn");
-  const inputs = within(dialog).getAllByRole("spinbutton");
-  expect(inputs[0]).toHaveAttribute("max", "0");
-  fireEvent.change(inputs[1], { target: { value: "1" } });
-  fireEvent.change(inputs[0], { target: { value: "1" } });
-  const confirm = within(dialog).getByRole("button", { name: "Hoàn tồn" });
+  const dialog = await open("Hủy đơn");
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Lý do hủy" }), {
+    target: { value: "Khách đổi ý" },
+  });
+  const confirm = within(dialog).getByRole("button", { name: "Hủy đơn" });
   expect(confirm).toBeDisabled();
-  fireEvent.change(inputs[0], { target: { value: "0" } });
+  vi.mocked(api).mockResolvedValueOnce({
+    ...item,
+    status: "cancelled",
+    payment_status: "refunded",
+    cancelled_at: "2026-10-31T10:00:00Z",
+  });
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: /đã hoàn tiền cho khách/ }));
+  fireEvent.click(confirm);
+  await waitFor(() => expect(vi.mocked(api).mock.calls).toHaveLength(2));
+  expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/cancel`);
+  expect(body(1)).toEqual({
+    idempotency_key: "00000000-0000-4000-8000-000000000001",
+    reason: "Khách đổi ý",
+    refund_confirmed: true,
+  });
+});
+
+it("cancels an unpaid order without a refund confirmation", async () => {
+  view(preparing());
+  const dialog = await open("Hủy đơn");
+  expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+});
+
+it("counts Unicode code points in a cancel reason and validates the full paste before sending", async () => {
+  const item = preparing();
+  view(item);
+  const dialog = await open("Hủy đơn");
+  const reason = within(dialog).getByRole("textbox", { name: "Lý do hủy" });
+  const confirm = within(dialog).getByRole("button", { name: "Hủy đơn" });
+  fireEvent.change(reason, { target: { value: " \n\t " } });
+  expect(confirm).toBeDisabled();
+  const atLimit = `Hủy 31/10 ${"🌱".repeat(990)}`;
+  fireEvent.change(reason, { target: { value: ` \n${atLimit}  ` } });
+  expect(Array.from(atLimit)).toHaveLength(1000);
   expect(confirm).toBeEnabled();
-  vi.mocked(api).mockResolvedValueOnce(item);
+
+  fireEvent.change(reason, { target: { value: `${atLimit}!` } });
+  expect(reason).toHaveValue(`${atLimit}!`);
+  expect(reason).toHaveAttribute("aria-invalid", "true");
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  expect(api).toHaveBeenCalledTimes(1);
+
+  fireEvent.change(reason, { target: { value: `  ${atLimit}\n` } });
+  expect(reason).not.toHaveAttribute("aria-invalid", "true");
+  vi.mocked(api).mockResolvedValueOnce({ ...item, status: "cancelled" });
   fireEvent.click(confirm);
   await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-  expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body)).allocations).toEqual([
-    { allocation_id: "b", quantity: 1 },
-  ]);
+  expect(JSON.parse(String(vi.mocked(api).mock.calls[1][1]?.body))).toMatchObject({
+    reason: atLimit,
+  });
+});
+
+it("enforces the record-payment note contract and submits its trimmed field only", async () => {
+  const order = storeOrderFixture({
+    status: "delivered",
+    delivered_at: "2026-10-31T09:00:00Z",
+  });
+  const label = "Ghi nhận thanh toán";
+  const max = 2000;
+  view(order);
+  const dialog = await open(label);
+  selectOption(
+    within(dialog).getByRole("combobox", { name: "Phương thức thanh toán" }),
+    "bank_transfer",
+  );
+  fireEvent.click(
+    within(dialog).getByLabelText(
+      "Tôi xác nhận đã nhận đủ tiền. Phương thức thanh toán không sửa được sau khi lưu.",
+    ),
+  );
+  const input = within(dialog).getByRole("textbox", { name: "Ghi chú thanh toán" });
+  const confirm = within(dialog).getByRole("button", { name: label });
+  fireEvent.change(input, { target: { value: " \n\t " } });
+  expect(confirm).toBeEnabled();
+
+  const prefix = "Đã đối soát 31/10. ";
+  const text = prefix + "🌱".repeat(max - Array.from(prefix).length);
+  fireEvent.input(input, { target: { value: text + "." }, inputType: "insertFromPaste" });
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveValue(text + ".");
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  expect(api).toHaveBeenCalledTimes(1);
+
+  fireEvent.change(input, { target: { value: `  ${text} \n` } });
+  expect(input).not.toHaveAttribute("aria-invalid", "true");
+  expect(confirm).toBeEnabled();
+  vi.mocked(api).mockRejectedValueOnce(
+    Object.assign(new Error("validation_error"), { status: 400 }),
+  );
+  fireEvent.click(confirm);
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api).mock.lastCall?.[0]).toBe(`admin/store-orders/${order.id}/record-payment`);
+  expect(JSON.parse(String(vi.mocked(api).mock.lastCall?.[1]?.body))).toEqual({
+    idempotency_key: expect.any(String),
+    payment_method: "bank_transfer",
+    note: text,
+  });
 });

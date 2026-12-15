@@ -1,0 +1,74 @@
+.form {
+  display: grid;
+  gap: 20px;
+  max-width: 760px;
+}
+.form > button {
+  justify-self: start;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.history {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.history summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-muted);
+  padding-block: 4px;
+}
+.history summary:hover {
+  color: var(--text);
+}
+.history summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 4px;
+}
+.historyList {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.historyList > li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.historyEventHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.historyEventHeading strong {
+  font-weight: 500;
+}
+.historyEventHeading time {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.history .historyNote {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+}
+.historyProducts {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.historyProducts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 2px;
+}
+.historyProducts li > span:last-child {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}

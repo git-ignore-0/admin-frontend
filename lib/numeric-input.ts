@@ -2,6 +2,8 @@ export const MAX_POSITIVE_INTEGER = 2_147_483_647;
 export const MAX_POSITIVE_BIG_INTEGER = 9_223_372_036_854_775_807n;
 export const MAX_UNIT_SIZE = 9_999_999.999;
 
+export const FRACTIONAL_QUOTA_POINTS: readonly number[] = [0.25, 0.5, 0.75];
+
 export type NumericInputError =
   | "required"
   | "positive_integer"
@@ -35,20 +37,6 @@ export function parseNonNegativeBigInteger(value: string) {
   const parsed = BigInt(normalized);
   if (parsed > MAX_POSITIVE_BIG_INTEGER) return { error: "integer_range" as const };
   return { value: parsed };
-}
-
-export function sanitizeDecimalInput(value: string) {
-  let hasDecimalPoint = false;
-  let result = "";
-  for (const character of value.replace(/,/g, ".")) {
-    if (/\d/.test(character)) {
-      result += character;
-    } else if (character === "." && !hasDecimalPoint) {
-      result += character;
-      hasDecimalPoint = true;
-    }
-  }
-  return result;
 }
 
 export function formatDecimalInput(value: string) {
@@ -96,7 +84,7 @@ export function parsePositiveQuotaUnits(value: string): NumericInputResult {
     decimalPlaces: 2,
   });
   if (parsed.error) return parsed;
-  return Number.isInteger(parsed.value) || [0.25, 0.5, 0.75].includes(parsed.value)
+  return Number.isInteger(parsed.value) || FRACTIONAL_QUOTA_POINTS.includes(parsed.value)
     ? parsed
     : { error: "decimal_format" };
 }

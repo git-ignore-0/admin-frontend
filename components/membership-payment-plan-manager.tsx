@@ -1,8 +1,14 @@
 "use client";
 
+import { IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Button, Radio } from "@mantine/core";
+import { Status as UiStatus } from "@/components/nfv-controls";
+
 import { useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { api } from "@/lib/client-api";
 import { formatMembershipMoney } from "@/lib/membership-format";
@@ -98,7 +104,6 @@ const integer = (value: string) => {
   const parsed = BigInt(value);
   return parsed <= 9223372036854775807n ? parsed : null;
 };
-const digits = (value: string) => value.replace(/\D/gu, "");
 
 export function paymentPlanDisplayName(plan: AdminMembershipPaymentPlan, copy: PaymentPlanCopy) {
   return plan.payment_type === "full"
@@ -264,7 +269,11 @@ export function MembershipPaymentPlanManager({
     setError("");
     setFieldErrors({});
     try {
-      await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+      if (method === "DELETE") {
+        await api(path, { method }, { response: "no-content" });
+      } else {
+        await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+      }
       try {
         await onReload();
       } catch {
@@ -342,7 +351,7 @@ export function MembershipPaymentPlanManager({
               rowIndex === index
                 ? {
                     ...row,
-                    [field]: field === "cycle_count" && value.includes("-") ? "" : digits(value),
+                    [field]: value,
                   }
                 : row,
             ),
@@ -394,8 +403,8 @@ export function MembershipPaymentPlanManager({
       <div className="panel-head">
         <h5>{copy.title}</h5>
         {!draft ? (
-          <button
-            className="button secondary"
+          <Button
+            variant="default"
             disabled={busy || needsReload}
             onClick={() => {
               setFieldErrors({});
@@ -405,7 +414,7 @@ export function MembershipPaymentPlanManager({
             type="button"
           >
             {copy.add}
-          </button>
+          </Button>
         ) : null}
       </div>
       {plans.length === 0 && !draft ? <p>{copy.empty}</p> : null}
@@ -414,9 +423,11 @@ export function MembershipPaymentPlanManager({
           <li key={plan.id}>
             <div>
               <strong>{paymentPlanDisplayName(plan, copy)}</strong>{" "}
-              <span className={`badge ${plan.is_active ? "" : "warm"}`}>
-                {plan.is_active ? copy.active : copy.inactive}
-              </span>
+              <UiStatus
+                domain="availability"
+                status={plan.is_active ? "active" : "inactive"}
+                label={plan.is_active ? copy.active : copy.inactive}
+              />
               {plan.in_use ? <small>{copy.inUse}</small> : null}
               {invalidOneMonthPlan(plan, option.duration_months) ? (
                 <p className="field-error" role="alert">
@@ -431,8 +442,8 @@ export function MembershipPaymentPlanManager({
             </div>
             <div className="row-actions">
               {!plan.is_active && !plan.in_use ? (
-                <button
-                  className="button secondary"
+                <Button
+                  variant="default"
                   disabled={busy || needsReload}
                   onClick={() => {
                     setFieldErrors({});
@@ -442,10 +453,10 @@ export function MembershipPaymentPlanManager({
                   type="button"
                 >
                   {copy.edit}
-                </button>
+                </Button>
               ) : null}
-              <button
-                className="button secondary"
+              <Button
+                variant="default"
                 disabled={
                   busy ||
                   needsReload ||
@@ -460,16 +471,16 @@ export function MembershipPaymentPlanManager({
                 type="button"
               >
                 {plan.is_active ? copy.deactivate : copy.activate}
-              </button>
+              </Button>
               {!plan.is_active && !plan.in_use ? (
-                <button
-                  className="button danger"
+                <Button
+                  color="red"
                   disabled={busy || needsReload}
                   onClick={() => setDeleting(plan)}
                   type="button"
                 >
                   {copy.delete}
-                </button>
+                </Button>
               ) : null}
             </div>
           </li>
@@ -495,16 +506,19 @@ export function MembershipPaymentPlanManager({
                     className={`payment-plan-type-option${draft.payment_type === paymentType ? " selected" : ""}`}
                     key={paymentType}
                   >
-                    <input
+                    <Radio
                       aria-checked={draft.payment_type === paymentType}
                       checked={draft.payment_type === paymentType}
                       disabled={busy || needsReload}
                       name={fieldId("type")}
                       onChange={() => selectPaymentType(paymentType)}
-                      type="radio"
                       value={paymentType}
                     />
-                    <span>{paymentType === "full" ? copy.full : copy.installment}</span>
+                    {
+                      <>
+                        <span>{paymentType === "full" ? copy.full : copy.installment}</span>
+                      </>
+                    }
                   </label>
                 ))}
             </div>
@@ -514,38 +528,28 @@ export function MembershipPaymentPlanManager({
               </span>
             ) : null}
           </div>
-          <div className="payment-plan-total-row">
-            <label className="field payment-plan-total-field">
-              <span>{copy.total}</span>
-              <input
-                className="input"
-                disabled={busy || needsReload}
-                inputMode="numeric"
-                maxLength={19}
-                aria-invalid={Boolean(totalError)}
-                aria-describedby={totalError ? fieldId("total-error") : undefined}
-                onChange={(event) => {
-                  setFieldErrors({});
-                  setError("");
-                  const value = digits(event.target.value);
-                  setDraft({
-                    ...draft,
-                    total_amount: value,
-                    installments:
-                      option.duration_months === 1
-                        ? [{ amount: value, cycle_count: "1" }]
-                        : draft.installments,
-                  });
-                }}
-                value={draft.total_amount}
-              />
-              {totalError ? (
-                <span className="field-error" id={fieldId("total-error")} role="alert">
-                  {totalError}
-                </span>
-              ) : null}
-            </label>
-            <span className="payment-plan-unit">VND</span>
+          <div className="field payment-plan-total-field">
+            <label htmlFor={fieldId("total")}>{copy.total}</label>
+            <AdminMoneyInput
+              id={fieldId("total")}
+              disabled={busy || needsReload}
+              maxLength={19}
+              error={totalError}
+              errorProps={{ id: fieldId("total-error"), role: "alert" }}
+              onValueChange={(value) => {
+                setFieldErrors({});
+                setError("");
+                setDraft({
+                  ...draft,
+                  total_amount: value,
+                  installments:
+                    option.duration_months === 1
+                      ? [{ amount: value, cycle_count: "1" }]
+                      : draft.installments,
+                });
+              }}
+              value={draft.total_amount}
+            />
           </div>
           <h6>{copy.schedule}</h6>
           <div className="payment-plan-schedule-head" aria-hidden="true">
@@ -557,56 +561,53 @@ export function MembershipPaymentPlanManager({
           {draft.installments.map((row, index) => (
             <div className="payment-plan-schedule-row" key={index}>
               <strong>{copy.sequence.replace("{number}", String(index + 1))}</strong>
-              <label className="field payment-plan-amount-field">
-                <span className="payment-plan-schedule-field-label">{copy.amount}</span>
-                <input
-                  className="input"
+              <div className="field payment-plan-amount-field">
+                <label
+                  className="payment-plan-schedule-field-label"
+                  htmlFor={fieldId(`amount-${index}`)}
+                >
+                  {copy.amount}
+                </label>
+                <AdminMoneyInput
+                  id={fieldId(`amount-${index}`)}
                   disabled={busy || needsReload}
-                  inputMode="numeric"
                   maxLength={19}
                   readOnly={option.duration_months === 1}
-                  aria-invalid={Boolean(
+                  error={
                     fieldErrors[`installments.${index}.amount`] ||
-                    (option.duration_months > 1 && integer(row.amount) === null),
-                  )}
-                  aria-describedby={
-                    fieldErrors[`installments.${index}.amount`] ||
-                    (option.duration_months > 1 && integer(row.amount) === null)
-                      ? fieldId(`amount-${index}-error`)
-                      : undefined
+                    (option.duration_months > 1 && integer(row.amount) === null
+                      ? copy.amountInvalid
+                      : undefined)
                   }
-                  onChange={(event) => updateRow(index, "amount", event.target.value)}
+                  errorProps={{ id: fieldId(`amount-${index}-error`), role: "alert" }}
+                  onValueChange={(value) => updateRow(index, "amount", value)}
                   value={row.amount}
                 />
-                {fieldErrors[`installments.${index}.amount`] ||
-                (option.duration_months > 1 && integer(row.amount) === null) ? (
-                  <span className="field-error" id={fieldId(`amount-${index}-error`)} role="alert">
-                    {fieldErrors[`installments.${index}.amount`] || copy.amountInvalid}
-                  </span>
-                ) : null}
-              </label>
+              </div>
               <label className="field payment-plan-months-field">
                 <span className="payment-plan-schedule-field-label">{copy.cycleCount}</span>
-                <input
-                  className="input"
+                <AdminQuantityInput
+                  style={{ width: "min(96px, 100%)" }}
                   disabled={busy || needsReload}
-                  inputMode="numeric"
                   maxLength={3}
                   readOnly={draft.payment_type === "full"}
-                  aria-invalid={Boolean(
+                  error={Boolean(
                     fieldErrors[`installments.${index}.cycle_count`] ||
                     integer(row.cycle_count) === null ||
                     scheduleMonthsError,
                   )}
-                  aria-describedby={
-                    fieldErrors[`installments.${index}.cycle_count`] ||
-                    integer(row.cycle_count) === null
-                      ? fieldId(`cycle-${index}-error`)
-                      : scheduleMonthsError
-                        ? fieldId("schedule-error")
-                        : undefined
-                  }
-                  onChange={(event) => updateRow(index, "cycle_count", event.target.value)}
+                  attributes={{
+                    input: {
+                      "aria-describedby":
+                        fieldErrors[`installments.${index}.cycle_count`] ||
+                        integer(row.cycle_count) === null
+                          ? fieldId(`cycle-${index}-error`)
+                          : scheduleMonthsError
+                            ? fieldId("schedule-error")
+                            : undefined,
+                    },
+                  }}
+                  onValueChange={(value) => updateRow(index, "cycle_count", value)}
                   value={row.cycle_count}
                 />
                 {fieldErrors[`installments.${index}.cycle_count`] ||
@@ -620,9 +621,10 @@ export function MembershipPaymentPlanManager({
                 {integer(row.amount) !== null ? formatMembershipMoney(row.amount, locale) : "—"}
               </span>
               {draft.payment_type === "installment" && draft.installments.length > 2 ? (
-                <button
+                <ActionIcon
                   aria-label={copy.removePayment.replace("{number}", String(index + 1))}
-                  className="button danger icon-only-action payment-plan-remove-payment"
+                  className="icon-only-action payment-plan-remove-payment"
+                  color="red"
                   disabled={busy || needsReload}
                   onClick={() =>
                     setDraft({
@@ -637,16 +639,8 @@ export function MembershipPaymentPlanManager({
                   title={copy.removePayment.replace("{number}", String(index + 1))}
                   type="button"
                 >
-                  <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
-                    <path
-                      d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"
-                      stroke="currentColor"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="1.8"
-                    />
-                  </svg>
-                </button>
+                  <IconTrash aria-hidden="true" size={18} stroke={1.8} />
+                </ActionIcon>
               ) : null}
             </div>
           ))}
@@ -661,14 +655,14 @@ export function MembershipPaymentPlanManager({
             </p>
           ) : null}
           {draft.payment_type === "installment" ? (
-            <button
-              className="button secondary"
+            <Button
+              variant="default"
               disabled={busy || needsReload || draft.installments.length >= option.duration_months}
               onClick={addInstallment}
               type="button"
             >
               {copy.addInstallment}
-            </button>
+            </Button>
           ) : null}
           <div className="payment-plan-preview" aria-live="polite">
             <h6>{copy.preview}</h6>
@@ -766,22 +760,21 @@ export function MembershipPaymentPlanManager({
             </p>
           ) : null}
           <div className="row-actions">
-            <button
-              className="button secondary"
+            <Button
+              variant="default"
               disabled={busy || needsReload}
               onClick={() => setDraft(null)}
               type="button"
             >
               {copy.cancel}
-            </button>
-            <button
-              className="button"
+            </Button>
+            <Button
               disabled={busy || needsReload || !preview?.valid}
               onClick={() => void save()}
               type="button"
             >
               {copy.save}
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -791,14 +784,9 @@ export function MembershipPaymentPlanManager({
         </p>
       ) : null}
       {needsReload ? (
-        <button
-          className="button secondary"
-          disabled={busy}
-          onClick={() => void retryReload()}
-          type="button"
-        >
+        <Button variant="default" disabled={busy} onClick={() => void retryReload()} type="button">
           {copy.retryReload}
-        </button>
+        </Button>
       ) : null}
       {deleting ? (
         <ConfirmationDialog

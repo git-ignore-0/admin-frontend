@@ -1,3 +1,4 @@
+import { selectOption } from "./select-option";
 import {
   act,
   cleanup,
@@ -12,19 +13,32 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import PackageEditPage from "@/app/(admin)/membership-catalog/packages/[id]/edit/page";
+import PackageDetailPage from "@/app/(admin)/membership-catalog/packages/[id]/page";
+import NewPackagePage from "@/app/(admin)/membership-catalog/packages/new/page";
+import ProductEditPage from "@/app/(admin)/membership-catalog/products/[id]/edit/page";
+import ProductDetailPage from "@/app/(admin)/membership-catalog/products/[id]/page";
+import NewProductPage from "@/app/(admin)/membership-catalog/products/new/page";
+import {
+  AdminBreadcrumbProvider,
+  useAdminBreadcrumbs,
+} from "@/components/admin-breadcrumb-context";
+import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { MembershipPackageDetail } from "@/components/membership-catalog-detail";
 import {
   MembershipPackageEditor,
   MembershipProductEditor,
 } from "@/components/membership-catalog-editors";
-import { MembershipPackageList } from "@/components/membership-catalog-lists";
+import {
+  MembershipPackageList,
+  MembershipProductList,
+} from "@/components/membership-catalog-lists";
 import { MembershipDetail } from "@/components/membership-detail";
 import { ToastProvider } from "@/components/toast-provider";
 import { api, apiEnvelope, apiFile } from "@/lib/client-api";
 import type {
   AdminMembership,
-  AdminUserListItem,
   MembershipCycle,
   MembershipPackage,
   MembershipProduct,
@@ -32,17 +46,18 @@ import type {
   PaginationMeta,
 } from "@/lib/types";
 
-const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), search: "" }));
 
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn(), apiFile: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: navigation.push, replace: navigation.replace, refresh: vi.fn() }),
   usePathname: () => "/memberships",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(navigation.search),
 }));
 
 afterEach(() => {
   cleanup();
+  navigation.search = "";
   vi.useRealTimers();
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -51,7 +66,9 @@ afterEach(() => {
 function providers(children: React.ReactNode, locale: "vi" | "en" = "en") {
   return render(
     <AdminI18nProvider initialLocale={locale}>
-      <ToastProvider>{children}</ToastProvider>
+      <ToastProvider>
+        <AdminQueryProvider>{children}</AdminQueryProvider>
+      </ToastProvider>
     </AdminI18nProvider>,
   );
 }
@@ -101,7 +118,6 @@ const packageItem: MembershipPackage = {
     { locale: "en", name: "Six month CSA", description: "Seasonal vegetables" },
   ],
   price_options: [activeOption, historicalOption],
-  quota_policy: "expire",
   items: [
     {
       product_id: product.id,
@@ -119,32 +135,19 @@ const packageItem: MembershipPackage = {
   updated_at: "2026-07-21T02:00:00Z",
 };
 
-const user: AdminUserListItem = {
+const user = {
   id: "58cbea40-4749-4400-9fa3-188de573abaf",
   name: "Green Member",
   email: "green@example.com",
   phone: "0918765432",
-  province_code: "79",
-  ward_code: "26734",
-  address: "12 Main Street",
-  has_csa_customer: false,
-  status: "active",
-  date_joined: "2026-01-01T00:00:00Z",
-  points_balance: 0,
 };
 
 const membership: AdminMembership = {
   id: "87703641-2dce-4cac-8fc4-91e55f03e95f",
-  customer_id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
   user_id: user.id,
   package_id: packageItem.id,
   price_option_id: activeOption.id,
-  customer: {
-    id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
-    name: user.name,
-    phone: user.phone,
-    user: { id: user.id, name: user.name, email: user.email },
-  },
+  user,
   status: "active",
   package_name: packageItem.name,
   package_description: packageItem.description,
@@ -225,13 +228,199 @@ function mockCatalogLookups() {
   });
 }
 
+function CatalogBreadcrumbLinks() {
+  const items = useAdminBreadcrumbs([]);
+  return (
+    <nav aria-label="Breadcrumb">
+      {items.map(({ href, label }) =>
+        href ? (
+          <a href={href} key={label}>
+            {label}
+          </a>
+        ) : (
+          <span key={label}>{label}</span>
+        ),
+      )}
+    </nav>
+  );
+}
+
+describe.each([
+  {
+    resource: "products",
+    record: product,
+    listLabel: "CSA quota groups",
+    create: "Create quota group",
+    edit: "Edit quota group",
+    backToList: "Quota-group list",
+    backToDetail: "Quota-group details",
+    List: MembershipProductList,
+    DetailPage: ProductDetailPage,
+    EditPage: ProductEditPage,
+    NewPage: NewProductPage,
+  },
+  {
+    resource: "packages",
+    record: packageItem,
+    listLabel: "CSA packages",
+    create: "Create package",
+    edit: "Edit package",
+    backToList: "Package list",
+    backToDetail: "Package details",
+    List: MembershipPackageList,
+    DetailPage: PackageDetailPage,
+    EditPage: PackageEditPage,
+    NewPage: NewPackagePage,
+  },
+])("CSA $resource navigation", (fixture) => {
+  const { resource, record, listLabel, create, edit, backToList, backToDetail } = fixture;
+  const { List, DetailPage, EditPage, NewPage } = fixture;
+  const listPath = `/membership-catalog/${resource}`;
+  const recordPath = `${listPath}/${record.id}`;
+  const query = "?search=CSA+%26+farm&active=true&page=3";
+
+  function renderPage(pathname: string, page: React.ReactNode) {
+    return providers(
+      <AdminBreadcrumbProvider pathname={pathname} search={query}>
+        <CatalogBreadcrumbLinks />
+        {page}
+      </AdminBreadcrumbProvider>,
+    );
+  }
+
+  function breadcrumb(name: string) {
+    return within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", {
+      name,
+    });
+  }
+
+  it("preserves list context when opening the create or detail route", async () => {
+    navigation.search = query;
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [record],
+      meta: { ...meta, page: 3, total: 61 },
+    });
+    providers(<List />);
+
+    expect(await screen.findByRole("link", { name: record.name })).toHaveAttribute(
+      "href",
+      `${recordPath}${query}`,
+    );
+    expect(screen.getByRole("link", { name: create })).toHaveAttribute(
+      "href",
+      `${listPath}/new${query}`,
+    );
+    expect(apiEnvelope).toHaveBeenCalledWith(
+      `admin/membership-${resource}?page=3&search=CSA+%26+farm&active=true`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("preserves list context in detail back, edit and breadcrumb links", async () => {
+    navigation.search = query;
+    vi.mocked(api).mockResolvedValue(record);
+    renderPage(recordPath, await DetailPage({ params: Promise.resolve({ id: record.id }) }));
+
+    expect(await screen.findByRole("link", { name: edit })).toHaveAttribute(
+      "href",
+      `${recordPath}/edit${query}`,
+    );
+    expect(breadcrumb(listLabel)).toHaveAttribute("href", `${listPath}${query}`);
+    if (resource === "packages") {
+      const header = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+      expect(header.getByText(record.name)).toBeVisible();
+      expect(screen.queryByRole("link", { name: backToList })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: record.name, level: 1 })).toHaveClass(
+        "mantine-VisuallyHidden-root",
+      );
+      const table = screen.getByRole("table", { name: "Package components / allowances" });
+      const card = table.closest(".mantine-Paper-root");
+      expect(card).not.toBeNull();
+      expect(card?.parentElement?.closest(".mantine-Paper-root")).toBeNull();
+      expect(within(table).getByText("Vegetable basket")).toBeVisible();
+    } else {
+      expect(screen.getByRole("link", { name: backToList })).toHaveAttribute(
+        "href",
+        `${listPath}${query}`,
+      );
+    }
+  });
+
+  it("returns to the filtered list from the create heading, breadcrumb and Cancel", async () => {
+    navigation.search = query;
+    mockCatalogLookups();
+    renderPage(`${listPath}/new`, NewPage());
+
+    expect(screen.getByRole("link", { name: backToList })).toHaveAttribute(
+      "href",
+      `${listPath}${query}`,
+    );
+    expect(breadcrumb(listLabel)).toHaveAttribute("href", `${listPath}${query}`);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(navigation.push).toHaveBeenCalledWith(`${listPath}${query}`);
+  });
+
+  it("retains list context in the edit heading, breadcrumbs and save or cancel destination", async () => {
+    navigation.search = query;
+    mockCatalogLookups();
+    vi.mocked(api).mockResolvedValue(record);
+    renderPage(
+      `${recordPath}/edit`,
+      await EditPage({ params: Promise.resolve({ id: record.id }) }),
+    );
+
+    expect(
+      within(screen.getByRole("banner")).getByRole("link", { name: backToDetail }),
+    ).toHaveAttribute("href", `${recordPath}${query}`);
+    expect(breadcrumb(backToDetail)).toHaveAttribute("href", `${recordPath}${query}`);
+    expect(breadcrumb(listLabel)).toHaveAttribute("href", `${listPath}${query}`);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(navigation.push).toHaveBeenCalledWith(`${recordPath}${query}`);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(`${recordPath}${query}`));
+  });
+});
+
 async function fillBilingualNames() {
   fireEvent.change(screen.getByLabelText("Package name *"), { target: { value: "CSA package" } });
   fireEvent.click(screen.getByRole("tab", { name: /Tiếng Việt/ }));
   fireEvent.change(screen.getByLabelText("Package name *"), { target: { value: "Gói CSA" } });
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "CSA quota group 1" })).toBeEnabled(),
+  );
 }
 
 describe("CSA package price options", () => {
+  it("retains the selected quota group and draft units when jumping to another catalog page", async () => {
+    const lastGroup = {
+      ...product,
+      id: "f76403bc-1ee2-4b11-bfac-f3a9035a6b02",
+      name: "Fruit basket",
+      translations: [],
+    };
+    vi.mocked(apiEnvelope).mockImplementation(async (path) => {
+      const page = Number(new URLSearchParams(path.split("?")[1]).get("page"));
+      return { data: [page === 1 ? product : lastGroup], meta: { ...meta, page, total: 61 } };
+    });
+    providers(<MembershipPackageEditor />);
+    await fillBilingualNames();
+
+    const group = screen.getByRole("combobox", { name: "CSA quota group 1" });
+    selectOption(group, product.id);
+    const units = screen.getByLabelText("Included units each month 1");
+    fireEvent.change(units, { target: { value: "9" } });
+    const pages = screen.getByRole("navigation", { name: "Page 1/3" });
+    fireEvent.click(within(pages).getByRole("button", { name: "3" }));
+    expect(await screen.findByRole("navigation", { name: "Page 3/3" })).toBeVisible();
+    expect(apiEnvelope).toHaveBeenLastCalledWith("admin/membership-products?page=3&active=true");
+    expect(group).toHaveValue("Vegetable basket");
+    expect(units).toHaveValue("9");
+    expect(api).not.toHaveBeenCalled();
+    fireEvent.click(group);
+    expect(await screen.findByRole("option", { name: "Fruit basket" })).toBeVisible();
+  });
+
   it("blocks saving a package whose existing quota group is inactive", async () => {
     const inactivePackage = {
       ...packageItem,
@@ -240,7 +429,7 @@ describe("CSA package price options", () => {
     vi.mocked(api).mockResolvedValue(inactivePackage);
     vi.mocked(apiEnvelope).mockResolvedValue({ data: [], meta: { ...meta, total: 0 } });
     providers(<MembershipPackageEditor packageId={packageItem.id} />);
-    await screen.findByLabelText("CSA quota group 1");
+    await screen.findByRole("combobox", { name: "CSA quota group 1" });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Inactive");
     expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(
@@ -254,21 +443,29 @@ describe("CSA package price options", () => {
     await fillBilingualNames();
 
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    const duration = screen.getByLabelText("Months *");
+    fireEvent.change(duration, { target: { value: "1x2" } });
+    expect(duration).toHaveValue("6");
     const monthly = screen.getByLabelText("Monthly price *");
     expect(monthly).toHaveAttribute("maxLength", "19");
     expect(screen.queryByLabelText("Sort order")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Unused quantity" })).not.toBeInTheDocument();
     fireEvent.focus(monthly);
     fireEvent.change(monthly, { target: { value: "750000" } });
     expect(monthly).toHaveValue("750000");
+    fireEvent.change(monthly, { target: { value: "-850000" } });
+    expect(monthly).toHaveValue("750000");
+    expect(monthly).not.toBeInvalid();
     fireEvent.blur(monthly);
-    expect(monthly).toHaveValue("₫750,000");
+    expect(monthly).toHaveValue("750.000");
     expect(screen.getByText("₫4,500,000")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("CSA quota group 1"), { target: { value: product.id } });
+    selectOption(screen.getByRole("combobox", { name: "CSA quota group 1" }), product.id);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(api).toHaveBeenCalled());
     const call = vi.mocked(api).mock.calls.find(([path]) => path === "admin/membership-packages");
     const body = JSON.parse(String(call?.[1]?.body));
+    expect(body).not.toHaveProperty("quota_policy");
     expect(body.price_options).toEqual([
       {
         duration_months: 6,
@@ -345,7 +542,7 @@ describe("CSA package price options", () => {
     providers(<MembershipPackageEditor />);
     await fillBilingualNames();
     fireEvent.change(screen.getByLabelText("Monthly price *"), { target: { value: "750000" } });
-    fireEvent.change(screen.getByLabelText("CSA quota group 1"), { target: { value: product.id } });
+    selectOption(screen.getByRole("combobox", { name: "CSA quota group 1" }), product.id);
     fireEvent.click(screen.getByRole("button", { name: "+ Add price option" }));
     const durations = screen.getAllByLabelText("Months *");
     const prices = screen.getAllByLabelText("Monthly price *");
@@ -372,7 +569,7 @@ describe("CSA package price options", () => {
     fireEvent.change(screen.getByLabelText("Monthly price *"), {
       target: { value: "5000000000000000000" },
     });
-    fireEvent.change(screen.getByLabelText("CSA quota group 1"), { target: { value: product.id } });
+    selectOption(screen.getByRole("combobox", { name: "CSA quota group 1" }), product.id);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("total price exceeds");
     expect(api).not.toHaveBeenCalled();
@@ -437,6 +634,37 @@ describe("CSA package price options", () => {
     });
   });
 
+  it.each([
+    {
+      List: MembershipProductList,
+      record: product,
+      resource: "products",
+      create: "Create quota group",
+    },
+    {
+      List: MembershipPackageList,
+      record: packageItem,
+      resource: "packages",
+      create: "Create package",
+    },
+  ])(
+    "adds the Foundation create, filter and refresh actions to CSA $resource",
+    async ({ List, record, resource, create }) => {
+      vi.mocked(apiEnvelope).mockResolvedValue({ data: [record], meta });
+      providers(<List />);
+
+      const name = await screen.findByRole("link", { name: record.name });
+      expect(name).toHaveAttribute("href", `/membership-catalog/${resource}/${record.id}`);
+      expect(screen.getByRole("link", { name: create })).toHaveAttribute(
+        "href",
+        `/membership-catalog/${resource}/new`,
+      );
+      expect(screen.getByRole("button", { name: "Filter" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+      await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(2));
+    },
+  );
+
   it("shows active and historical prices in list/detail", async () => {
     vi.mocked(apiEnvelope).mockResolvedValue({ data: [packageItem], meta });
     const list = providers(<MembershipPackageList />);
@@ -445,8 +673,15 @@ describe("CSA package price options", () => {
     list.unmount();
     vi.mocked(api).mockResolvedValue(packageItem);
     providers(<MembershipPackageDetail packageId={packageItem.id} />);
-    expect(await screen.findByRole("heading", { name: "Inactive history" })).toBeInTheDocument();
-    expect(screen.getByText("₫4,614,000")).toBeInTheDocument();
+    const active = await screen.findByRole("table", { name: "Active options" });
+    const history = screen.getByRole("table", { name: "Inactive history" });
+    expect(within(active).getByText("₫4,500,000")).toBeVisible();
+    expect(within(history).getByText("₫4,614,000")).toBeVisible();
+    for (const table of [active, history]) {
+      const card = table.closest(".mantine-Paper-root");
+      expect(card).not.toBeNull();
+      expect(card?.parentElement?.closest(".mantine-Paper-root")).toBeNull();
+    }
   });
 
   it("keeps package detail limited to price options without payment-plan requests", async () => {
@@ -643,6 +878,8 @@ describe("Membership detail snapshots and usage regressions", () => {
       available_locales: ["vi", "en"],
     };
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active",
@@ -703,6 +940,8 @@ describe("Membership detail snapshots and usage regressions", () => {
       remaining_amount: "3500000",
     };
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "revoked",
@@ -759,6 +998,7 @@ describe("Membership detail snapshots and usage regressions", () => {
     });
     expect(apiFile).toHaveBeenCalledWith(
       `admin/memberships/${membership.id}/contract/pdf?locale=vi&version_id=${oldVersion.id}`,
+      { signal: expect.any(AbortSignal) },
     );
     expect(downloads).toEqual(["CSA-CODE.v1.vi.pdf"]);
     expect(click).toHaveBeenCalledTimes(1);
@@ -771,6 +1011,7 @@ describe("Membership detail snapshots and usage regressions", () => {
     });
     expect(apiFile).toHaveBeenCalledWith(
       `admin/memberships/${membership.id}/contract/pdf?locale=en&version_id=${currentVersion.id}`,
+      { signal: expect.any(AbortSignal) },
     );
     expect(createObjectURL).toHaveBeenCalledTimes(2);
     expect(screen.getByText(contract.reference_code)).toBeVisible();
@@ -778,6 +1019,8 @@ describe("Membership detail snapshots and usage regressions", () => {
 
   it("loads and renders the current contract with only its available PDF locales", async () => {
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active" as const,
@@ -820,6 +1063,7 @@ describe("Membership detail snapshots and usage regressions", () => {
     });
     expect(apiFile).toHaveBeenCalledWith(
       `admin/memberships/${membership.id}/contract/pdf?locale=vi`,
+      { signal: expect.any(AbortSignal) },
     );
     expect(click).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).not.toHaveBeenCalled();
@@ -833,6 +1077,7 @@ describe("Membership detail snapshots and usage regressions", () => {
     });
     expect(apiFile).toHaveBeenCalledWith(
       `admin/memberships/${membership.id}/contract/pdf?locale=en`,
+      { signal: expect.any(AbortSignal) },
     );
     expect(click).toHaveBeenCalledTimes(2);
     expect(createObjectURL).toHaveBeenCalledTimes(2);
@@ -870,6 +1115,8 @@ describe("Membership detail snapshots and usage regressions", () => {
 
   it("shows a localized error when the current contract PDF is unavailable", async () => {
     const contract = {
+      membership_id: membership.id,
+      user_id: membership.user_id,
       id: "77777777-7777-4777-8777-777777777777",
       reference_code: "CSA-202609-8F3K2M",
       status: "active" as const,
@@ -898,7 +1145,7 @@ describe("Membership detail snapshots and usage regressions", () => {
     expect(await screen.findByText("FB-2026-0001")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "CSA customers" })).toHaveAttribute(
       "href",
-      `/csa-customers/${membership.customer_id}`,
+      `/csa-customers/${membership.user_id}`,
     );
     expect(screen.queryByRole("heading", { name: "Customer" })).toBeNull();
     expect(screen.queryByText(user.name)).toBeNull();
@@ -929,7 +1176,7 @@ describe("Membership detail snapshots and usage regressions", () => {
       expect(within(table).getByRole("columnheader", { name: heading })).toBeVisible();
     }
     expect(within(table).queryByRole("columnheader", { name: "Trạng thái" })).toBeNull();
-    expect(table.querySelector(".membership-status")).toBeNull();
+    expect(table.querySelector(".mantine-Badge-root")).toBeNull();
     expect(screen.getByText("Đang hoạt động")).toBeVisible();
     expect(
       within(within(table).getByRole("row", { name: /Kỳ 1/ }))
@@ -983,83 +1230,6 @@ describe("Membership detail snapshots and usage regressions", () => {
         .map((cell) => cell.textContent)
         .slice(-3),
     ).toEqual(["10", "0.25", "9.75"]);
-  });
-
-  it.each(["0.1", "1.25", "2.5", "0", "-0.25", "0.001", "Infinity", "NaN"])(
-    "rejects invalid manual point usage %s",
-    async (units) => {
-      vi.mocked(api).mockResolvedValue(membership);
-      vi.mocked(apiEnvelope).mockResolvedValue({ data: [], meta: { ...meta, total: 0 } });
-      providers(<MembershipDetail membershipId={membership.id} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Record received products" }));
-      const dialog = screen.getByRole("dialog", { name: "Record received products" });
-      fireEvent.change(within(dialog).getByLabelText("Units 1"), { target: { value: units } });
-      fireEvent.click(within(dialog).getByRole("button", { name: "Record received products" }));
-      expect(within(dialog).getByRole("alert")).toBeVisible();
-      if (units === "0.001") {
-        expect(within(dialog).getByRole("alert")).toHaveTextContent("0.25, 0.5, 0.75");
-      }
-      expect(vi.mocked(api).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
-    },
-  );
-
-  it("keeps usage idempotent and undo retry-safe", async () => {
-    const usage: MembershipUsage = {
-      id: "ac7d02ac-d36c-4558-b839-9124620dde44",
-      membership_id: membership.id,
-      status: "applied",
-      note: "Basket",
-      created_at: "2026-08-04T03:00:00Z",
-      reversed_at: null,
-      lines: [{ product_id: product.id, product_name: product.name, units: 0.25 }],
-    };
-    let usageCreated = false;
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/memberships/${membership.id}?locale=en`) return membership;
-      if (path === "admin/membership-usage?locale=en" && init?.method === "POST") {
-        usageCreated = true;
-        return usage;
-      }
-      if (path.endsWith("/undo?locale=en")) return { ...usage, status: "reversed" };
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    vi.mocked(apiEnvelope).mockImplementation(async () => ({
-      data: usageCreated ? [usage] : [],
-      meta: { ...meta, total: usageCreated ? 1 : 0 },
-    }));
-    providers(<MembershipDetail membershipId={membership.id} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Record received products" }));
-    const dialog = screen.getByRole("dialog", { name: "Record received products" });
-    fireEvent.change(within(dialog).getByLabelText("Units 1"), { target: { value: ".25" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Record received products" }));
-    await waitFor(() =>
-      expect(
-        vi.mocked(api).mock.calls.filter(([path]) => path === "admin/membership-usage?locale=en"),
-      ).toHaveLength(1),
-    );
-    const usageBody = JSON.parse(
-      String(
-        vi.mocked(api).mock.calls.find(([path]) => path === "admin/membership-usage?locale=en")?.[1]
-          ?.body,
-      ),
-    );
-    expect(usageBody.idempotency_key).toMatch(/[0-9a-f-]{36}/);
-    expect(usageBody.lines).toEqual([{ product_id: product.id, units: 0.25 }]);
-    fireEvent.click(await screen.findByRole("button", { name: "Undo product collection" }));
-    const undoDialog = screen.getByRole("dialog", { name: "Confirm product collection undo" });
-    fireEvent.change(within(undoDialog).getByLabelText("Reason *"), {
-      target: { value: "Entered twice" },
-    });
-    fireEvent.click(within(undoDialog).getByRole("button", { name: "Confirm undo" }));
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith(
-        `admin/membership-usage/${usage.id}/undo?locale=en`,
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({ reason: "Entered twice" }),
-        }),
-      ),
-    );
   });
 
   it.each([
@@ -1130,7 +1300,7 @@ describe("Membership detail snapshots and usage regressions", () => {
           .getByText(warning)
           .closest("p"),
       ).toHaveClass("membership-snapshot-warning");
-      expect(screen.getAllByText(status, { selector: ".membership-status" })).toHaveLength(1);
+      expect(screen.getAllByText(status, { selector: ".mantine-Badge-label" })).toHaveLength(1);
       expect(
         screen.queryByRole("button", {
           name: locale === "vi" ? "Hoàn tác lần nhận hàng" : "Undo product collection",
@@ -1157,43 +1327,6 @@ describe("Membership detail snapshots and usage regressions", () => {
     });
     expect(within(audit).getByText("Revoked at —")).toBeVisible();
     expect(within(audit).getByText("by unknown actor")).toBeVisible();
-  });
-
-  it("keeps a stale undo dialog open when the backend rejects it after revoke", async () => {
-    const usage: MembershipUsage = {
-      id: "ac7d02ac-d36c-4558-b839-9124620dde44",
-      membership_id: membership.id,
-      status: "applied",
-      note: "Open delivery",
-      created_at: "2026-08-04T03:00:00Z",
-      reversed_at: null,
-      lines: [{ product_id: product.id, product_name: product.name, units: 1 }],
-    };
-    vi.mocked(api).mockImplementation(async (path, init) => {
-      if (path === `admin/memberships/${membership.id}?locale=en`) return membership;
-      if (path === `admin/membership-usage/${usage.id}/undo?locale=en` && init?.method === "POST") {
-        throw Object.assign(new Error("usage_undo_conflict"), { status: 409 });
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    vi.mocked(apiEnvelope).mockResolvedValue({ data: [usage], meta });
-    providers(<MembershipDetail membershipId={membership.id} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Undo product collection" }));
-    const dialog = screen.getByRole("dialog", { name: "Confirm product collection undo" });
-    fireEvent.change(within(dialog).getByLabelText("Reason *"), {
-      target: { value: "Stale open dialog" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm undo" }));
-
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "The request failed. Please try again.",
-    );
-    expect(api).toHaveBeenCalledWith(
-      `admin/membership-usage/${usage.id}/undo?locale=en`,
-      expect.objectContaining({ method: "POST" }),
-    );
-    expect(screen.getByRole("dialog", { name: "Confirm product collection undo" })).toBeVisible();
   });
 
   it.each(["active", "scheduled"] as const)("shows revoke for a %s Membership", async (status) => {
@@ -1243,10 +1376,10 @@ describe("Membership detail snapshots and usage regressions", () => {
     fireEvent.click(trigger);
     expect(screen.getByLabelText("Revoke reason")).toHaveFocus();
 
-    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText("Revoke reason"), { key: "Escape" });
 
     expect(screen.queryByRole("dialog", { name: "Confirm CSA package revocation" })).toBeNull();
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("requires a reason, submits revoke once, and reloads the revoked detail", async () => {
@@ -1298,14 +1431,18 @@ describe("Membership detail snapshots and usage regressions", () => {
           ([path]) => path === `admin/memberships/${membership.id}/revoke?locale=en`,
         ),
     ).toHaveLength(1);
-    expect(api).toHaveBeenCalledWith(`admin/memberships/${membership.id}/revoke?locale=en`, {
-      method: "POST",
-      body: JSON.stringify({ reason: "Assigned by mistake" }),
-    });
+    expect(api).toHaveBeenCalledWith(
+      `admin/memberships/${membership.id}/revoke?locale=en`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reason: "Assigned by mistake" }),
+      },
+      { shouldRedirectToLogin: expect.any(Function) },
+    );
 
     await act(async () => resolveRevoke(revoked));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("Revoked", { selector: ".membership-status" })).toBeVisible();
+    expect(screen.getByText("Revoked", { selector: ".mantine-Badge-label" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Revoke CSA package" })).toBeNull();
     expect(screen.getByRole("heading", { name: packageItem.name })).toHaveFocus();
     expect(
@@ -1367,13 +1504,13 @@ describe("Membership detail snapshots and usage regressions", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke CSA package" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("Revoked", { selector: ".membership-status" })).toBeVisible();
+    expect(screen.getByText("Revoked", { selector: ".mantine-Badge-label" })).toBeVisible();
     expect(screen.getByText("Assigned by mistake")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Revoke CSA package" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Record received products" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Undo product collection" })).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The backend encountered an error. Check the Django terminal.",
+      "The service is currently unavailable. Try again later.",
     );
     expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
     expect(revokeRequests).toBe(1);
@@ -1406,4 +1543,44 @@ describe("Membership detail snapshots and usage regressions", () => {
     );
     expect(screen.getByRole("dialog", { name: "Confirm CSA package revocation" })).toBeVisible();
   });
+});
+
+it("shows read-only history for both orders and old manual collections", async () => {
+  vi.mocked(api).mockResolvedValue(membership);
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [
+      {
+        id: "usage-order",
+        membership_id: membership.id,
+        order_id: "csa-order",
+        status: "applied",
+        note: "CSA selection",
+        created_at: "2026-08-04T03:00:00Z",
+        reversed_at: null,
+        lines: [],
+      },
+      {
+        id: "legacy-usage",
+        membership_id: membership.id,
+        order_id: null,
+        status: "applied",
+        note: "Historical manual collection",
+        created_at: "2026-08-03T03:00:00Z",
+        reversed_at: null,
+        lines: [],
+      },
+    ],
+    meta: { ...meta, total: 2 },
+  });
+  providers(<MembershipDetail membershipId={membership.id} />);
+  expect(await screen.findByRole("link", { name: "View order" })).toHaveAttribute(
+    "href",
+    "/store-orders/csa-order",
+  );
+  expect(screen.getByText(/Historical manual collection/)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Record received products" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry saved quota usage" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Undo product collection" })).not.toBeInTheDocument();
 });

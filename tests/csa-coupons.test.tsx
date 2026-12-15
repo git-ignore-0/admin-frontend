@@ -1,84 +1,40 @@
+import { selectOption } from "@/tests/select-option";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
+import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { CSACouponEditor } from "@/components/csa-coupon-editor";
 import { CSACouponList } from "@/components/csa-coupon-list";
 import { api, apiEnvelope } from "@/lib/client-api";
-import {
-  couponDateInput,
-  couponDateTimeInput,
-  couponDateTimeToApi,
-  couponTimeInput,
-  type AdminCoupon,
-  type CouponOptions,
-} from "@/lib/csa-coupons";
+import { couponDateTimeInput, couponDateTimeToApi, type AdminCoupon } from "@/lib/csa-coupons";
 
 const navigation = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: navigation.replace, push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => "/csa-coupons",
-}));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  function navigate(href: string) {
+    window.history.pushState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+  return {
+    useRouter: () => ({ replace: navigation.replace, push: navigate, refresh: vi.fn() }),
+    usePathname: () => "/csa-coupons",
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(
+          (listener) => {
+            window.addEventListener("popstate", listener);
+            return () => window.removeEventListener("popstate", listener);
+          },
+          () => window.location.search,
+        ),
+      ),
+  };
+});
 
-const options: CouponOptions = [
-  {
-    id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
-    name: "Vegetable CSA",
-    price_options: [
-      {
-        id: "d0c0313a-85df-4c29-930a-f19a05f3d8c4",
-        duration_months: 1,
-        payment_plans: [
-          {
-            id: "e0c0313a-85df-4c29-930a-f19a05f3d8c4",
-            name: "One month full",
-            payment_type: "full",
-            installment_count: 1,
-          },
-        ],
-      },
-      {
-        id: "a0c0313a-85df-4c29-930a-f19a05f3d8c4",
-        duration_months: 6,
-        payment_plans: [
-          {
-            id: "b0c0313a-85df-4c29-930a-f19a05f3d8c4",
-            name: "Pay in full",
-            payment_type: "full",
-            installment_count: 1,
-          },
-          {
-            id: "c0c0313a-85df-4c29-930a-f19a05f3d8c4",
-            name: "Pay twice",
-            payment_type: "installment",
-            installment_count: 2,
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: "f4803641-2dce-4cac-8fc4-91e55f03e95f",
-    name: "Fruit CSA",
-    price_options: [
-      {
-        id: "f0c0313a-85df-4c29-930a-f19a05f3d8c4",
-        duration_months: 3,
-        payment_plans: [
-          {
-            id: "f1c0313a-85df-4c29-930a-f19a05f3d8c4",
-            name: "Pay three times",
-            payment_type: "installment",
-            installment_count: 3,
-          },
-        ],
-      },
-    ],
-  },
-];
+const packageId = "24803641-2dce-4cac-8fc4-91e55f03e95f";
+const priceOptionId = "a0c0313a-85df-4c29-930a-f19a05f3d8c4";
 
 const coupon: AdminCoupon = {
   id: "34803641-2dce-4cac-8fc4-91e55f03e95f",
@@ -92,16 +48,14 @@ const coupon: AdminCoupon = {
   expires_at: "2026-10-01T00:00:00+07:00",
   is_active: true,
   status: "active",
-  package_ids: [options[0].id],
-  price_option_ids: [options[0].price_options[1].id],
+  package_ids: [packageId],
+  price_option_ids: [priceOptionId],
   payment_types: ["installment"],
   installment_counts: [2],
   minimum_amount: null,
   scope: {
-    packages: [{ id: options[0].id, name: options[0].name }],
-    price_options: [
-      { id: options[0].price_options[1].id, package_id: options[0].id, duration_months: 6 },
-    ],
+    packages: [{ id: packageId, name: "Vegetable CSA" }],
+    price_options: [{ id: priceOptionId, package_id: packageId, duration_months: 6 }],
     payment_types: ["installment"],
     installment_counts: [2],
   },
@@ -112,7 +66,9 @@ const coupon: AdminCoupon = {
 function showEditor(id?: string) {
   render(
     <AdminI18nProvider initialLocale="en">
-      <CSACouponEditor couponId={id} />
+      <AdminQueryProvider>
+        <CSACouponEditor couponId={id} />
+      </AdminQueryProvider>
     </AdminI18nProvider>,
   );
 }
@@ -121,15 +77,27 @@ function mockEditorApi(item: AdminCoupon = coupon) {
   vi.mocked(api).mockResolvedValue(item);
 }
 
+it("never displays a voucher returned for a different ID", async () => {
+  mockEditorApi();
+  showEditor(packageId);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByDisplayValue(coupon.code)).not.toBeInTheDocument();
+});
+
 function chooseCouponDateTime(label: string, value: string) {
-  const input = screen.getByLabelText(label);
-  expect(input).toHaveAttribute("type", "datetime-local");
-  fireEvent.change(input, { target: { value } });
+  const [date, time] = value.split("T");
+  fireEvent.change(screen.getByLabelText(label), {
+    target: { value: date.split("-").reverse().join("/") },
+  });
+  fireEvent.change(screen.getByLabelText(label === "Starts on *" ? "Start time" : "End time"), {
+    target: { value: time },
+  });
 }
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/csa-coupons");
 });
 
 describe("CSA coupon administration", () => {
@@ -143,53 +111,94 @@ describe("CSA coupon administration", () => {
         <CSACouponList />
       </AdminI18nProvider>,
     );
+    const announcement = screen.getByRole("status");
+    const loadingList = announcement.closest("[data-list-paper]")!;
+    const loadingScroll = loadingList.querySelector<HTMLElement>(
+      '[role="region"][aria-hidden="true"]',
+    );
+    const loadingWidth = loadingScroll?.style.getPropertyValue("--table-min-width");
+    expect(loadingWidth).toBe("calc(52.5rem * var(--mantine-scale))");
+    expect(loadingScroll?.querySelectorAll("th")).toHaveLength(6);
+    expect(loadingScroll?.querySelector("a, button, input, [tabindex]")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Vouchers" })).toBeNull();
     expect(await screen.findByText(coupon.code)).toBeVisible();
+    const table = screen.getByRole("table", { name: "Vouchers" });
+    const scroll = screen.getByRole("region", { name: "Vouchers" });
+    expect(scroll).toHaveAttribute("tabindex", "0");
+    expect(scroll).toContainElement(table);
+    expect(scroll.style.getPropertyValue("--table-min-width")).toBe(loadingWidth);
+    expect(scroll.closest("[data-list-paper]")).toBe(loadingList);
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(6);
+    const footer = scroll.closest("[data-list-paper]")?.querySelector("footer") ?? null;
+    expect(footer).toHaveTextContent("1 result");
+    expect(scroll).not.toContainElement(footer);
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(screen.getByRole("combobox", { name: "Filter status" })).toHaveClass(
+      "mantine-Input-input",
+    );
+    expect(screen.getByRole("link", { name: coupon.code })).toHaveAttribute(
+      "href",
+      `/csa-coupons/${coupon.id}`,
+    );
+    expect(screen.getByRole("link", { name: "Create coupon" })).toHaveAttribute(
+      "href",
+      "/csa-coupons/new",
+    );
     expect(screen.getByText("01/09/2026 – 30/09/2026")).toBeVisible();
-    fireEvent.change(screen.getByLabelText("Filter status"), { target: { value: "inactive" } });
+    selectOption(screen.getByRole("combobox", { name: "Filter status" }), "inactive");
+    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() =>
       expect(vi.mocked(apiEnvelope).mock.lastCall?.[0]).toContain("status=inactive"),
     );
-    const css = readFileSync(resolve(process.cwd(), "app/globals.css"), "utf8");
-    expect(css).toContain(".csa-coupon-editor");
-    expect(css).toMatch(/\.csa-coupon-offer-rows\s*\{[^}]*display:\s*grid;[^}]*gap:\s*14px;/u);
-    expect(css).toMatch(
-      /\.csa-coupon-form-row\s*\{[^}]*grid-template-columns:\s*minmax\(220px, 260px\) minmax\(0, 1fr\);/u,
-    );
-    expect(css).not.toContain(".csa-coupon-section");
-    expect(css).not.toContain(".csa-coupon-offer-fields");
-    expect(css).not.toContain(".csa-coupon-preview");
-    expect(css).not.toContain(".csa-coupon-summary");
-    expect(css).not.toContain(".csa-coupon-specific-scope");
-    expect(css).toContain('.csa-coupon-date-grid .input[type="datetime-local"]');
-    expect(css).toMatch(/@media \(max-width: 680px\)[\s\S]*?\.csa-coupon-date-grid/u);
+    const refresh = screen.getByRole("button", { name: "Refresh list" });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    fireEvent.click(refresh);
+    await waitFor(() => expect(apiEnvelope).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(apiEnvelope).mock.lastCall?.[0]).toContain("status=inactive");
   });
 
-  it("renders a flat field form with a discount dropdown and no preview", async () => {
+  it("renders the basic create form without conditions or preview", async () => {
     mockEditorApi();
     showEditor();
-    expect(await screen.findByRole("heading", { name: "Create CSA discount code" })).toBeVisible();
-    expect(document.querySelectorAll(".csa-coupon-form-row")).toHaveLength(6);
-    expect(document.querySelector("section.csa-coupon-section")).toBeNull();
+    expect(
+      await screen.findByRole("heading", { name: "Create discount code" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Codes are saved in uppercase.")).toBeNull();
     expect(
       screen.queryByText("Changing the discount type clears this value to avoid mixing units."),
     ).toBeNull();
     expect(screen.queryByText("Coupons can be used once by default.")).toBeNull();
     const type = screen.getByRole("combobox", { name: "Discount type *" });
-    expect(type).toHaveValue("percent");
+    expect(type).toHaveValue("Percent discount");
     expect(screen.getByLabelText("Maximum discount")).toBeVisible();
     expect(screen.getByLabelText("Maximum uses *")).toHaveValue("1");
-    expect(screen.getByLabelText("Starts on *")).toHaveAttribute("type", "datetime-local");
-    expect(screen.getByLabelText("Ends on *")).toHaveAttribute("type", "datetime-local");
-    expect(document.querySelectorAll('input[type="datetime-local"]')).toHaveLength(2);
-    expect(document.querySelector('input[type="time"]')).toBeNull();
+    expect(screen.getByLabelText("Starts on *")).toHaveClass("mantine-Input-input");
+    expect(screen.getByLabelText("Ends on *")).toHaveClass("mantine-Input-input");
+    expect(screen.getByRole("button", { name: "Save coupon" })).toHaveClass("mantine-Button-root");
+    expect(screen.getByRole("button", { name: "Choose start date" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Choose end date" })).toBeEnabled();
+    expect(screen.getByLabelText("Start time")).toHaveAttribute("type", "time");
+    expect(screen.getByLabelText("End time")).toHaveAttribute("type", "time");
     expect(screen.getByRole("button", { name: "Save coupon" })).toBeDisabled();
     expect(screen.queryByRole("heading", { name: "Applies to" })).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByLabelText("Choose CSA packages *")).toBeNull();
     expect(screen.queryByText("Price preview")).toBeNull();
-    expect(document.querySelectorAll("form.csa-coupon-form")).toHaveLength(1);
-    expect(api).not.toHaveBeenCalledWith("admin/csa-coupons/options");
+    expect(document.querySelectorAll("form")).toHaveLength(1);
+    expect(screen.queryByText("CSA conditions")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Voucher preview" })).toBeNull();
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("explains invalid calendar dates and clears the error when corrected", async () => {
+    mockEditorApi();
+    showEditor();
+    const date = await screen.findByLabelText("Starts on *");
+    fireEvent.change(date, { target: { value: "31/02/2026" } });
+    expect(screen.getByText("Choose a valid date and time.")).toBeVisible();
+    fireEvent.change(date, { target: { value: "28/02/2026" } });
+    expect(screen.queryByText("Choose a valid date and time.")).toBeNull();
   });
 
   it("enables saving only for a complete valid date-time range", async () => {
@@ -199,7 +208,7 @@ describe("CSA coupon administration", () => {
     fireEvent.change(screen.getByLabelText("Coupon code *"), { target: { value: "AUTUMN" } });
     fireEvent.change(screen.getByLabelText("Discount value *"), { target: { value: "10" } });
     chooseCouponDateTime("Starts on *", "2026-09-30T10:00");
-    expect(screen.getByLabelText("Ends on *")).toHaveAttribute("min", "2026-09-30T10:00");
+    expect(screen.getByRole("button", { name: "Save coupon" })).toBeDisabled();
     chooseCouponDateTime("Ends on *", "2026-09-29T23:59");
     expect(screen.getByText("The end date cannot be before the start date.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Save coupon" })).toBeDisabled();
@@ -227,8 +236,8 @@ describe("CSA coupon administration", () => {
     chooseCouponDateTime("Starts on *", "2026-09-01T00:00");
     chooseCouponDateTime("Ends on *", "2026-09-30T23:59");
     fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
-    await waitFor(() => expect(api).toHaveBeenCalledWith("admin/csa-coupons", expect.anything()));
-    const createCall = vi.mocked(api).mock.calls.find(([path]) => path === "admin/csa-coupons");
+    await waitFor(() => expect(api).toHaveBeenCalledWith("admin/vouchers", expect.anything()));
+    const createCall = vi.mocked(api).mock.calls.find(([path]) => path === "admin/vouchers");
     expect(JSON.parse(String(createCall?.[1]?.body)).maximum_discount_amount).toBe("250000");
   });
 
@@ -236,16 +245,19 @@ describe("CSA coupon administration", () => {
     mockEditorApi();
     showEditor();
     const type = await screen.findByRole("combobox", { name: "Discount type *" });
-    const value = screen.getByLabelText("Discount value *");
     const limit = screen.getByLabelText("Maximum uses *");
     const minimum = screen.getByLabelText("Minimum order amount");
-    fireEvent.change(value, { target: { value: "12.5" } });
-    expect(value).toHaveValue("12.5");
+    const percent = screen.getByLabelText("Discount value *");
+    fireEvent.change(percent, { target: { value: "12.5" } });
+    expect(percent).toHaveValue("12.5");
+    expect(fireEvent.paste(percent, { clipboardData: { getData: () => "12\n3" } })).toBe(false);
+    expect(percent).toHaveValue("12.5");
     const cap = screen.getByLabelText("Maximum discount");
     fireEvent.change(cap, { target: { value: "200000" } });
-    fireEvent.change(type, { target: { value: "fixed" } });
+    selectOption(type, "fixed");
+    const value = screen.getByLabelText<HTMLInputElement>("Discount value *");
     expect(value).toHaveValue("");
-    expect(value.parentElement).toHaveTextContent("₫");
+    expect(value.closest(".mantine-TextInput-root")).toHaveTextContent("₫");
     expect(screen.queryByLabelText("Maximum discount")).toBeNull();
     fireEvent.focus(value);
     fireEvent.change(value, { target: { value: "1000000" } });
@@ -255,15 +267,27 @@ describe("CSA coupon administration", () => {
     fireEvent.change(value, { target: { value: "1000000.5" } });
     expect(value).toHaveValue("1000000");
     fireEvent.blur(value);
-    expect(value).toHaveValue("1,000,000");
+    expect(value).toHaveValue("1.000.000");
     fireEvent.focus(value);
     expect(value).toHaveValue("1000000");
+    value.select();
+    fireEvent.paste(value, { clipboardData: { getData: () => "2.000.000" } });
+    expect(value).toHaveValue("2000000");
     fireEvent.change(limit, { target: { value: "2.5" } });
+    expect(limit).toHaveValue("1");
+    expect(fireEvent.paste(limit, { clipboardData: { getData: () => "1\n2" } })).toBe(false);
     expect(limit).toHaveValue("1");
     fireEvent.change(minimum, { target: { value: "25abc" } });
     expect(minimum).toHaveValue("");
     expect(fireEvent.keyDown(limit, { key: "e" })).toBe(false);
     expect(fireEvent.keyDown(value, { key: "-" })).toBe(false);
+    fireEvent.change(screen.getByLabelText("Coupon code *"), { target: { value: "FIXED-20" } });
+    chooseCouponDateTime("Starts on *", "2026-09-01T00:00");
+    chooseCouponDateTime("Ends on *", "2026-09-30T23:59");
+    fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("admin/vouchers", expect.anything()));
+    const createCall = vi.mocked(api).mock.calls.find(([path]) => path === "admin/vouchers");
+    expect(JSON.parse(String(createCall?.[1]?.body)).discount_value).toBe("2000000");
   });
 
   it("keeps the full percentage input visible, marks values above 100 invalid, and allows editing them", async () => {
@@ -308,21 +332,19 @@ describe("CSA coupon administration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(
-        "admin/csa-coupons",
+        "admin/vouchers",
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    const call = vi.mocked(api).mock.calls.find(([path]) => path === "admin/csa-coupons");
+    const call = vi.mocked(api).mock.calls.find(([path]) => path === "admin/vouchers");
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
       code: "AUTUMN",
       starts_at: "2026-09-30T10:00:00+07:00",
       expires_at: "2026-09-30T11:30:00+07:00",
     });
-    expect(couponDateInput(coupon.expires_at, { end: true })).toBe("30/09/2026");
-    expect(couponTimeInput(coupon.expires_at, { end: true })).toBe("23:59");
-    expect(couponDateTimeInput(coupon.expires_at, { end: true })).toBe("2026-09-30T23:59");
+    expect(couponDateTimeInput(coupon.expires_at)).toBe("2026-10-01T00:00");
     expect(couponDateTimeToApi("2026-09-01T09:30")).toBe("2026-09-01T09:30:00+07:00");
-    expect(vi.mocked(api).mock.calls.some(([path]) => path === "admin/csa-coupons/preview")).toBe(
+    expect(vi.mocked(api).mock.calls.some(([path]) => path === "admin/vouchers/preview")).toBe(
       false,
     );
   });
@@ -337,21 +359,21 @@ describe("CSA coupon administration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(
-        `admin/csa-coupons/${coupon.id}`,
+        `admin/vouchers/${coupon.id}`,
         expect.objectContaining({ method: "PATCH" }),
       ),
     );
     const call = vi
       .mocked(api)
       .mock.calls.find(
-        ([path, init]) => path === `admin/csa-coupons/${coupon.id}` && init?.method === "PATCH",
+        ([path, init]) => path === `admin/vouchers/${coupon.id}` && init?.method === "PATCH",
       );
     const body = JSON.parse(String(call?.[1]?.body));
     expect(body.usage_limit).toBe(101);
     for (const key of ["package_ids", "price_option_ids", "payment_types", "installment_counts"])
       expect(body).not.toHaveProperty(key);
     expect(screen.getByDisplayValue(coupon.code)).toBeVisible();
-    expect(api).not.toHaveBeenCalledWith("admin/csa-coupons/options");
+    expect(api).not.toHaveBeenCalledWith("admin/vouchers/options");
   });
 
   it("sends plain integer money values without overriding backend scope defaults", async () => {
@@ -359,7 +381,7 @@ describe("CSA coupon administration", () => {
     showEditor();
     await screen.findByLabelText("Coupon code *");
     fireEvent.change(screen.getByLabelText("Coupon code *"), { target: { value: "  autumn  " } });
-    fireEvent.change(screen.getByLabelText("Discount type *"), { target: { value: "fixed" } });
+    selectOption(screen.getByRole("combobox", { name: "Discount type *" }), "fixed");
     const value = screen.getByLabelText("Discount value *");
     fireEvent.change(value, { target: { value: "1000000" } });
     fireEvent.change(screen.getByLabelText("Minimum order amount"), {
@@ -368,8 +390,8 @@ describe("CSA coupon administration", () => {
     chooseCouponDateTime("Starts on *", "2026-09-01T00:00");
     chooseCouponDateTime("Ends on *", "2026-09-30T23:59");
     fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
-    await waitFor(() => expect(api).toHaveBeenCalledWith("admin/csa-coupons", expect.anything()));
-    const call = vi.mocked(api).mock.calls.find(([path]) => path === "admin/csa-coupons");
+    await waitFor(() => expect(api).toHaveBeenCalledWith("admin/vouchers", expect.anything()));
+    const call = vi.mocked(api).mock.calls.find(([path]) => path === "admin/vouchers");
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
       code: "AUTUMN",
       discount_type: "fixed",
@@ -379,7 +401,7 @@ describe("CSA coupon administration", () => {
     });
     const body = JSON.parse(String(call?.[1]?.body));
     for (const key of ["package_ids", "price_option_ids", "payment_types", "installment_counts"])
-      expect(body).not.toHaveProperty(key);
+      expect(body[key]).toEqual([]);
   });
 
   it("rejects a percentage above 100 before sending a create request", async () => {
@@ -392,37 +414,38 @@ describe("CSA coupon administration", () => {
     chooseCouponDateTime("Ends on *", "2026-09-30T23:59");
     fireEvent.click(screen.getByRole("button", { name: "Save coupon" }));
     expect(screen.getByText("Invalid discount value.")).toBeVisible();
-    expect(api).not.toHaveBeenCalledWith("admin/csa-coupons", expect.anything());
+    expect(api).not.toHaveBeenCalledWith("admin/vouchers", expect.anything());
   });
 
-  it("preserves existing timestamps when saving another field", async () => {
+  it("omits unchanged historical fields when saving usage limit", async () => {
     mockEditorApi();
     showEditor(coupon.id);
-    await screen.findByLabelText("Coupon code *");
+    await screen.findByDisplayValue(coupon.code);
     fireEvent.change(screen.getByLabelText("Maximum uses *"), { target: { value: "101" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(
-        `admin/csa-coupons/${coupon.id}`,
+        `admin/vouchers/${coupon.id}`,
         expect.objectContaining({ method: "PATCH" }),
       ),
     );
     const call = vi
       .mocked(api)
       .mock.calls.find(
-        ([path, init]) => path === `admin/csa-coupons/${coupon.id}` && init?.method === "PATCH",
+        ([path, init]) => path === `admin/vouchers/${coupon.id}` && init?.method === "PATCH",
       );
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-      starts_at: coupon.starts_at,
-      expires_at: coupon.expires_at,
+      usage_limit: 101,
     });
   });
 
   it("keeps used coupon history read only, updates only usage limit, and deactivates through a dialog", async () => {
     mockEditorApi({ ...coupon, used_count: 2 });
     showEditor(coupon.id);
-    const code = await screen.findByLabelText("Coupon code *");
-    expect(code).toHaveAttribute("readonly");
+    expect(await screen.findByDisplayValue(coupon.code)).toBeVisible();
+    expect(screen.getByLabelText("Ends on *")).toHaveValue("01/10/2026");
+    expect(screen.getByLabelText("End time")).toHaveValue("00:00");
+    expect(screen.getByText("Uses so far: 2")).toBeVisible();
     expect(screen.getByLabelText("Discount value *")).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Maximum uses *"), { target: { value: "1" } });
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
@@ -433,16 +456,18 @@ describe("CSA coupon administration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(
-        `admin/csa-coupons/${coupon.id}`,
+        `admin/vouchers/${coupon.id}`,
         expect.objectContaining({ method: "PATCH", body: JSON.stringify({ usage_limit: 3 }) }),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
-    const dialog = screen.getByRole("dialog");
+    const deactivateButton = screen.getByRole("button", { name: "Deactivate" });
+    await waitFor(() => expect(deactivateButton).toBeEnabled());
+    fireEvent.click(deactivateButton);
+    const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Deactivate" }));
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(
-        `admin/csa-coupons/${coupon.id}/deactivate`,
+        `admin/vouchers/${coupon.id}/deactivate`,
         expect.objectContaining({ method: "POST" }),
       ),
     );
@@ -451,8 +476,8 @@ describe("CSA coupon administration", () => {
   it("localizes conflicts and retries reload without a duplicate create", async () => {
     let detailCalls = 0;
     vi.mocked(api).mockImplementation(async (path) => {
-      if (path === "admin/csa-coupons") return coupon;
-      if (path === `admin/csa-coupons/${coupon.id}`) {
+      if (path === "admin/vouchers") return coupon;
+      if (path === `admin/vouchers/${coupon.id}`) {
         detailCalls += 1;
         if (detailCalls === 1) throw new Error("network_error");
         return coupon;
@@ -470,8 +495,6 @@ describe("CSA coupon administration", () => {
     expect(screen.getByRole("button", { name: "Save coupon" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Retry reload" }));
     await waitFor(() => expect(detailCalls).toBe(2));
-    expect(vi.mocked(api).mock.calls.filter(([path]) => path === "admin/csa-coupons")).toHaveLength(
-      1,
-    );
+    expect(vi.mocked(api).mock.calls.filter(([path]) => path === "admin/vouchers")).toHaveLength(1);
   });
 });

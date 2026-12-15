@@ -1,68 +1,87 @@
 "use client";
+import { Alert, Button, Group, Input, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
+import { AdminDateTimeInput } from "@/components/admin-date-time-input";
+import { adminDateInputToIso } from "@/lib/admin-date";
+import { isoToAdminDateTime, type AdminDateTimeValue } from "@/lib/admin-date-time";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
+import { useAdminRecordScope } from "@/components/admin-query-provider";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
+import {
+  DataState,
+  FormField,
+  FormInput,
+  FormSelect,
+  Section,
+  Status,
+} from "@/components/nfv-controls";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { api } from "@/lib/client-api";
 import {
-  couponDateTimeInput,
   couponDateTimeToApi,
+  applicationScopes,
   couponErrorMessage,
+  requireAdminCoupon,
   type AdminCoupon,
   type CouponDiscountType,
+  type CouponApplicationScope,
 } from "@/lib/csa-coupons";
 import { PageHeading } from "@/components/page-heading";
-import { parsePositiveInteger } from "@/lib/numeric-input";
+import { RecoveryAlert } from "@/components/recovery-alert";
+import { formatDecimalInput, parsePositiveInteger } from "@/lib/numeric-input";
+import { isProtectedDataError, type ClientApiError } from "@/lib/client-error";
+import { useNumericInputHandlers } from "@/lib/use-numeric-input-handlers";
 
 type Draft = {
+  application_scope: CouponApplicationScope;
   code: string;
   discount_type: CouponDiscountType;
   discount_value: string;
   maximum_discount_amount: string;
   usage_limit: string;
-  starts_at: string;
-  expires_at: string;
+  starts_at: AdminDateTimeValue;
+  expires_at: AdminDateTimeValue;
   minimum_amount: string;
 };
 
+const endOfDay = "23:59";
+
+function expiryForCreate(date: string, time: string) {
+  if (time !== endOfDay) return couponDateTimeToApi(`${date}T${time}`);
+  // The API excludes the expiry instant. Include the entire last minute of the selected day.
+  const next = new Date(date);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return couponDateTimeToApi(`${next.toISOString().split("T")[0]}T00:00`);
+}
+
 const emptyDraft: Draft = {
+  application_scope: "csa",
   code: "",
   discount_type: "percent",
   discount_value: "",
   maximum_discount_amount: "",
   usage_limit: "1",
-  starts_at: "",
-  expires_at: "",
+  starts_at: { date: "", time: "00:00" },
+  expires_at: { date: "", time: endOfDay },
   minimum_amount: "",
 };
 
 function draftFromCoupon(coupon: AdminCoupon): Draft {
   return {
+    application_scope: coupon.application_scope ?? "csa",
     code: coupon.code,
     discount_type: coupon.discount_type,
-    discount_value: coupon.discount_value.replace(/\.0+$/u, ""),
-    maximum_discount_amount: coupon.maximum_discount_amount ?? "",
+    discount_value: formatDecimalInput(coupon.discount_value),
+    maximum_discount_amount: formatDecimalInput(coupon.maximum_discount_amount ?? ""),
+    minimum_amount: formatDecimalInput(coupon.minimum_amount ?? ""),
     usage_limit: String(coupon.usage_limit),
-    starts_at: couponDateTimeInput(coupon.starts_at),
-    expires_at: couponDateTimeInput(coupon.expires_at, { end: true }),
-    minimum_amount: coupon.minimum_amount ?? "",
+    starts_at: isoToAdminDateTime(coupon.starts_at),
+    expires_at: isoToAdminDateTime(coupon.expires_at),
   };
-}
-
-function preventInvalidNumericCharacter(
-  event: KeyboardEvent<HTMLInputElement>,
-  allowDecimal: boolean,
-) {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
-  if (!/^[0-9]$/u.test(event.key) && !(allowDecimal && event.key === ".")) event.preventDefault();
-}
-
-function normalizeMoneyInput(raw: string): string | null {
-  if (/^\d*$/u.test(raw)) return raw;
-  if (/^\d{1,3}(?:[.,]\d{3})+$/u.test(raw)) return raw.replace(/[.,]/gu, "");
-  return null;
 }
 
 function parsePercentHundredths(value: string): bigint | null {
@@ -73,78 +92,101 @@ function parsePercentHundredths(value: string): bigint | null {
   return whole * 100n + fraction;
 }
 
-function restoreRejectedInput(input: HTMLInputElement, value: string) {
-  const start = Math.min(input.selectionStart ?? value.length, value.length);
-  const end = Math.min(input.selectionEnd ?? start, value.length);
-  input.value = value;
-  input.setSelectionRange(start, end);
-}
-
-function formatMoneyInput(value: string, locale: "vi" | "en"): string {
-  if (!/^\d+$/u.test(value)) return value;
-  return new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(BigInt(value));
-}
-
-function timestampForPayload(value: string, previous?: string, end = false) {
-  if (previous && value === couponDateTimeInput(previous, { end })) return previous;
-  return couponDateTimeToApi(value);
-}
-
 export function CSACouponEditor({ couponId }: { couponId?: string }) {
+  return <CouponRecord key={couponId ?? "new"} couponId={couponId} />;
+}
+
+function CouponRecord({ couponId }: { couponId?: string }) {
   const router = useRouter();
-  const { locale, t } = useAdminI18n();
-  const [focusedMoney, setFocusedMoney] = useState<
-    "discount_value" | "minimum_amount" | "maximum_discount_amount" | null
-  >(null);
+  const scope = useAdminRecordScope(couponId ?? "new-voucher");
+  const { t } = useAdminI18n();
   const copy = t.csaCoupons;
   const busyRef = useRef(false);
-  const initialLoadRef = useRef(false);
   const savedId = useRef<string | null>(couponId ?? null);
   const [coupon, setCoupon] = useState<AdminCoupon | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [loading, setLoading] = useState(Boolean(couponId));
   const [loadError, setLoadError] = useState("");
   const [submitError, setSubmitError] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
+  const pendingLimit = useRef<string | undefined>(undefined);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
-
+  const retire = useCallback(
+    (caught: unknown) => {
+      if (!isProtectedDataError(caught) && (caught as ClientApiError | null)?.status !== 404)
+        return false;
+      scope.retire();
+      pendingLimit.current = undefined;
+      setNeedsReload(false);
+      setCoupon(null);
+      setDraft(emptyDraft);
+      setConfirmDeactivate(false);
+      setLoadError(couponErrorMessage(caught, t));
+      setLoading(false);
+      busyRef.current = false;
+      setBusy(false);
+      return true;
+    },
+    [scope, t],
+  );
   const reload = useCallback(async () => {
+    const { signal, current } = scope.beginRead();
     setLoadError("");
     try {
-      const latest = savedId.current
-        ? await api<AdminCoupon>(`admin/csa-coupons/${savedId.current}`)
+      const id = savedId.current;
+      const latest = id
+        ? requireAdminCoupon(await api<AdminCoupon>(`admin/vouchers/${id}`, { signal }), id)
         : null;
+      if (!current()) return;
       if (latest) {
         setCoupon(latest);
-        setDraft(draftFromCoupon(latest));
+        const next = draftFromCoupon(latest);
+        if (pendingLimit.current !== undefined) next.usage_limit = pendingLimit.current;
+        pendingLimit.current = undefined;
+        setDraft(next);
       }
       setNeedsReload(false);
       setSubmitError("");
       if (!couponId && latest) router.replace(`/csa-coupons/${latest.id}`);
     } catch (error) {
-      setLoadError(couponErrorMessage(error, t));
+      if (current() && !retire(error)) setLoadError(couponErrorMessage(error, t));
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [couponId, router, t]);
+  }, [couponId, retire, router, scope, t]);
 
+  const initialLoad = useRef(reload);
   useEffect(() => {
-    if (initialLoadRef.current) return;
-    initialLoadRef.current = true;
-    void reload();
-  }, [reload]);
+    void initialLoad.current();
+  }, []);
 
   function update<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
-    setFieldErrors((current) => ({ ...current, [key]: "" }));
   }
 
-  const used = Boolean(coupon?.used_count);
+  const percentInputHandlers = useNumericInputHandlers({
+    display: draft.discount_value,
+    invalidCharacter: /[^0-9.]/u,
+    isValidValue: (value) => parsePercentHundredths(value) !== null,
+    onValueChange: (value) => update("discount_value", value),
+  });
 
-  function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = {};
+  // The current API exposes no historical-use/editability flag. A zero count
+  // can mean all uses were returned, so existing economics stay read-only.
+  const locked = Boolean(coupon || savedId.current);
+
+  const startDate = adminDateInputToIso(draft.starts_at.date);
+  const endDate = adminDateInputToIso(draft.expires_at.date);
+  const start = startDate && couponDateTimeToApi(`${startDate}T${draft.starts_at.time}`);
+  const end = !locked && endDate ? expiryForCreate(endDate, draft.expires_at.time) : null;
+
+  function getValidationErrors() {
+    const errors: Partial<Record<keyof Draft, string>> = {};
+    if (parsePositiveInteger(draft.usage_limit).error) errors.usage_limit = copy.numberInvalid;
+    else if (coupon && Number(draft.usage_limit) < coupon.used_count)
+      errors.usage_limit = copy.usageLimitBelowUsed;
+    if (locked) return errors;
     if (!/^[A-Z0-9][A-Z0-9_-]{0,63}$/u.test(draft.code.trim().toUpperCase()))
       errors.code = copy.errors.coupon_invalid;
     if (draft.discount_type === "percent") {
@@ -154,521 +196,356 @@ export function CSACouponEditor({ couponId }: { couponId?: string }) {
     } else if (!/^[1-9]\d*$/u.test(draft.discount_value)) {
       errors.discount_value = copy.valueInvalid;
     }
-    if (parsePositiveInteger(draft.usage_limit).error) errors.usage_limit = copy.numberInvalid;
-    else if (used && Number(draft.usage_limit) < (coupon?.used_count ?? 0))
-      errors.usage_limit = copy.usageLimitBelowUsed;
     if (draft.minimum_amount && !/^[1-9]\d*$/u.test(draft.minimum_amount))
       errors.minimum_amount = copy.numberInvalid;
     if (draft.maximum_discount_amount && !/^[1-9]\d*$/u.test(draft.maximum_discount_amount))
       errors.maximum_discount_amount = copy.numberInvalid;
-    if (draft.discount_type !== "percent" && draft.maximum_discount_amount)
-      errors.maximum_discount_amount = copy.valueInvalid;
-    const start = timestampForPayload(draft.starts_at, coupon?.starts_at);
-    const end = timestampForPayload(draft.expires_at, coupon?.expires_at, true);
     if (!start) errors.starts_at = copy.dateInvalid;
     if (!end) errors.expires_at = copy.dateInvalid;
-    const startDate = draft.starts_at.slice(0, 10);
-    const endDate = draft.expires_at.slice(0, 10);
     if (startDate && endDate && endDate < startDate) errors.expires_at = copy.dateOrderInvalid;
     else if (start && end && Date.parse(end) <= Date.parse(start))
       errors.expires_at = copy.dateRangeInvalid;
     return errors;
   }
 
-  const validationErrors = getValidationErrors();
-  const formIsValid = Object.keys(validationErrors).length === 0;
-  const visibleEndError =
-    fieldErrors.expires_at ||
-    (timestampForPayload(draft.starts_at) && timestampForPayload(draft.expires_at)
-      ? validationErrors.expires_at
-      : "");
-  const visibleUsageLimitError =
-    fieldErrors.usage_limit || (used ? validationErrors.usage_limit : "");
+  const fieldErrors = getValidationErrors();
+  const pending = busy || needsReload;
+  const limitChanged = coupon !== null && Number(draft.usage_limit) !== coupon.usage_limit;
+  const canSave =
+    !pending && !loadError && Object.keys(fieldErrors).length === 0 && (!coupon || limitChanged);
 
-  function focusFirstError(errors: Record<string, string>) {
-    const first = Object.keys(errors)[0];
-    const targetId = {
-      code: "coupon-code",
-      discount_value: "coupon-value",
-      usage_limit: "coupon-limit",
-      maximum_discount_amount: "coupon-maximum-discount",
-      starts_at: "coupon-start",
-      expires_at: "coupon-end",
-    }[first];
-    if (targetId) document.getElementById(targetId)?.focus();
-  }
+  // Empty required fields block saving without showing errors on the initial form.
+  const startError =
+    draft.starts_at.date.length === 10 || !draft.starts_at.time ? fieldErrors.starts_at : undefined;
+  const endError =
+    draft.expires_at.date.length === 10 || !draft.expires_at.time
+      ? fieldErrors.expires_at
+      : undefined;
+  const discountError = draft.discount_value ? fieldErrors.discount_value : undefined;
 
   function payload() {
     return {
+      application_scope: draft.application_scope,
       code: draft.code.trim().toUpperCase(),
       discount_type: draft.discount_type,
       discount_value: draft.discount_value,
       usage_limit: Number(draft.usage_limit),
-      starts_at: timestampForPayload(draft.starts_at, coupon?.starts_at),
-      expires_at: timestampForPayload(draft.expires_at, coupon?.expires_at, true),
+      starts_at: start,
+      expires_at: end,
       minimum_amount: draft.minimum_amount || null,
       maximum_discount_amount:
         draft.discount_type === "percent" ? draft.maximum_discount_amount || null : null,
+      ...(draft.application_scope === "store"
+        ? {}
+        : {
+            package_ids: [],
+            price_option_ids: [],
+            payment_types: [],
+            installment_counts: [],
+          }),
     };
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const errors = getValidationErrors();
-    setFieldErrors(errors);
-    if (busyRef.current || Object.keys(errors).length) {
-      focusFirstError(errors);
-      return;
-    }
+    if (canSave) void writeCoupon("save");
+  }
+
+  async function writeCoupon(action: "save" | "activate" | "deactivate") {
+    const current = scope.capture();
+    if (!current() || busyRef.current || needsReload || loadError) return;
+    const id = savedId.current;
+    const changingStatus = action !== "save";
+    if (changingStatus && !coupon) return;
     busyRef.current = true;
     setBusy(true);
     setSubmitError("");
     try {
-      const saved = await api<AdminCoupon>(
-        savedId.current ? `admin/csa-coupons/${savedId.current}` : "admin/csa-coupons",
-        {
-          method: savedId.current ? "PATCH" : "POST",
-          body: JSON.stringify(used ? { usage_limit: Number(draft.usage_limit) } : payload()),
-        },
-      );
-      savedId.current = saved.id;
-      setNeedsReload(true);
-      try {
-        const latest = await api<AdminCoupon>(`admin/csa-coupons/${saved.id}`);
-        setCoupon(latest);
-        setDraft(draftFromCoupon(latest));
-        setNeedsReload(false);
-        if (!couponId) router.replace(`/csa-coupons/${saved.id}`);
-      } catch {
-        setSubmitError(copy.reloadFailed);
-      }
-    } catch (error) {
-      setSubmitError(couponErrorMessage(error, t));
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function deactivate() {
-    if (!coupon || busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      await api<AdminCoupon>(`admin/csa-coupons/${coupon.id}/deactivate`, {
-        method: "POST",
-        body: "{}",
+      const path = id ? `admin/vouchers/${id}` : "admin/vouchers";
+      const saved = await api<AdminCoupon>(changingStatus ? `${path}/${action}` : path, {
+        method: id && !changingStatus ? "PATCH" : "POST",
+        body: JSON.stringify(
+          changingStatus ? {} : id ? { usage_limit: Number(draft.usage_limit) } : payload(),
+        ),
       });
+      if (!current()) return;
+      savedId.current = requireAdminCoupon(saved, id ?? undefined).id;
+      // A status change must not discard an unsaved limit, including on a reload retry.
+      pendingLimit.current = changingStatus && limitChanged ? draft.usage_limit : undefined;
       setConfirmDeactivate(false);
-      setNeedsReload(true);
-      try {
-        const latest = await api<AdminCoupon>(`admin/csa-coupons/${coupon.id}`);
-        setCoupon(latest);
-        setDraft(draftFromCoupon(latest));
-        setNeedsReload(false);
-      } catch {
-        setSubmitError(copy.reloadFailed);
-      }
-    } catch (error) {
-      setSubmitError(couponErrorMessage(error, t));
-      setConfirmDeactivate(false);
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function activate() {
-    if (!coupon || busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      await api<AdminCoupon>(`admin/csa-coupons/${coupon.id}/activate`, {
-        method: "POST",
-        body: "{}",
-      });
       setNeedsReload(true);
       await reload();
     } catch (error) {
-      setSubmitError(couponErrorMessage(error, t));
+      if (current() && !retire(error)) {
+        setSubmitError(couponErrorMessage(error, t));
+        setConfirmDeactivate(false);
+      }
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      if (current()) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
   const headingTitle = couponId ? copy.editTitle : copy.createTitle;
-  const headingDescription = couponId ? copy.editDescription : copy.createDescription;
-  const headingAction = coupon ? (
-    <div className="csa-coupon-heading-meta">
-      <strong className="csa-coupon-code">{coupon.code}</strong>
-      <span className={`badge csa-coupon-status ${coupon.status}`}>
-        {copy.statuses[coupon.status]}
-      </span>
-    </div>
-  ) : null;
-  const header = (
-    <PageHeading
-      action={headingAction}
-      backHref="/csa-coupons"
-      backLabel={copy.back}
-      description={headingDescription}
-      title={headingTitle}
-    />
-  );
+  const header = <PageHeading title={headingTitle} visuallyHiddenTitle />;
 
   if (loading)
     return (
       <>
         {header}
-        <p className="panel" role="status">
-          {copy.loading}
-        </p>
+        <DataState kind="loading" title={copy.loading} />
       </>
     );
-  if (couponId && !coupon && loadError)
+  if (savedId.current && !coupon && loadError && !needsReload)
     return (
       <>
         {header}
-        <div className="error-box" role="alert">
-          <p>{loadError}</p>
-          <button className="button secondary" onClick={() => void reload()} type="button">
-            {copy.retry}
-          </button>
-        </div>
+        <DataState
+          kind="error"
+          title={loadError}
+          action={{ label: copy.retry, onClick: () => void reload() }}
+        />
       </>
     );
 
+  const settingsDisabled = locked || pending;
   return (
-    <>
+    <Stack gap="md" w="100%" miw={0}>
       {header}
-      <div className="csa-coupon-editor">
-        {used && <p className="field-help csa-coupon-read-only">{copy.readOnly}</p>}
-        {needsReload && (
-          <div className="error-box csa-coupon-global-error" role="alert">
-            <p>{copy.reloadFailed}</p>
-            <button className="button secondary" onClick={() => void reload()} type="button">
-              {copy.retry}
-            </button>
-          </div>
-        )}
-        {loadError && !needsReload && (
-          <p className="error-box csa-coupon-global-error" role="alert">
-            {loadError}
-          </p>
-        )}
-        {submitError && !needsReload && (
-          <p className="error-box csa-coupon-global-error" role="alert">
-            {submitError}
-          </p>
-        )}
-
-        <form aria-busy={busy || loading} className="csa-coupon-form" noValidate onSubmit={submit}>
-          <div className="csa-coupon-form-fields">
-            <div className="field csa-coupon-form-row">
-              <label htmlFor="coupon-code">{copy.code} *</label>
-              <div className="csa-coupon-row-control">
-                <input
-                  aria-describedby={fieldErrors.code ? "coupon-code-error" : undefined}
-                  aria-invalid={Boolean(fieldErrors.code)}
-                  className="input"
-                  disabled={busy}
+      {needsReload && loadError && (
+        <RecoveryAlert
+          message={copy.reloadFailed}
+          retryLabel={copy.retry}
+          onRetry={() => void reload()}
+          loading={busy}
+        />
+      )}
+      {loadError && !needsReload && (
+        <Alert color="danger" role="alert">
+          {loadError}
+        </Alert>
+      )}
+      {submitError && !needsReload && (
+        <Alert color="danger" role="alert">
+          {submitError}
+        </Alert>
+      )}
+      <form aria-busy={busy || loading} noValidate onSubmit={submit}>
+        <Stack gap="md">
+          <Section
+            title={copy.information}
+            actions={
+              coupon && (
+                <>
+                  <Status
+                    domain="voucher"
+                    status={coupon.status}
+                    label={copy.statuses[coupon.status]}
+                  />
+                  {coupon.is_active ? (
+                    <Button
+                      color="danger"
+                      variant="light"
+                      disabled={pending}
+                      onClick={() => setConfirmDeactivate(true)}
+                      type="button"
+                    >
+                      {copy.deactivate}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="default"
+                      disabled={pending}
+                      onClick={() => void writeCoupon("activate")}
+                      type="button"
+                    >
+                      {copy.activate}
+                    </Button>
+                  )}
+                </>
+              )
+            }
+          >
+            <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="md">
+              <FormField label={`${copy.code} *`} error={draft.code ? fieldErrors.code : undefined}>
+                <FormInput
                   id="coupon-code"
-                  onChange={(event) => update("code", event.target.value.toUpperCase())}
-                  readOnly={used}
+                  disabled={settingsDisabled}
+                  maxLength={64}
+                  title={draft.code || undefined}
                   type="text"
                   value={draft.code}
+                  onChange={(event) => update("code", event.target.value.toUpperCase())}
                 />
-                {fieldErrors.code && (
-                  <small className="field-error" id="coupon-code-error" role="alert">
-                    {fieldErrors.code}
-                  </small>
-                )}
-              </div>
-            </div>
-
-            <div className="field csa-coupon-form-row">
-              <label htmlFor="coupon-type">{copy.discountType} *</label>
-              <div className="csa-coupon-row-control">
-                <select
-                  className="input"
-                  disabled={used || busy}
-                  id="coupon-type"
-                  onChange={(event) => {
-                    update("discount_type", event.target.value as CouponDiscountType);
-                    update("discount_value", "");
-                    update("maximum_discount_amount", "");
-                    setFocusedMoney(null);
-                  }}
-                  value={draft.discount_type}
-                >
-                  <option value="percent">{copy.types.percent}</option>
-                  <option value="fixed">{copy.types.fixed}</option>
-                </select>
-              </div>
-            </div>
-            <div className="csa-coupon-offer-rows">
-              <div className="field csa-coupon-form-row">
-                <label htmlFor="coupon-value">{copy.discountValue} *</label>
-                <div className="csa-coupon-offer-control">
-                  <div className="csa-coupon-number-wrap">
-                    <input
-                      aria-describedby={
-                        fieldErrors.discount_value ? "coupon-value-error" : undefined
-                      }
-                      aria-invalid={Boolean(fieldErrors.discount_value)}
-                      className="input"
-                      disabled={used || busy}
-                      id="coupon-value"
-                      inputMode={draft.discount_type === "percent" ? "decimal" : "numeric"}
-                      onBlur={() => setFocusedMoney(null)}
-                      onChange={(event) => {
-                        const input = event.currentTarget;
-                        const raw = input.value;
-                        const percent = draft.discount_type === "percent";
-                        const value = percent
-                          ? parsePercentHundredths(raw) !== null
-                            ? raw
-                            : null
-                          : normalizeMoneyInput(raw);
-                        if (value === null) {
-                          restoreRejectedInput(input, draft.discount_value);
-                          return;
-                        }
-                        update("discount_value", value);
-                        const scaled = percent ? parsePercentHundredths(value) : null;
-                        if (scaled !== null && scaled > 10000n)
-                          setFieldErrors((current) => ({
-                            ...current,
-                            discount_value: copy.valueInvalid,
-                          }));
-                      }}
-                      onFocus={() => setFocusedMoney("discount_value")}
-                      onKeyDown={(event) =>
-                        preventInvalidNumericCharacter(event, draft.discount_type === "percent")
-                      }
-                      type="text"
-                      value={
-                        draft.discount_type === "fixed" && focusedMoney !== "discount_value"
-                          ? formatMoneyInput(draft.discount_value, locale)
-                          : draft.discount_value
-                      }
-                    />
-                    <span aria-hidden="true">{draft.discount_type === "percent" ? "%" : "₫"}</span>
-                  </div>
-                  {fieldErrors.discount_value && (
-                    <small className="field-error" id="coupon-value-error" role="alert">
-                      {fieldErrors.discount_value}
-                    </small>
-                  )}
-                </div>
-              </div>
-              {draft.discount_type === "percent" && (
-                <div className="field csa-coupon-form-row">
-                  <label htmlFor="coupon-maximum-discount">{copy.maximumDiscountAmount}</label>
-                  <div className="csa-coupon-offer-control">
-                    <div className="csa-coupon-number-wrap">
-                      <input
-                        aria-describedby={
-                          fieldErrors.maximum_discount_amount
-                            ? "coupon-maximum-discount-error"
-                            : undefined
-                        }
-                        aria-invalid={Boolean(fieldErrors.maximum_discount_amount)}
-                        className="input"
-                        disabled={used || busy}
-                        id="coupon-maximum-discount"
-                        inputMode="numeric"
-                        onBlur={() => setFocusedMoney(null)}
-                        onChange={(event) => {
-                          const value = normalizeMoneyInput(event.currentTarget.value);
-                          if (value !== null) update("maximum_discount_amount", value);
-                        }}
-                        onFocus={() => setFocusedMoney("maximum_discount_amount")}
-                        onKeyDown={(event) => preventInvalidNumericCharacter(event, false)}
-                        type="text"
-                        value={
-                          focusedMoney === "maximum_discount_amount"
-                            ? draft.maximum_discount_amount
-                            : formatMoneyInput(draft.maximum_discount_amount, locale)
-                        }
-                      />
-                      <span aria-hidden="true">₫</span>
-                    </div>
-                    {fieldErrors.maximum_discount_amount && (
-                      <small
-                        className="field-error"
-                        id="coupon-maximum-discount-error"
-                        role="alert"
-                      >
-                        {fieldErrors.maximum_discount_amount}
-                      </small>
-                    )}
-                  </div>
-                </div>
-              )}
-              <div className="field csa-coupon-form-row">
-                <label htmlFor="coupon-limit">{copy.usageLimit} *</label>
-                <div className="csa-coupon-offer-control">
-                  <input
-                    aria-describedby={visibleUsageLimitError ? "coupon-limit-error" : undefined}
-                    aria-invalid={Boolean(visibleUsageLimitError)}
-                    className="input"
-                    disabled={busy}
-                    id="coupon-limit"
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      const raw = event.currentTarget.value;
-                      if (/^\d*$/u.test(raw)) update("usage_limit", raw);
-                    }}
-                    onKeyDown={(event) => preventInvalidNumericCharacter(event, false)}
-                    type="text"
-                    value={draft.usage_limit}
-                  />
-                  {visibleUsageLimitError && (
-                    <small className="field-error" id="coupon-limit-error" role="alert">
-                      {visibleUsageLimitError}
-                    </small>
-                  )}
-                </div>
-              </div>
-              <div className="field csa-coupon-form-row">
-                <label htmlFor="coupon-minimum">{copy.minimumAmount}</label>
-                <div className="csa-coupon-offer-control">
-                  <div className="csa-coupon-number-wrap">
-                    <input
-                      aria-describedby={
-                        fieldErrors.minimum_amount ? "coupon-minimum-error" : undefined
-                      }
-                      aria-invalid={Boolean(fieldErrors.minimum_amount)}
-                      className="input"
-                      disabled={used || busy}
-                      id="coupon-minimum"
-                      inputMode="numeric"
-                      onBlur={() => setFocusedMoney(null)}
-                      onChange={(event) => {
-                        const value = normalizeMoneyInput(event.currentTarget.value);
-                        if (value !== null) update("minimum_amount", value);
-                      }}
-                      onFocus={() => setFocusedMoney("minimum_amount")}
-                      onKeyDown={(event) => preventInvalidNumericCharacter(event, false)}
-                      type="text"
-                      value={
-                        focusedMoney === "minimum_amount"
-                          ? draft.minimum_amount
-                          : formatMoneyInput(draft.minimum_amount, locale)
-                      }
-                    />
-                    <span aria-hidden="true">₫</span>
-                  </div>
-                  {fieldErrors.minimum_amount && (
-                    <small className="field-error" id="coupon-minimum-error" role="alert">
-                      {fieldErrors.minimum_amount}
-                    </small>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="csa-coupon-date-grid">
-              <div className="field">
-                <label htmlFor="coupon-start">{copy.startsAt} *</label>
-                <input
-                  aria-describedby={fieldErrors.starts_at ? "coupon-start-error" : undefined}
-                  aria-invalid={Boolean(fieldErrors.starts_at)}
-                  className="input"
-                  disabled={used || busy}
-                  id="coupon-start"
-                  lang={locale}
-                  onChange={(event) => update("starts_at", event.target.value)}
-                  step={60}
-                  type="datetime-local"
-                  value={draft.starts_at}
-                />
-                {fieldErrors.starts_at && (
-                  <small className="field-error" id="coupon-start-error" role="alert">
-                    {fieldErrors.starts_at}
-                  </small>
-                )}
-              </div>
-              <div className="field">
-                <label htmlFor="coupon-end">{copy.expiresAt} *</label>
-                <input
-                  aria-describedby={visibleEndError ? "coupon-end-error" : undefined}
-                  aria-invalid={Boolean(visibleEndError)}
-                  className="input"
-                  disabled={used || busy}
-                  id="coupon-end"
-                  lang={locale}
-                  min={draft.starts_at || undefined}
-                  onChange={(event) => update("expires_at", event.target.value)}
-                  step={60}
-                  type="datetime-local"
-                  value={draft.expires_at}
-                />
-                {visibleEndError && (
-                  <small className="field-error" id="coupon-end-error" role="alert">
-                    {visibleEndError}
-                  </small>
-                )}
-              </div>
-            </div>
-            <p className="field-help">{copy.timeZone}</p>
-          </div>
-
-          <div className="csa-coupon-form-actions">
-            <button
-              className="button"
-              disabled={busy || needsReload || loading || !formIsValid}
-              type="submit"
+              </FormField>
+              <FormSelect
+                label={`${copy.applicationScope} *`}
+                id="coupon-scope"
+                value={draft.application_scope}
+                disabled={settingsDisabled}
+                onChange={(value) => update("application_scope", value as CouponApplicationScope)}
+                data={applicationScopes.map((value) => ({
+                  value,
+                  label: copy.applicationScopes[value],
+                }))}
+              />
+              <AdminQuantityInput
+                label={`${copy.usageLimit} *`}
+                error={fieldErrors.usage_limit}
+                errorProps={{ id: "coupon-limit-error", role: "alert" }}
+                disabled={pending}
+                description={
+                  coupon ? copy.usageCount.replace("{count}", String(coupon.used_count)) : undefined
+                }
+                inputWrapperOrder={["label", "input", "description", "error"]}
+                id="coupon-limit"
+                onValueChange={(value) => update("usage_limit", value)}
+                value={draft.usage_limit}
+              />
+            </SimpleGrid>
+          </Section>
+          <Section title={copy.offer}>
+            <SimpleGrid
+              cols={{ base: 1, sm: 2, md: draft.discount_type === "percent" ? 2 : 3 }}
+              spacing="md"
             >
-              {busy ? copy.saving : coupon ? copy.saveChanges : copy.save}
-            </button>
-            <button
-              className="button secondary"
+              <FormSelect
+                label={`${copy.discountType} *`}
+                id="coupon-type"
+                disabled={settingsDisabled}
+                onChange={(value) => {
+                  update("discount_type", value as CouponDiscountType);
+                  update("discount_value", "");
+                  update("maximum_discount_amount", "");
+                }}
+                value={draft.discount_type}
+                data={[
+                  { value: "percent", label: copy.types.percent },
+                  { value: "fixed", label: copy.types.fixed },
+                ]}
+              />
+              {draft.discount_type === "fixed" ? (
+                <AdminMoneyInput
+                  label={`${copy.discountValue} *`}
+                  disabled={settingsDisabled}
+                  id="coupon-value"
+                  value={draft.discount_value}
+                  error={discountError}
+                  errorProps={{ role: "alert" }}
+                  onValueChange={(value) => update("discount_value", value)}
+                />
+              ) : (
+                <TextInput
+                  {...percentInputHandlers}
+                  label={`${copy.discountValue} *`}
+                  error={discountError}
+                  errorProps={{ role: "alert" }}
+                  disabled={settingsDisabled}
+                  id="coupon-value"
+                  inputMode="decimal"
+                  type="text"
+                  value={draft.discount_value}
+                  rightSection={
+                    <Text span size="sm" c="dimmed" aria-hidden>
+                      %
+                    </Text>
+                  }
+                  rightSectionPointerEvents="none"
+                />
+              )}
+              {draft.discount_type === "percent" && (
+                <AdminMoneyInput
+                  label={copy.maximumDiscountAmount}
+                  disabled={settingsDisabled}
+                  id="coupon-maximum-discount"
+                  value={draft.maximum_discount_amount}
+                  error={fieldErrors.maximum_discount_amount}
+                  errorProps={{ role: "alert" }}
+                  onValueChange={(value) => update("maximum_discount_amount", value)}
+                />
+              )}
+              <AdminMoneyInput
+                label={copy.minimumAmount}
+                disabled={settingsDisabled}
+                id="coupon-minimum"
+                value={draft.minimum_amount}
+                error={fieldErrors.minimum_amount}
+                errorProps={{ role: "alert" }}
+                onValueChange={(value) => update("minimum_amount", value)}
+              />
+            </SimpleGrid>
+          </Section>
+          <Section title={copy.validity} description={copy.timeZone}>
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+              <Input.Wrapper id="coupon-start" label={copy.startsAt} required error={startError}>
+                <AdminDateTimeInput
+                  id="coupon-start"
+                  required
+                  disabled={settingsDisabled}
+                  value={draft.starts_at}
+                  pickerLabel={copy.startPicker}
+                  timeLabel={copy.startTime}
+                  invalid={Boolean(startError)}
+                  describedBy={startError ? "coupon-start-error" : undefined}
+                  onValueChange={(value) => update("starts_at", value)}
+                />
+              </Input.Wrapper>
+              <Input.Wrapper
+                id="coupon-end"
+                label={copy.expiresAt}
+                required
+                error={endError}
+                description={
+                  !locked && draft.expires_at.time === endOfDay ? copy.inclusiveEnd : undefined
+                }
+                inputWrapperOrder={["label", "input", "description", "error"]}
+              >
+                <AdminDateTimeInput
+                  id="coupon-end"
+                  required
+                  disabled={settingsDisabled}
+                  value={draft.expires_at}
+                  pickerLabel={copy.endPicker}
+                  timeLabel={copy.endTime}
+                  min={startDate ?? undefined}
+                  invalid={Boolean(endError)}
+                  describedBy={endError ? "coupon-end-error" : undefined}
+                  onValueChange={(value) => update("expires_at", value)}
+                />
+              </Input.Wrapper>
+            </SimpleGrid>
+          </Section>
+          <Group gap="sm" justify="flex-end">
+            <Button
+              variant="default"
               disabled={busy}
               onClick={() => router.push("/csa-coupons")}
               type="button"
             >
               {copy.cancel}
-            </button>
-            {coupon &&
-              (coupon.is_active ? (
-                <button
-                  className="button danger"
-                  disabled={busy || needsReload}
-                  onClick={() => setConfirmDeactivate(true)}
-                  type="button"
-                >
-                  {copy.deactivate}
-                </button>
-              ) : (
-                <button
-                  className="button secondary"
-                  disabled={busy || needsReload}
-                  onClick={() => void activate()}
-                  type="button"
-                >
-                  {copy.activate}
-                </button>
-              ))}
-          </div>
-        </form>
-        {confirmDeactivate && (
-          <ConfirmationDialog
-            busy={busy}
-            busyLabel={copy.saving}
-            cancelLabel={copy.cancel}
-            confirmLabel={copy.deactivate}
-            danger
-            onCancel={() => setConfirmDeactivate(false)}
-            onConfirm={() => void deactivate()}
-            title={copy.deactivate}
-          >
-            <p>{copy.confirmDeactivate}</p>
-          </ConfirmationDialog>
-        )}
-      </div>
-    </>
+            </Button>
+            <Button loading={busy} disabled={!canSave} type="submit">
+              {busy ? copy.saving : coupon ? copy.saveChanges : copy.save}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+      {confirmDeactivate && (
+        <ConfirmationDialog
+          busy={busy}
+          busyLabel={copy.saving}
+          cancelLabel={copy.cancel}
+          confirmLabel={copy.deactivate}
+          danger
+          onCancel={() => setConfirmDeactivate(false)}
+          onConfirm={() => void writeCoupon("deactivate")}
+          title={copy.deactivate}
+        >
+          <Text size="sm">{copy.confirmDeactivate}</Text>
+        </ConfirmationDialog>
+      )}
+    </Stack>
   );
 }

@@ -1,30 +1,34 @@
 "use client";
 
-import { ReactNode, RefObject, useEffect, useId, useRef } from "react";
-
-import { Button } from "@/components/nfv-controls";
+import { Alert, Button, Stack, type ModalProps } from "@mantine/core";
+import { ReactNode, RefObject, useEffect, useRef } from "react";
+import { DialogFrame } from "@/components/dialog-frame";
 
 type Props = {
   title: string;
   children: ReactNode;
   cancelLabel: string;
-  confirmLabel: string;
-  busyLabel: string;
   busy: boolean;
+  /** Let a nested popover own Escape before dismissing the dialog. */
+  closeOnEscape?: boolean;
+  size?: ModalProps["size"];
   danger?: boolean;
   confirmDisabled?: boolean;
   alternateLabel?: string;
   onAlternate?: () => void;
   error?: string;
+  footerSummary?: ReactNode;
   fallbackFocusRef?: RefObject<HTMLElement | null>;
   returnFocusRef?: RefObject<HTMLElement | null>;
   onCancel: () => void;
-  onConfirm: () => void;
-};
+} & (
+  | ({ confirmLabel: string; busyLabel: string } & (
+      { formId: string; onConfirm?: never } | { formId?: never; onConfirm: () => void }
+    ))
+  | { confirmLabel?: never; busyLabel?: never; formId?: never; onConfirm?: never }
+);
 
-const focusableSelector =
-  "button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href]";
-
+/** Compatibility boundary for existing mutation dialogs; Mantine owns the portal and focus trap. */
 export function ConfirmationDialog({
   title,
   children,
@@ -32,108 +36,77 @@ export function ConfirmationDialog({
   confirmLabel,
   busyLabel,
   busy,
+  closeOnEscape = true,
+  size = "lg",
   danger = false,
   confirmDisabled = false,
   alternateLabel,
   onAlternate,
   error,
+  footerSummary,
   fallbackFocusRef,
   returnFocusRef,
   onCancel,
   onConfirm,
+  formId,
 }: Props) {
-  const titleId = useId();
-  const dialogRef = useRef<HTMLElement>(null);
-  const cancelRef = useRef(onCancel);
-  const busyRef = useRef(busy);
-  cancelRef.current = onCancel;
-  busyRef.current = busy;
-
+  const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const fallbackFocus = fallbackFocusRef?.current;
-    const returnFocus = returnFocusRef?.current;
-    const dialog = dialogRef.current;
-    const focusables = () =>
-      Array.from(dialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []);
-    focusables()[0]?.focus();
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        if (!busyRef.current) cancelRef.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (!items.length) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      if (returnFocus?.isConnected) returnFocus.focus();
-      else if (previouslyFocused?.isConnected) previouslyFocused.focus();
-      else fallbackFocus?.focus();
-    };
-  }, [fallbackFocusRef, returnFocusRef]);
+    if (!confirmLabel && !busy && document.activeElement === document.body)
+      closeButton.current?.focus({ preventScroll: true });
+  }, [busy, confirmLabel]);
 
   return (
-    <div
-      className="confirmation-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onCancel();
-      }}
-      role="presentation"
-    >
-      <section
-        aria-busy={busy}
-        aria-labelledby={titleId}
-        aria-modal="true"
-        className="confirmation-dialog"
-        ref={dialogRef}
-        role="dialog"
-      >
-        <h2 id={titleId}>{title}</h2>
-        {children}
-        {error && (
-          <p className="error-box" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="confirmation-actions">
-          <Button className="button secondary" variant="outline" disabled={busy} onClick={onCancel}>
+    <DialogFrame
+      title={title}
+      size={size}
+      busy={busy}
+      dismissDisabled={busy}
+      onClose={onCancel}
+      closeOnEscape={closeOnEscape}
+      returnFocusRef={returnFocusRef}
+      fallbackFocusRef={fallbackFocusRef}
+      footer={
+        <>
+          {footerSummary}
+          <Button
+            ref={closeButton}
+            data-autofocus={(!busy && (!confirmLabel || (danger && !formId))) || undefined}
+            variant="default"
+            disabled={busy}
+            onClick={onCancel}
+            type="button"
+          >
             {cancelLabel}
           </Button>
-          {alternateLabel && onAlternate ? (
-            <Button
-              className="button secondary"
-              variant="outline"
-              disabled={busy}
-              onClick={onAlternate}
-            >
+          {alternateLabel && onAlternate && (
+            <Button variant="default" disabled={busy} onClick={onAlternate} type="button">
               {alternateLabel}
             </Button>
-          ) : null}
-          <Button
-            className={`button ${danger ? "danger" : ""}`.trim()}
-            disabled={busy || confirmDisabled}
-            loading={busy}
-            onClick={onConfirm}
-            variant={danger ? "danger" : "primary"}
-          >
-            {busy ? busyLabel : confirmLabel}
-          </Button>
-        </div>
-      </section>
-    </div>
+          )}
+          {confirmLabel && (
+            <Button
+              color={danger ? "red" : undefined}
+              disabled={busy || confirmDisabled}
+              form={formId}
+              loading={busy}
+              onClick={onConfirm}
+              type={formId ? "submit" : "button"}
+            >
+              {busy ? busyLabel : confirmLabel}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <Stack gap="md">
+        {children}
+        {error && (
+          <Alert color="danger" role="alert">
+            {error}
+          </Alert>
+        )}
+      </Stack>
+    </DialogFrame>
   );
 }

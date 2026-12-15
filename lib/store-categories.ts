@@ -1,4 +1,4 @@
-import type { StoreCategory } from "@/lib/types";
+import type { StoreCategory, StoreTranslation } from "@/lib/types";
 
 export type CategoryTreeRow = { category: StoreCategory; depth: number };
 
@@ -48,7 +48,12 @@ export function categoryDescendantIds(categories: StoreCategory[], id: string): 
   return descendants;
 }
 
-export function categoryName(category: StoreCategory, locale: "vi" | "en") {
+/** What a category option needs: the Admin catalog and Farmer Web's public tree both fit. */
+export type CategoryLabel = Pick<StoreCategory, "id" | "parent_id" | "slug"> & {
+  translations: Pick<StoreTranslation, "locale" | "name">[];
+};
+
+export function categoryName(category: CategoryLabel, locale: "vi" | "en") {
   return (
     category.translations.find((item) => item.locale === locale)?.name ||
     category.translations.find((item) => item.locale === "vi")?.name ||
@@ -56,24 +61,20 @@ export function categoryName(category: StoreCategory, locale: "vi" | "en") {
   );
 }
 
-export function categoryPath(
-  category: StoreCategory,
-  categories: StoreCategory[],
-  locale: "vi" | "en",
-) {
+export function buildCategoryOptions(categories: CategoryLabel[], locale: "vi" | "en") {
+  // Index once for all options; the catalog supports at most three ancestor levels.
   const byId = new Map(categories.map((item) => [item.id, item]));
-  const path: StoreCategory[] = [];
-  const visited = new Set<string>();
-  let current: StoreCategory | undefined = category;
+  return categories.map((category) => {
+    const path: string[] = [];
+    const visited = new Set<string>();
+    let current: CategoryLabel | undefined = category;
 
-  while (current && !visited.has(current.id)) {
-    path.push(current);
-    visited.add(current.id);
-    current = current.parent_id ? byId.get(current.parent_id) : undefined;
-  }
+    while (current && !visited.has(current.id)) {
+      path.push(categoryName(current, locale));
+      visited.add(current.id);
+      current = current.parent_id ? byId.get(current.parent_id) : undefined;
+    }
 
-  return path
-    .reverse()
-    .map((item) => categoryName(item, locale))
-    .join(" → ");
+    return { value: category.id, label: path.reverse().join(" → ") };
+  });
 }

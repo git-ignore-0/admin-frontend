@@ -1,9 +1,32 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { IconTrash } from "@tabler/icons-react";
+import {
+  ActionIcon,
+  Alert,
+  Button,
+  Checkbox,
+  Grid,
+  Group,
+  Paper,
+  Select,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from "@mantine/core";
+
+import { DataState, Section } from "@/components/nfv-controls";
+import { RecoveryAlert } from "@/components/recovery-alert";
+import styles from "./membership-catalog-editors.module.css";
+
+import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminMoneyInput } from "@/components/admin-money-input";
+import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import {
   MembershipPaymentPlanManager,
   paymentPlanDisplayName,
@@ -13,6 +36,7 @@ import {
   emptyBilingualContent,
   type BilingualContentValue,
 } from "@/components/bilingual-content-fields";
+import { Pagination } from "@/components/pagination";
 import { useToast } from "@/components/toast-provider";
 import { api } from "@/lib/client-api";
 import { requestErrorMessage } from "@/lib/client-error";
@@ -23,6 +47,7 @@ import {
   listActiveQuotaGroups,
   toLegacyPackageItems,
 } from "@/lib/membership-catalog-adapter";
+import { catalogHref, readCatalogListContext } from "@/lib/membership-catalog-navigation";
 import { localizedCatalogTranslation } from "@/lib/membership-translations";
 import {
   MAX_POSITIVE_BIG_INTEGER,
@@ -32,8 +57,6 @@ import {
   parsePositiveDecimal,
   parsePositiveBigInteger,
   parsePositiveInteger,
-  sanitizeDecimalInput,
-  sanitizeIntegerInput,
 } from "@/lib/numeric-input";
 import type { MembershipPackage, MembershipProduct, PaginationMeta } from "@/lib/types";
 
@@ -48,14 +71,14 @@ function mergeProductOptions(current: ProductOption[], incoming: ProductOption[]
 function EditorActions({ busy, onCancel }: { busy: boolean; onCancel: () => void }) {
   const { t } = useAdminI18n();
   return (
-    <div className="catalog-editor-actions">
-      <button className="button secondary" disabled={busy} onClick={onCancel} type="button">
+    <Group justify="flex-end" gap="xs">
+      <Button variant="default" disabled={busy} onClick={onCancel} type="button">
         {t.membershipCatalog.cancel}
-      </button>
-      <button className="button" disabled={busy} type="submit">
+      </Button>
+      <Button disabled={busy} type="submit">
         {busy ? t.membershipCatalog.saving : t.membershipCatalog.save}
-      </button>
-    </div>
+      </Button>
+    </Group>
   );
 }
 
@@ -70,14 +93,13 @@ function preventSingleLineEnterSubmit(event: KeyboardEvent<HTMLFormElement>) {
 function LoadFailure({ error, retry }: { error: unknown; retry: () => void }) {
   const { t } = useAdminI18n();
   return (
-    <div className="panel load-error-state">
-      <p className="error-box" role="alert">
-        {requestErrorMessage(error, t)}
-      </p>
-      <button className="button secondary" onClick={retry} type="button">
-        {t.common.retry}
-      </button>
-    </div>
+    <Paper withBorder p="md">
+      <RecoveryAlert
+        message={requestErrorMessage(error, t)}
+        onRetry={retry}
+        retryLabel={t.common.retry}
+      />
+    </Paper>
   );
 }
 
@@ -118,6 +140,7 @@ export function MembershipProductEditor({ productId }: { productId?: string }) {
   const { locale, t } = useAdminI18n();
   const toast = useToast();
   const router = useRouter();
+  const listContext = readCatalogListContext(useSearchParams());
   const savingRef = useRef(false);
   const [form, setForm] = useState<ProductForm>({ ...emptyProduct });
   const [loaded, setLoaded] = useState(!productId);
@@ -182,7 +205,7 @@ export function MembershipProductEditor({ productId }: { productId?: string }) {
       );
       toast(productId ? t.membershipCatalog.updated : t.membershipCatalog.created);
       navigating = true;
-      router.replace(`/membership-catalog/products/${item.id}`);
+      router.replace(catalogHref("products", listContext, item.id));
     } catch (caught) {
       setError(
         caught instanceof Error && caught.message === "csa_quota_group_in_use"
@@ -200,14 +223,14 @@ export function MembershipProductEditor({ productId }: { productId?: string }) {
   if (loadError && !loaded) {
     return <LoadFailure error={loadError} retry={() => setLoadAttempt((value) => value + 1)} />;
   }
-  if (!loaded) return <div className="panel">{t.membershipCatalog.loadingProduct}</div>;
+  if (!loaded) return <DataState kind="loading" title={t.membershipCatalog.loadingProduct} />;
 
   return (
-    <form className="catalog-editor" noValidate onSubmit={save}>
+    <Stack gap="md" pb="md" renderRoot={(props) => <form {...props} noValidate onSubmit={save} />}>
       {error && (
-        <p className="error-box full" role="alert">
+        <Alert color="red" role="alert">
           {error}
-        </p>
+        </Alert>
       )}
       <BilingualContentFields
         busy={busy}
@@ -223,75 +246,52 @@ export function MembershipProductEditor({ productId }: { productId?: string }) {
         title={t.membershipCatalog.displayContent}
         value={form.content}
       />
-      <section className="catalog-editor-section">
-        <h2>{t.membershipCatalog.unitsAndStatus}</h2>
-        <p className="catalog-section-help">{t.membershipCatalog.unitHelp}</p>
-        <div className="form-grid">
-          <label className="field">
-            <span>{t.membershipCatalog.unitSize} *</span>
-            <input
-              aria-invalid={Boolean(unitSizeError)}
-              className="input"
-              disabled={busy}
-              inputMode="decimal"
-              onChange={(event) => {
-                update("unitSize", sanitizeDecimalInput(event.target.value));
-                setUnitSizeError("");
-              }}
-              required
-              type="text"
-              value={form.unitSize}
-            />
-            {unitSizeError && (
-              <small className="field-error" role="alert">
-                {unitSizeError}
-              </small>
-            )}
-          </label>
-          <label className="field">
-            <span>{t.membershipCatalog.unitVi} *</span>
-            <input
-              className="input"
-              disabled={busy}
-              maxLength={40}
-              onChange={(event) => update("unitVi", event.target.value)}
-              required
-              value={form.unitVi}
-            />
-          </label>
-          <label className="field">
-            <span>{t.membershipCatalog.unitEn} *</span>
-            <input
-              className="input"
-              disabled={busy}
-              maxLength={40}
-              onChange={(event) => update("unitEn", event.target.value)}
-              required
-              value={form.unitEn}
-            />
-          </label>
-          <label className="checkbox field">
-            <input
-              checked={form.isActive}
-              disabled={busy}
-              onChange={(event) => update("isActive", event.target.checked)}
-              type="checkbox"
-            />
-            <span>{t.membershipCatalog.active}</span>
-          </label>
-        </div>
-      </section>
+      <Section
+        title={t.membershipCatalog.unitsAndStatus}
+        description={t.membershipCatalog.unitHelp}
+      >
+        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+          <AdminQuantityInput
+            disabled={busy}
+            error={unitSizeError && <span role="alert">{unitSizeError}</span>}
+            decimalSeparator="."
+            label={t.membershipCatalog.unitSize}
+            onValueChange={(value) => {
+              update("unitSize", value);
+              setUnitSizeError("");
+            }}
+            required
+            value={form.unitSize}
+          />
+          <TextInput
+            disabled={busy}
+            label={t.membershipCatalog.unitVi}
+            maxLength={40}
+            onChange={(event) => update("unitVi", event.currentTarget.value)}
+            required
+            value={form.unitVi}
+          />
+          <TextInput
+            disabled={busy}
+            label={t.membershipCatalog.unitEn}
+            maxLength={40}
+            onChange={(event) => update("unitEn", event.currentTarget.value)}
+            required
+            value={form.unitEn}
+          />
+        </SimpleGrid>
+        <Checkbox
+          checked={form.isActive}
+          disabled={busy}
+          label={t.membershipCatalog.active}
+          onChange={(event) => update("isActive", event.currentTarget.checked)}
+        />
+      </Section>
       <EditorActions
         busy={busy}
-        onCancel={() =>
-          router.push(
-            productId
-              ? `/membership-catalog/products/${productId}`
-              : "/membership-catalog/products",
-          )
-        }
+        onCancel={() => router.push(catalogHref("products", listContext, productId))}
       />
-    </form>
+    </Stack>
   );
 }
 
@@ -305,7 +305,6 @@ type PriceOptionLine = {
 type PackageForm = {
   content: BilingualContentValue;
   priceOptions: PriceOptionLine[];
-  policy: "expire" | "rollover";
   isActive: boolean;
   lines: PackageLine[];
 };
@@ -313,7 +312,6 @@ type PackageForm = {
 const emptyPackage: PackageForm = {
   content: emptyBilingualContent(),
   priceOptions: [{ durationMonths: "6", monthlyPriceVnd: "", isActive: true }],
-  policy: "expire",
   isActive: true,
   lines: [{ quotaGroupId: "", quotaUnits: "1" }],
 };
@@ -334,7 +332,6 @@ function packageForm(item: MembershipPackage): PackageForm {
       monthlyPriceVnd: option.monthly_price_vnd,
       isActive: option.is_active,
     })),
-    policy: item.quota_policy,
     isActive: item.is_active,
     lines: fromLegacyPackageItems(item.items).map((line) => ({
       quotaGroupId: line.quotaGroupId,
@@ -352,6 +349,7 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
   const { locale, t } = useAdminI18n();
   const toast = useToast();
   const router = useRouter();
+  const listContext = readCatalogListContext(useSearchParams());
   const savingRef = useRef(false);
   const [form, setForm] = useState<PackageForm>(structuredClone(emptyPackage));
   const [loadedPackage, setLoadedPackage] = useState<MembershipPackage | null>(null);
@@ -367,7 +365,6 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [focusedPrice, setFocusedPrice] = useState<number | null>(null);
   const [inputErrors, setInputErrors] = useState<PackageInputErrors>({
     priceOptions: {},
     quotaUnits: {},
@@ -548,7 +545,6 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
               description: form.content[translationLocale].description.trim(),
             })),
             price_options: parsedOptions,
-            quota_policy: form.policy,
             is_active: form.isActive,
             items: toLegacyPackageItems(
               form.lines.map((line, index) => ({
@@ -561,7 +557,7 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
       );
       toast(packageId ? t.membershipCatalog.updated : t.membershipCatalog.created);
       navigating = true;
-      router.replace(`/membership-catalog/packages/${item.id}`);
+      router.replace(catalogHref("packages", listContext, item.id));
     } catch (caught) {
       const apiError = caught as Error & { field?: string; status?: number };
       setError(
@@ -580,23 +576,24 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
   if (loadError && !loaded) {
     return <LoadFailure error={loadError} retry={() => setLoadAttempt((value) => value + 1)} />;
   }
-  if (!loaded) return <div className="panel">{t.membershipCatalog.loadingPackage}</div>;
+  if (!loaded) return <DataState kind="loading" title={t.membershipCatalog.loadingPackage} />;
 
   const selected = new Set(form.lines.map((line) => line.quotaGroupId).filter(Boolean));
   const visibleProducts = products.filter(
     (item) => visibleProductIds.has(item.id) || selected.has(item.id),
   );
   return (
-    <form
-      className="catalog-editor package-editor"
-      noValidate
-      onKeyDown={preventSingleLineEnterSubmit}
-      onSubmit={save}
+    <Stack
+      gap="md"
+      pb="md"
+      renderRoot={(props) => (
+        <form {...props} noValidate onKeyDown={preventSingleLineEnterSubmit} onSubmit={save} />
+      )}
     >
       {error && (
-        <p className="error-box" role="alert">
+        <Alert color="red" role="alert">
           {error}
-        </p>
+        </Alert>
       )}
       <BilingualContentFields
         busy={busy}
@@ -612,77 +609,50 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
         title={t.membershipCatalog.displayContent}
         value={form.content}
       />
-      <section className="catalog-editor-section">
-        <h2>{t.membershipCatalog.packageInformation}</h2>
-        <div className="form-grid">
-          <label className="field">
-            <span>{t.membershipCatalog.policy} *</span>
-            <select
-              className="input"
-              disabled={busy}
-              onChange={(event) =>
-                setForm((value) => ({
-                  ...value,
-                  policy: event.target.value as PackageForm["policy"],
-                }))
-              }
-              value={form.policy}
-            >
-              <option value="expire">{t.membershipCatalog.expire}</option>
-              <option value="rollover">{t.membershipCatalog.rollover}</option>
-            </select>
-          </label>
-          <label className="checkbox field">
-            <input
-              checked={form.isActive}
-              disabled={busy}
-              onChange={(event) =>
-                setForm((value) => ({ ...value, isActive: event.target.checked }))
-              }
-              type="checkbox"
-            />
-            <span>{t.membershipCatalog.active}</span>
-          </label>
-        </div>
-      </section>
-      <section className="catalog-editor-section price-options-section">
-        <div className="panel-head">
-          <div>
-            <h2>{t.membershipCatalog.priceOptions}</h2>
-            <p className="catalog-section-help">{t.membershipCatalog.priceOptionsHelp}</p>
-          </div>
-          <button
-            className="button secondary"
+      <Section title={t.membershipCatalog.packageInformation}>
+        <Checkbox
+          checked={form.isActive}
+          disabled={busy}
+          label={t.membershipCatalog.active}
+          onChange={(event) => {
+            const isActive = event.currentTarget.checked;
+            setForm((current) => ({ ...current, isActive }));
+          }}
+        />
+      </Section>
+      <Section
+        title={t.membershipCatalog.priceOptions}
+        description={t.membershipCatalog.priceOptionsHelp}
+        actions={
+          <Button
+            variant="default"
             disabled={busy}
             onClick={() =>
               setForm((current) => ({
                 ...current,
                 priceOptions: [
                   ...current.priceOptions,
-                  {
-                    durationMonths: "",
-                    monthlyPriceVnd: "",
-                    isActive: true,
-                  },
+                  { durationMonths: "", monthlyPriceVnd: "", isActive: true },
                 ],
               }))
             }
             type="button"
           >
             {t.membershipCatalog.addPriceOption}
-          </button>
-        </div>
+          </Button>
+        }
+      >
         {([true, false] as const).map((active) => {
           const options = form.priceOptions
             .map((option, index) => ({ option, index }))
             .filter(({ option }) => option.isActive === active);
           if (!options.length) return null;
           return (
-            <div className="price-option-group" key={String(active)}>
-              <h3>
+            <Stack gap="sm" key={String(active)}>
+              <Title order={3} size="sm">
                 {active ? t.membershipCatalog.activeOptions : t.membershipCatalog.inactiveOptions}
-              </h3>
-              <div className="price-option-list">
+              </Title>
+              <Stack gap="sm">
                 {options.map(({ option, index }) => {
                   const duration = /^\d+$/.test(option.durationMonths)
                     ? BigInt(option.durationMonths)
@@ -702,14 +672,14 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                   const durationError = inputErrors.priceOptions[index]?.duration;
                   const monthlyPriceError = inputErrors.priceOptions[index]?.monthlyPrice;
                   const durationErrorId = `price-option-${option.id ?? index}-duration-error`;
-                  const monthlyPriceErrorId = `price-option-${option.id ?? index}-monthly-price-error`;
+                  const monthlyPriceId = `price-option-${option.id ?? index}-monthly-price`;
                   const removePriceOptionLabel = t.membershipCatalog.removePriceOption.replace(
                     "{number}",
                     String(index + 1),
                   );
                   return (
                     <fieldset
-                      className="price-option-card"
+                      className={`price-option-card ${styles.priceCard}`}
                       disabled={busy}
                       key={option.id ?? index}
                     >
@@ -719,20 +689,20 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                           String(index + 1),
                         )}
                       </legend>
-                      <div className="price-option-grid">
+                      <div className={`price-option-grid ${styles.priceGrid}`}>
                         <label className="field price-option-duration-field">
                           <span>{t.membershipCatalog.duration} *</span>
-                          <input
-                            aria-describedby={durationError ? durationErrorId : undefined}
-                            aria-invalid={Boolean(durationError)}
-                            className="input price-option-duration-input"
-                            inputMode="numeric"
-                            onChange={(event) =>
-                              updatePriceOption(index, {
-                                durationMonths: sanitizeIntegerInput(event.target.value),
-                              })
+                          <AdminQuantityInput
+                            error={Boolean(durationError)}
+                            attributes={{
+                              input: {
+                                "aria-describedby": durationError ? durationErrorId : undefined,
+                              },
+                            }}
+                            classNames={{ input: "price-option-duration-input" }}
+                            onValueChange={(durationMonths) =>
+                              updatePriceOption(index, { durationMonths })
                             }
-                            type="text"
                             value={option.durationMonths}
                           />
                           {durationError && (
@@ -741,34 +711,22 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                             </small>
                           )}
                         </label>
-                        <label className="field price-option-monthly-price-field">
-                          <span>{t.membershipCatalog.monthlyPrice} *</span>
-                          <input
-                            aria-describedby={monthlyPriceError ? monthlyPriceErrorId : undefined}
-                            aria-invalid={Boolean(monthlyPriceError)}
-                            className="input price-option-monthly-price-input"
-                            inputMode="numeric"
+                        <div className="field price-option-monthly-price-field">
+                          <label htmlFor={monthlyPriceId}>
+                            {t.membershipCatalog.monthlyPrice} *
+                          </label>
+                          <AdminMoneyInput
+                            id={monthlyPriceId}
+                            error={monthlyPriceError}
+                            errorProps={{ role: "alert" }}
+                            classNames={{ input: "price-option-monthly-price-input" }}
                             maxLength={19}
-                            onBlur={() => setFocusedPrice(null)}
-                            onChange={(event) =>
-                              updatePriceOption(index, {
-                                monthlyPriceVnd: sanitizeIntegerInput(event.target.value),
-                              })
+                            onValueChange={(monthlyPriceVnd) =>
+                              updatePriceOption(index, { monthlyPriceVnd })
                             }
-                            onFocus={() => setFocusedPrice(index)}
-                            type="text"
-                            value={
-                              focusedPrice === index || !option.monthlyPriceVnd
-                                ? option.monthlyPriceVnd
-                                : formatMembershipMoney(option.monthlyPriceVnd, locale)
-                            }
+                            value={option.monthlyPriceVnd}
                           />
-                          {monthlyPriceError && (
-                            <small className="field-error" id={monthlyPriceErrorId} role="alert">
-                              {monthlyPriceError}
-                            </small>
-                          )}
-                        </label>
+                        </div>
                         <div className="field price-total-preview">
                           <span>{t.membershipCatalog.totalPreview}</span>
                           <output>
@@ -777,19 +735,23 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                               : "—"}
                           </output>
                         </div>
-                        <label className="checkbox price-option-active-field">
-                          <input
+                        <div className="price-option-active-field">
+                          <Checkbox
                             checked={option.isActive}
                             onChange={(event) =>
                               updatePriceOption(index, { isActive: event.target.checked })
                             }
-                            type="checkbox"
+                            label={
+                              <>
+                                <span>{t.membershipCatalog.active}</span>
+                              </>
+                            }
                           />
-                          <span>{t.membershipCatalog.active}</span>
-                        </label>
-                        <button
+                        </div>
+                        <ActionIcon
                           aria-label={removePriceOptionLabel}
-                          className="button secondary icon-only-action price-option-remove-action"
+                          className="icon-only-action price-option-remove-action"
+                          variant="default"
                           disabled={busy || form.priceOptions.length === 1}
                           onClick={() =>
                             setForm((current) => ({
@@ -802,16 +764,8 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                           title={removePriceOptionLabel}
                           type="button"
                         >
-                          <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
-                            <path
-                              d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"
-                              stroke="currentColor"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth="1.8"
-                            />
-                          </svg>
-                        </button>
+                          <IconTrash aria-hidden="true" size={18} stroke={1.8} />
+                        </ActionIcon>
                       </div>
                       {option.durationMonths === "1" ? (
                         persistedOption?.duration_months === 1 &&
@@ -842,132 +796,110 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
                           onReload={reloadPaymentPlans}
                         />
                       ) : duration > 1n ? (
-                        <p className="catalog-section-help">
+                        <Text c="dimmed" mt="xs" size="sm">
                           {t.membershipCatalog.paymentPlans.savePriceFirst}
-                        </p>
+                        </Text>
                       ) : null}
                     </fieldset>
                   );
                 })}
-              </div>
-            </div>
+              </Stack>
+            </Stack>
           );
         })}
-      </section>
-      <section className="catalog-editor-section package-products-section">
-        <h2>{t.membershipCatalog.packageProducts}</h2>
+      </Section>
+      <Section title={t.membershipCatalog.packageProducts}>
         {productsLoading ? (
-          <p className="muted-copy" aria-live="polite">
-            {t.membershipCatalog.loadingProducts}
-          </p>
+          <DataState compact kind="loading" title={t.membershipCatalog.loadingProducts} />
         ) : productsError ? (
-          <div className="error-box retry-error" role="alert">
-            <span>{productsError}</span>
-            <button
-              className="button secondary"
-              onClick={() => setProductsAttempt((value) => value + 1)}
-              type="button"
-            >
-              {t.common.retry}
-            </button>
-          </div>
-        ) : productMeta && productMeta.total > productMeta.page_size ? (
-          <div className="package-product-pagination">
-            <button
-              className="button secondary"
-              disabled={busy || productMeta.page <= 1}
-              onClick={() => setProductPage((value) => Math.max(1, value - 1))}
-              type="button"
-            >
-              {t.common.previous}
-            </button>
-            <span>
-              {t.common.pagination
-                .replace("{page}", String(productMeta.page))
-                .replace(
-                  "{pages}",
-                  String(Math.max(1, Math.ceil(productMeta.total / productMeta.page_size))),
-                )}
-            </span>
-            <button
-              className="button secondary"
-              disabled={busy || productMeta.page * productMeta.page_size >= productMeta.total}
-              onClick={() => setProductPage((value) => value + 1)}
-              type="button"
-            >
-              {t.common.next}
-            </button>
-          </div>
+          <RecoveryAlert
+            message={productsError}
+            onRetry={() => setProductsAttempt((value) => value + 1)}
+            retryLabel={t.common.retry}
+          />
+        ) : productMeta ? (
+          <Pagination
+            page={productMeta.page}
+            total={productMeta.total}
+            pageSize={productMeta.page_size}
+            onPage={setProductPage}
+            disabled={busy}
+            previousLabel={t.common.previous}
+            nextLabel={t.common.next}
+            summary={t.common.pagination}
+          />
         ) : null}
-        <div className="package-lines">
+        <Stack gap="sm">
           {form.lines.map((line, index) => (
-            <div className="package-line" key={index}>
-              <label className="field">
-                <span>{t.membershipCatalog.product} *</span>
-                <select
-                  aria-label={`${t.membershipCatalog.product} ${index + 1}`}
-                  className="input"
-                  disabled={busy || productsLoading || Boolean(productsError)}
-                  onChange={(event) => updateLine(index, { quotaGroupId: event.target.value })}
-                  required
-                  value={line.quotaGroupId}
-                >
-                  <option value="">{t.membershipCatalog.chooseProduct}</option>
-                  {visibleProducts
-                    .filter((item) => !selected.has(item.id) || item.id === line.quotaGroupId)
-                    .map((item) => {
-                      const translated = localizedCatalogTranslation(item.translations, locale);
-                      return (
-                        <option key={item.id} value={item.id}>
-                          {translated?.name || item.name}
-                        </option>
-                      );
-                    })}
-                </select>
-              </label>
-              <label className="field">
-                <span>{t.membershipCatalog.quotaUnits} *</span>
-                <input
-                  aria-label={`${t.membershipCatalog.quotaUnits} ${index + 1}`}
-                  aria-invalid={Boolean(inputErrors.quotaUnits[index])}
-                  className="input"
-                  disabled={busy}
-                  inputMode="numeric"
-                  onChange={(event) => {
-                    updateLine(index, { quotaUnits: sanitizeIntegerInput(event.target.value) });
-                    setInputErrors((current) => ({
-                      ...current,
-                      quotaUnits: { ...current.quotaUnits, [index]: "" },
-                    }));
-                  }}
-                  required
-                  type="text"
-                  value={line.quotaUnits}
-                />
-                {inputErrors.quotaUnits[index] && (
-                  <small className="field-error" role="alert">
-                    {inputErrors.quotaUnits[index]}
-                  </small>
-                )}
-              </label>
-              <button
-                className="button secondary"
-                disabled={busy || form.lines.length === 1}
-                onClick={() =>
-                  setForm((value) => ({
-                    ...value,
-                    lines: value.lines.filter((_, lineIndex) => lineIndex !== index),
-                  }))
-                }
-                type="button"
-              >
-                {t.membershipCatalog.removeProduct}
-              </button>
-            </div>
+            <Paper key={index} p="sm" withBorder>
+              <Grid align="flex-start" gutter="xs">
+                <Grid.Col span={{ base: 12, sm: "auto" }}>
+                  <Select
+                    allowDeselect={false}
+                    aria-label={`${t.membershipCatalog.product} ${index + 1}`}
+                    data={[
+                      { value: "", label: t.membershipCatalog.chooseProduct },
+                      ...visibleProducts
+                        .filter((item) => !selected.has(item.id) || item.id === line.quotaGroupId)
+                        .map((item) => {
+                          const translated = localizedCatalogTranslation(item.translations, locale);
+                          return { value: item.id, label: translated?.name || item.name };
+                        }),
+                    ]}
+                    disabled={busy || productsLoading || Boolean(productsError)}
+                    label={t.membershipCatalog.product}
+                    onChange={(selectedValue) =>
+                      updateLine(index, { quotaGroupId: selectedValue ?? "" })
+                    }
+                    required
+                    role="combobox"
+                    value={line.quotaGroupId}
+                  />
+                </Grid.Col>
+                <Grid.Col span={{ base: 12, sm: 4 }}>
+                  <AdminQuantityInput
+                    aria-label={`${t.membershipCatalog.quotaUnits} ${index + 1}`}
+                    disabled={busy}
+                    error={
+                      inputErrors.quotaUnits[index] && (
+                        <span role="alert">{inputErrors.quotaUnits[index]}</span>
+                      )
+                    }
+                    label={t.membershipCatalog.quotaUnits}
+                    onValueChange={(quotaUnits) => {
+                      updateLine(index, { quotaUnits });
+                      setInputErrors((current) => ({
+                        ...current,
+                        quotaUnits: { ...current.quotaUnits, [index]: "" },
+                      }));
+                    }}
+                    required
+                    value={line.quotaUnits}
+                  />
+                </Grid.Col>
+                <Grid.Col span={{ base: 12, sm: "content" }}>
+                  <Button
+                    variant="default"
+                    disabled={busy || form.lines.length === 1}
+                    mt={{ base: 0, sm: 21 }}
+                    onClick={() =>
+                      setForm((value) => ({
+                        ...value,
+                        lines: value.lines.filter((_, lineIndex) => lineIndex !== index),
+                      }))
+                    }
+                    type="button"
+                  >
+                    {t.membershipCatalog.removeProduct}
+                  </Button>
+                </Grid.Col>
+              </Grid>
+            </Paper>
           ))}
-        </div>
-        <button
-          className="button secondary add-product-line"
+        </Stack>
+        <Button
+          variant="default"
+          w="fit-content"
           disabled={busy || productsLoading || Boolean(productsError)}
           onClick={() =>
             setForm((value) => ({
@@ -978,18 +910,12 @@ export function MembershipPackageEditor({ packageId }: { packageId?: string }) {
           type="button"
         >
           {t.membershipCatalog.addProductLine}
-        </button>
-      </section>
+        </Button>
+      </Section>
       <EditorActions
         busy={busy}
-        onCancel={() =>
-          router.push(
-            packageId
-              ? `/membership-catalog/packages/${packageId}`
-              : "/membership-catalog/packages",
-          )
-        }
+        onCancel={() => router.push(catalogHref("packages", listContext, packageId))}
       />
-    </form>
+    </Stack>
   );
 }

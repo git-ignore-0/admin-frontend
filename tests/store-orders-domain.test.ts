@@ -5,96 +5,28 @@ import { describe, expect, it } from "vitest";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { adminNavigation } from "@/lib/admin-navigation";
 import {
+  canPrintStoreInvoice,
   IdempotencyKeyStore,
   buildStoreOrderQuery,
   formatStoreMoney,
   getStoreOrderActions,
   getStoreOrderPrimaryAction,
-  getStoreOrderDisplayStatus,
-  storeOrderStatusQuery,
-  storeDeadlineRemainingMs,
-  validateStoreAllocations,
+  parseStoreQuantity,
+  inspectStorePrepareDraft,
+  previewStorePreparedTotals,
+  reconcileStorePrepareDraft,
+  storeDiscountVnd,
 } from "@/lib/store-orders";
 import { storeCancellationReason, storeShippingDiscountReason } from "@/lib/store-orders-copy";
-import type { StoreOrder, StoreOrderAllocationDraft } from "@/lib/types";
+import type { StoreOrder } from "@/lib/types";
+import {
+  discountedOrderFields,
+  sourceLineFixture,
+  storeOrderFixture,
+} from "@/tests/store-orders-fixture";
 
-function order(overrides: Partial<StoreOrder> = {}): StoreOrder {
-  return {
-    id: "11111111-1111-4111-8111-111111111111",
-    reference_code: "NFV-STORE-001",
-    status: "pending_review",
-    payment_status: "unconfirmed",
-    locale: "vi",
-    lines: [
-      {
-        id: "22222222-2222-4222-8222-222222222222",
-        product_id: "33333333-3333-4333-8333-333333333333",
-        sku: "RAU-01",
-        name: "Rau muống",
-        unit_size: "0.5",
-        unit_label: "kg",
-        unit_price_vnd: "30000",
-        quantity: 3,
-        quota_group_id: null,
-        quota_cost: null,
-        quota_quantity: 0,
-        quota_units: 0,
-        cash_quantity: 3,
-        cash_subtotal_vnd: "90000",
-      },
-    ],
-    shipping_address: {
-      recipient_name: "Nguyễn An",
-      phone_number: "+84901234567",
-      province_code: "79",
-      ward_code: "26734",
-      address: "1 Đường Vườn",
-    },
-    subtotal_vnd: "90000",
-    shipping_fee_vnd: "15000",
-    shipping_discount_reason: null,
-    total_vnd: "105000",
-    payment: null,
-    expires_at: "2026-10-31T10:08:00Z",
-    server_time: "2026-10-31T10:00:00Z",
-    transfer_reported_at: "2026-10-31T09:59:00Z",
-    approved_at: null,
-    delivered_at: null,
-    cancelled_at: null,
-    cancellation_reason: null,
-    reconciliation_note: "",
-    created_at: "2026-10-31T09:55:00Z",
-    updated_at: "2026-10-31T10:00:00Z",
-    allocation_suggestion: [],
-    source_inventory: {
-      refresh_required_before_approve: true,
-      product_reservations: [],
-      candidates: [
-        {
-          line_id: "22222222-2222-4222-8222-222222222222",
-          product_id: "33333333-3333-4333-8333-333333333333",
-          farm_id: "44444444-4444-4444-8444-444444444444",
-          farm_name: "Vườn A",
-          batch_id: "55555555-5555-4555-8555-555555555555",
-          start_date: "2026-10-30",
-          end_date: "2026-11-02",
-          available_quantity: 2,
-        },
-        {
-          line_id: "22222222-2222-4222-8222-222222222222",
-          product_id: "33333333-3333-4333-8333-333333333333",
-          farm_id: "66666666-6666-4666-8666-666666666666",
-          farm_name: "Vườn B",
-          batch_id: "77777777-7777-4777-8777-777777777777",
-          start_date: "2026-10-31",
-          end_date: "2026-11-03",
-          available_quantity: 2,
-        },
-      ],
-    },
-    allocations: [],
-    ...overrides,
-  };
+function order(overrides: Partial<StoreOrder> = {}) {
+  return storeOrderFixture(overrides);
 }
 
 describe("Store order admin domain", () => {
@@ -114,10 +46,10 @@ describe("Store order admin domain", () => {
         search: " NFV-001 ",
         status: "pending_review",
         paymentStatus: "unconfirmed",
-        sort: "deadline_asc",
+        sort: "delivery_date_asc",
       }),
     ).toBe(
-      "page=3&page_size=20&search=NFV-001&status=pending_review&payment_status=unconfirmed&sort=deadline_asc",
+      "page=3&page_size=20&search=NFV-001&status=pending_review&payment_status=unconfirmed&sort=delivery_date_asc",
     );
   });
 
@@ -126,121 +58,304 @@ describe("Store order admin domain", () => {
     expect(formatStoreMoney("0", "en")).toContain("0");
   });
 
-  it("uses server time rather than the client clock for deadline remaining", () => {
-    const receivedAt = Date.parse("2026-10-31T03:00:00Z");
-    const clientNow = receivedAt + 60_000;
-    expect(storeDeadlineRemainingMs(order(), receivedAt, clientNow)).toBe(7 * 60_000);
-  });
-
-  it("exposes only actions valid for the order and payment state", () => {
-    expect(getStoreOrderActions(order())).toEqual(["cancel", "record-payment"]);
-    expect(getStoreOrderActions(order({ payment_status: "received" }))).toEqual([
-      "approve",
+  it("lists the actions Core allows, in button order, and never infers them from the status", () => {
+    expect(getStoreOrderActions(order())).toEqual(["confirm", "cancel", "change_delivery_date"]);
+    expect(getStoreOrderActions(order({ status: "preparing" }))).toEqual([
+      "prepare",
       "cancel",
+      "change_delivery_date",
     ]);
-    expect(getStoreOrderActions(order({ total_vnd: "0", payment_status: "not_required" }))).toEqual(
-      ["approve", "cancel"],
-    );
+    expect(getStoreOrderActions(order({ status: "pending_delivery" }))).toEqual([
+      "start_delivery",
+      "cancel",
+      "change_delivery_date",
+    ]);
+    expect(getStoreOrderActions(order({ status: "shipping" }))).toEqual(["deliver", "cancel"]);
+    expect(getStoreOrderActions(order({ status: "delivered" }))).toEqual(["record_payment"]);
     expect(
-      getStoreOrderActions(
-        order({
-          status: "pending_delivery",
-          payment_status: "received",
-          approved_at: "2026-10-31T10:01:00Z",
-        }),
-      ),
-    ).toEqual(["cancel", "deliver"]);
-    expect(
-      getStoreOrderActions(
-        order({ status: "cancelled", payment_status: "unconfirmed", cancelled_at: "x" }),
-      ),
-    ).toEqual(["record-payment"]);
-    expect(
-      getStoreOrderActions(
-        order({
-          status: "cancelled",
-          payment_status: "refund_required",
-          approved_at: "x",
-          allocations: [
-            {
-              id: "allocation-1",
-              line_id: order().lines[0].id,
-              product_id: order().lines[0].product_id,
-              batch_id: "batch-1",
-              farm_id: "farm-1",
-              farm_name: "Vườn A",
-              start_date: "2026-10-30",
-              end_date: "2026-11-02",
-              quantity: 3,
-              restocked_quantity: 1,
-              restock_remaining_quantity: 2,
-              restock_eligible: true,
-              restock_unavailable_reason: null,
-            },
-          ],
-        }),
-      ),
-    ).toEqual(["refund", "restock"]);
-    expect(
-      getStoreOrderActions(order({ status: "delivered", payment_status: "received" })),
+      getStoreOrderActions(order({ status: "completed", payment_status: "received" })),
     ).toEqual([]);
+    expect(getStoreOrderActions(order({ status: "cancelled" }))).toEqual([]);
+    expect(
+      getStoreOrderActions(order({ allowed_actions: ["delete", "unknown", "cancel"] })),
+    ).toEqual(["cancel"]);
+    expect(
+      getStoreOrderActions(order({ source: "csa_round", status: "pending_delivery" })),
+    ).not.toContain("change_delivery_date");
   });
 
   it("chooses the primary action only from available actions", () => {
-    expect(getStoreOrderPrimaryAction(getStoreOrderActions(order()))).toBe("record-payment");
-    expect(
-      getStoreOrderPrimaryAction(getStoreOrderActions(order({ payment_status: "received" }))),
-    ).toBe("approve");
-    expect(
-      getStoreOrderPrimaryAction(
-        getStoreOrderActions(order({ total_vnd: "0", payment_status: "not_required" })),
-      ),
-    ).toBe("approve");
+    expect(getStoreOrderPrimaryAction(getStoreOrderActions(order()))).toBe("confirm");
+    expect(getStoreOrderPrimaryAction(getStoreOrderActions(order({ status: "preparing" })))).toBe(
+      "prepare",
+    );
+    expect(getStoreOrderPrimaryAction(["cancel", "start_delivery"])).toBe("start_delivery");
     expect(getStoreOrderPrimaryAction(["cancel", "deliver"])).toBe("deliver");
-    expect(getStoreOrderPrimaryAction(["refund", "restock"])).toBe("refund");
-    expect(getStoreOrderPrimaryAction(["cancel"])).toBeNull();
-    expect(getStoreOrderPrimaryAction(["restock"])).toBeNull();
+    expect(getStoreOrderPrimaryAction(["record_payment"])).toBe("record_payment");
+    expect(getStoreOrderPrimaryAction(["start_delivery", "record_payment", "cancel"])).toBe(
+      "start_delivery",
+    );
+    expect(getStoreOrderPrimaryAction(["deliver", "record_payment", "cancel"])).toBe("deliver");
+    expect(getStoreOrderPrimaryAction(["cancel", "change_delivery_date"])).toBeNull();
     expect(getStoreOrderPrimaryAction([])).toBeNull();
   });
 
-  it("validates complete unique allocations against each line and shared batch availability", () => {
-    const valid: StoreOrderAllocationDraft[] = [
-      {
-        line_id: order().lines[0].id,
-        batch_id: "55555555-5555-4555-8555-555555555555",
-        quantity: 2,
-      },
-      {
-        line_id: order().lines[0].id,
-        batch_id: "77777777-7777-4777-8777-777777777777",
-        quantity: 1,
-      },
-    ];
-    expect(validateStoreAllocations(order(), valid)).toEqual({ valid: true, errors: [] });
-    expect(validateStoreAllocations(order(), [...valid, valid[0]])).toEqual({
-      valid: false,
-      errors: ["duplicate"],
+  describe("prepare draft", () => {
+    const farm = { farm_id: "a", farm_name: "Farm A", available_quantity: 3, eligible: true };
+    const small = { ...farm, farm_id: "b", available_quantity: 1, eligible: false };
+
+    function preparing() {
+      const base = order({ status: "preparing" });
+      const [first] = base.lines;
+      const second = { ...first, id: "second", product_id: "other-product" };
+      return order({
+        status: "preparing",
+        lines: [first, second],
+        source_inventory: {
+          refresh_required_before_prepare: true,
+          candidates: [],
+          product_reservations: [],
+          lines: [
+            sourceLineFixture(first, [farm, small], "a", "b"),
+            sourceLineFixture(second, [farm], null),
+          ],
+        },
+      });
+    }
+
+    it("starts from the ordered quantity and the Farm Core suggests", () => {
+      const item = preparing();
+      const draft = reconcileStorePrepareDraft(item, "vi");
+      expect(draft.get(item.lines[0].id)).toEqual({ farmId: "a", quantity: "3", locale: "vi" });
+      expect(draft.get("second")).toEqual({ farmId: null, quantity: "3", locale: "vi" });
+      const weight = order({
+        status: "preparing",
+        lines: [{ ...item.lines[0], sale_mode: "weight", quantity: 1500, ordered_quantity: 1500 }],
+      });
+      expect(reconcileStorePrepareDraft(weight, "vi").get(weight.lines[0].id)?.quantity).toBe(
+        "1,5",
+      );
     });
-    expect(validateStoreAllocations(order(), valid.slice(0, 1))).toEqual({
-      valid: false,
-      errors: ["line_incomplete"],
+
+    it("requires one usable Farm and a valid quantity for every line", () => {
+      const item = preparing();
+      const [first] = item.lines;
+      const initial = reconcileStorePrepareDraft(item, "vi");
+      const incomplete = inspectStorePrepareDraft(item, initial, "vi");
+      expect(incomplete.lines).toBeNull();
+      expect(incomplete.selections.get("second")?.error).toBe("chooseFarm");
+      const complete = new Map(initial).set("second", { farmId: "a", quantity: "3", locale: "vi" });
+      expect(inspectStorePrepareDraft(item, complete, "vi").lines).toEqual([
+        { line_id: first.id, quantity: 3, farm_id: "a" },
+        { line_id: "second", quantity: 3, farm_id: "a" },
+      ]);
+      const foreign = new Map(complete).set("foreign", {
+        farmId: "a",
+        quantity: "1",
+        locale: "vi",
+      });
+      expect(inspectStorePrepareDraft(item, foreign, "vi").lines).toBeNull();
+      const entry = (farmId: string | null, quantity = "3") => ({
+        farmId,
+        quantity,
+        locale: "vi" as const,
+      });
+      expect(
+        inspectStorePrepareDraft(
+          item,
+          new Map(complete).set(first.id, entry("b")),
+          "vi",
+        ).selections.get(first.id)?.error,
+      ).toBe("farmIneligible");
+      expect(
+        inspectStorePrepareDraft(
+          item,
+          new Map(complete).set(first.id, entry("invalid")),
+          "vi",
+        ).selections.get(first.id)?.error,
+      ).toBe("farmUnavailable");
     });
-    expect(
-      validateStoreAllocations(order(), [
-        { ...valid[0], quantity: 3 },
-        { ...valid[1], quantity: 1 },
-      ]),
-    ).toEqual({ valid: false, errors: ["line_exceeded", "batch_exceeded"] });
+
+    it("lets a Farm that cannot fill the order serve the lowered quantity", () => {
+      const item = preparing();
+      const [first] = item.lines;
+      const draft = new Map(reconcileStorePrepareDraft(item, "vi"))
+        .set(first.id, { farmId: "b", quantity: "1", locale: "vi" })
+        .set("second", { farmId: "a", quantity: "2", locale: "vi" });
+      const result = inspectStorePrepareDraft(item, draft, "vi");
+      expect(result.selections.get(first.id)?.error).toBeUndefined();
+      expect(result.lines).toEqual([
+        { line_id: first.id, quantity: 1, farm_id: "b" },
+        { line_id: "second", quantity: 2, farm_id: "a" },
+      ]);
+    });
+
+    it.each(["0", "4", "", "1.5", "abc", "-1"])("rejects the prepared quantity %j", (quantity) => {
+      const item = preparing();
+      const draft = new Map(reconcileStorePrepareDraft(item, "vi")).set(item.lines[0].id, {
+        farmId: "a",
+        quantity,
+        locale: "vi",
+      });
+      const result = inspectStorePrepareDraft(item, draft, "vi");
+      expect(result.selections.get(item.lines[0].id)?.quantityError).toBe("outOfRange");
+      expect(result.lines).toBeNull();
+    });
+
+    it("parses weights in grams, between 1 g and the ordered weight", () => {
+      const base = order({ status: "preparing" });
+      const line = { ...base.lines[0], sale_mode: "weight" as const, quantity: 1500 };
+      const item = order({
+        status: "preparing",
+        lines: [{ ...line, ordered_quantity: 1500 }],
+        source_inventory: {
+          refresh_required_before_prepare: true,
+          candidates: [],
+          product_reservations: [],
+          lines: [sourceLineFixture(line, [{ ...farm, available_quantity: 1500 }], "a")],
+        },
+      });
+      const prepared = (quantity: string, locale: "vi" | "en" = "vi") =>
+        inspectStorePrepareDraft(
+          item,
+          new Map([[line.id, { farmId: "a", quantity, locale }]]),
+          "vi",
+        ).lines;
+      expect(prepared("0,535")?.[0].quantity).toBe(535);
+      expect(prepared("0.535", "en")?.[0].quantity).toBe(535);
+      expect(prepared("1,5")?.[0].quantity).toBe(1500);
+      expect(prepared("1,501")).toBeNull();
+      expect(prepared("0")).toBeNull();
+      expect(prepared("0,0001")).toBeNull();
+    });
+
+    it.each([0, 100, 101])("enforces the line limit for %i lines", (lineCount) => {
+      const item = order();
+      const lines = Array.from({ length: lineCount }, (_, index) => ({
+        ...item.lines[0],
+        id: String(index),
+      }));
+      const snapshot = order({
+        status: "preparing",
+        lines,
+        source_inventory: {
+          refresh_required_before_prepare: true,
+          candidates: [],
+          product_reservations: [],
+          lines: lines.map((line) => sourceLineFixture(line, [farm], "a")),
+        },
+      });
+      expect(
+        inspectStorePrepareDraft(snapshot, reconcileStorePrepareDraft(snapshot, "vi"), "vi").lines
+          ?.length,
+      ).toBe(lineCount === 100 ? 100 : undefined);
+    });
   });
 
-  it("keeps retry keys for an unchanged restock ledger and rotates only when the selected ledger changes", () => {
-    let sequence = 0;
-    const keys = new IdempotencyKeyStore(() => `key-${++sequence}`);
-    const payload = { allocations: [{ allocation_id: "a", quantity: 1 }] };
-    expect(keys.forPayload("restock", payload, { a: 0 })).toBe("key-1");
-    expect(keys.forPayload("restock", payload, { a: 0 })).toBe("key-1");
-    expect(keys.forPayload("restock", payload, { a: 1 })).toBe("key-2");
-    expect(keys.forPayload("restock", payload, { a: 1 })).toBe("key-2");
+  // The same cases as Core's test_store_discount, so the preview matches what Core charges.
+  it.each([
+    ["percent", "10", null, 400_000n, 40_000n],
+    ["percent", "10", null, 333_335n, 33_334n],
+    ["percent", "12.50", null, 100_000n, 12_500n],
+    ["percent", "50", "30000", 100_000n, 30_000n],
+    ["fixed", "50000", null, 40_000n, 40_000n],
+    ["percent", "10", null, 0n, 0n],
+  ] as const)("takes %s %s (max %s) off %s", (type, value, maximum, subtotal, want) => {
+    const coupon = {
+      code: "A",
+      discount_type: type,
+      discount_value: value,
+      maximum_discount_amount: maximum,
+    };
+    expect(storeDiscountVnd(coupon, subtotal)).toBe(want);
+  });
+
+  describe("prepared totals", () => {
+    it("takes the discount on the prepared goods", () => {
+      const item = order(discountedOrderFields);
+      const totals = previewStorePreparedTotals(item, [{ line_id: item.lines[0].id, quantity: 1 }]);
+      expect(totals.discount).toBe(totals.subtotal / 10n);
+      expect(totals.total).toBe(totals.subtotal - totals.discount + BigInt(item.shipping_fee_vnd));
+    });
+
+    it("lowers the cash part of a line before its CSA quota part", () => {
+      const base = order();
+      const line = {
+        ...base.lines[0],
+        id: "mixed",
+        unit_price_vnd: "50000",
+        quantity: 3,
+        ordered_quantity: 3,
+        quota_quantity: 2,
+        ordered_quota_quantity: 2,
+        cash_quantity: 1,
+        ordered_cash_quantity: 1,
+      };
+      const item = { ...base, lines: [line], shipping_fee_vnd: "15000" };
+      const totals = (quantity: number) =>
+        previewStorePreparedTotals(item, [{ line_id: "mixed", quantity }]);
+      expect(totals(3).subtotal).toBe(50000n);
+      expect(totals(2).subtotal).toBe(0n);
+      expect(totals(2).total).toBe(15000n);
+      expect(totals(1).rows[0].cash).toBe(0n);
+    });
+
+    it("keeps the unlisted lines and prices weights per kilogram", () => {
+      const base = order();
+      const weight = {
+        ...base.lines[0],
+        id: "weight",
+        sale_mode: "weight" as const,
+        price_basis_quantity: 1000,
+        unit_price_vnd: "40000",
+        quantity: 2000,
+        ordered_quantity: 2000,
+        cash_quantity: 2000,
+        ordered_cash_quantity: 2000,
+      };
+      const item = { ...base, lines: [weight, base.lines[0]], shipping_fee_vnd: "20000" };
+      const totals = previewStorePreparedTotals(item, [{ line_id: "weight", quantity: 1500 }]);
+      expect(totals.rows[0].cash).toBe(60000n);
+      expect(totals.subtotal).toBe(150000n);
+      expect(totals.total).toBe(170000n);
+    });
+  });
+
+  it.each([
+    ["1", 1],
+    ["0001", 1],
+    ["0000001", null],
+    ["999999", 999999],
+    ["", null],
+    ["0", null],
+    ["1000000", null],
+    ["-2", null],
+    ["+2", null],
+    ["1.5", null],
+    ["1,000", null],
+    ["1e3", null],
+    ["abc", null],
+    ["12abc", null],
+    ["12 ", null],
+    ["\t12", null],
+    ["12\n", null],
+    ["1\r2", null],
+    ["１２", null],
+    ["٩", null],
+    ["12₫", null],
+    ["12🌱", null],
+    ["9007199254740992", null],
+    ["9".repeat(600), null],
+  ])("parses Store quantity %j before building an action payload", (raw, expected) => {
+    expect(parseStoreQuantity(raw, 1)).toBe(expected);
+  });
+
+  it("accepts a configurable minimum and maximum", () => {
+    expect(parseStoreQuantity("0", 0, 0)).toBe(0);
+    expect(parseStoreQuantity("1", 0, 0)).toBeNull();
+    expect(parseStoreQuantity("3", 0, 3)).toBe(3);
+    expect(parseStoreQuantity("4", 0, 3)).toBeNull();
+    expect(parseStoreQuantity("1000000", 0, 2000000)).toBeNull();
   });
 
   it("reuses a key for the same action payload and rotates it after the payload changes", () => {
@@ -261,29 +376,15 @@ describe("Store order admin domain", () => {
   });
 });
 
-describe("Store order unified status", () => {
-  it.each([
-    ["pending_review", "not_required", "pending_review"],
-    ["pending_review", "received", "pending_review"],
-    ["pending_delivery", "received", "pending_delivery"],
-    ["cancelled", "unconfirmed", "cancelled"],
-    ["cancelled", "refund_required", "refund_required"],
-    ["cancelled", "refunded", "refunded"],
-  ] as const)("shows %s / %s as one status: %s", (status, payment_status, expected) => {
-    expect(getStoreOrderDisplayStatus(order({ status, payment_status }))).toBe(expected);
-  });
-
-  it("maps refund filters to cancelled orders and clears payment filtering for normal states", () => {
-    expect(buildStoreOrderQuery(storeOrderStatusQuery("refund_required"))).toBe(
-      "page=1&page_size=20&status=cancelled&payment_status=refund_required",
+describe("Store order filters", () => {
+  it("keeps payment filters separate from the order states", () => {
+    expect(buildStoreOrderQuery({ status: "delivered", paymentStatus: "unconfirmed" })).toBe(
+      "page=1&page_size=20&status=delivered&payment_status=unconfirmed",
     );
-    expect(buildStoreOrderQuery(storeOrderStatusQuery("refunded"))).toBe(
-      "page=1&page_size=20&status=cancelled&payment_status=refunded",
-    );
-    expect(buildStoreOrderQuery(storeOrderStatusQuery("pending_review"))).toBe(
+    expect(buildStoreOrderQuery({ status: "pending_review" })).toBe(
       "page=1&page_size=20&status=pending_review",
     );
-    expect(buildStoreOrderQuery(storeOrderStatusQuery(""))).toBe("page=1&page_size=20");
+    expect(buildStoreOrderQuery({ status: "" })).toBe("page=1&page_size=20");
   });
 });
 
@@ -300,3 +401,36 @@ it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
     }
   },
 );
+
+describe("payment after delivery", () => {
+  it.each(["105000", "0"])("confirms an order without a receipt for total %s", (total) => {
+    expect(getStoreOrderActions(order({ total_vnd: total }))).toEqual([
+      "confirm",
+      "cancel",
+      "change_delivery_date",
+    ]);
+  });
+  it("records payment only on a delivered order", () => {
+    expect(getStoreOrderActions(order({ status: "shipping" }))).not.toContain("record_payment");
+    expect(getStoreOrderActions(order({ status: "delivered" }))).toEqual(["record_payment"]);
+    expect(
+      getStoreOrderActions(order({ status: "completed", payment_status: "received" })),
+    ).toEqual([]);
+  });
+});
+
+describe("Invoice printing", () => {
+  it.each([
+    ["pending_review", null, false],
+    ["preparing", null, false],
+    ["cancelled", null, false],
+    ["cancelled", "invalid", false],
+    ["pending_delivery", "2026-10-31T09:00:00Z", true],
+    ["shipping", "2026-10-31T09:00:00Z", true],
+    ["delivered", null, true],
+    ["completed", null, true],
+    ["cancelled", "2026-10-31T09:00:00Z", true],
+  ] as const)("%s with prepared_at %s prints: %s", (status, prepared_at, expected) => {
+    expect(canPrintStoreInvoice({ status, prepared_at })).toBe(expected);
+  });
+});

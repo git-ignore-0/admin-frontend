@@ -1,20 +1,45 @@
 "use client";
 
-import Image from "next/image";
-import Link from "next/link";
+import {
+  Box,
+  Button,
+  Divider,
+  Group,
+  Paper,
+  Select,
+  Skeleton,
+  Stack,
+  Table,
+  Text,
+} from "@mantine/core";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { DataListRecordLink } from "@/components/data-list-record-link";
+import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
+import { ProductLifecycleStatus } from "@/components/product-lifecycle-status";
+import { ProductThumbnail } from "@/components/product-thumbnail";
+import { RecoveryAlert } from "@/components/recovery-alert";
+import { SortableTh } from "@/components/sortable-th";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { formatAdminDate } from "@/lib/admin-date";
 import { listStoreCategories, listStoreProducts } from "@/lib/commerce-api";
-import { requestErrorMessage } from "@/lib/client-error";
-import { mediaUrlForWidth } from "@/lib/media";
-import { categoryPath } from "@/lib/store-categories";
-import type { StoreCategory, StoreProduct } from "@/lib/types";
+import { formatCommercePrice } from "@/lib/commerce-quantity";
+import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
+import { buildCategoryOptions } from "@/lib/store-categories";
+import {
+  DEFAULT_PRODUCT_LIST_SORT,
+  DEFAULT_PRODUCT_LIST_STATUS,
+  readStoreProductListContext,
+  STORE_PRODUCTS_PATH,
+  storeProductHref,
+} from "@/lib/store-product-navigation";
+import type { SortDirection, StoreCategory, StoreProduct, StoreProductSort } from "@/lib/types";
 import { usePaginatedList } from "@/lib/use-paginated-list";
 
 function booleanFilter(value: string) {
@@ -26,16 +51,19 @@ export function StoreProductList() {
   const copy = t.storeCatalog;
   const router = useRouter();
   const searchParams = useSearchParams();
-  const search = searchParams.get("search") ?? "";
-  const categoryId = searchParams.get("category_id") ?? "";
-  const active = searchParams.get("is_active") ?? "";
-  const published = searchParams.get("is_published") ?? "";
-  const csa = searchParams.get("csa_eligible") ?? "";
+  const { search, categoryId, status, csa, sort, page } = readStoreProductListContext(searchParams);
+  const nameLocale = sort.startsWith("name_") ? locale : undefined;
+  const activeFilterCount = [categoryId, status !== DEFAULT_PRODUCT_LIST_STATUS, csa].filter(
+    Boolean,
+  ).length;
+  const hasAppliedFilters = Boolean(search || activeFilterCount);
   const [query, setQuery] = useState(search);
-  const [categories, setCategories] = useState<StoreCategory[]>([]);
-  const [categoryError, setCategoryError] = useState("");
+  const sortFocus = useRef<string | null>(null);
+  const filters = useListFilterDraft({ categoryId, status, csa });
+  const [categoryRows, setCategories] = useState<StoreCategory[] | null>(null);
+  const [categoryError, setCategoryError] = useState<unknown>(null);
   const [categoryRetry, setCategoryRetry] = useState(0);
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const categoryRequest = useRef<AbortController | null>(null);
 
   useEffect(() => setQuery(search), [search]);
 
@@ -45,239 +73,373 @@ export function StoreProductList() {
       if (value) params.set(key, value);
       else params.delete(key);
     }
+    params.delete("is_active");
+    params.delete("is_published");
     const next = params.toString();
-    router.push(`/store-catalog/products${next ? `?${next}` : ""}`, { scroll: false });
+    router.push(`${STORE_PRODUCTS_PATH}${next ? `?${next}` : ""}`, { scroll: false });
   }
 
   useEffect(() => {
-    let cancelled = false;
-    listStoreCategories()
+    const controller = new AbortController();
+    categoryRequest.current = controller;
+    listStoreCategories(undefined, controller.signal)
       .then((items) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setCategories(items);
-          setCategoryError("");
+          setCategoryError(null);
         }
       })
       .catch((caught) => {
-        if (!cancelled) setCategoryError(requestErrorMessage(caught, t));
+        if (!controller.signal.aborted) {
+          setCategories(null);
+          setCategoryError(caught);
+        }
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [categoryRetry, t]);
+    return () => controller.abort();
+  }, [categoryRetry]);
 
   const fetchPage = useCallback(
-    (page: number) =>
-      listStoreProducts({
-        page,
-        search,
-        category_id: categoryId || undefined,
-        is_active: booleanFilter(active),
-        is_published: booleanFilter(published),
-        csa_eligible: booleanFilter(csa),
-      }),
-    [search, categoryId, active, published, csa],
+    (page: number, signal: AbortSignal) =>
+      listStoreProducts(
+        {
+          page,
+          search,
+          category_id: categoryId || undefined,
+          status: status === DEFAULT_PRODUCT_LIST_STATUS ? undefined : status,
+          csa_eligible: booleanFilter(csa),
+          sort: sort === DEFAULT_PRODUCT_LIST_SORT ? undefined : sort,
+          locale: nameLocale,
+        },
+        signal,
+      ),
+    [search, categoryId, status, csa, sort, nameLocale],
   );
-  const getErrorMessage = useCallback((caught: unknown) => requestErrorMessage(caught, t), [t]);
+  const getErrorMessage = useCallback(
+    (caught: unknown) => {
+      if (isProtectedDataError(caught)) {
+        categoryRequest.current?.abort();
+        setCategories(null);
+      }
+      return requestErrorMessage(caught, t);
+    },
+    [t],
+  );
   const { items, meta, loading, error, reload, setPage } = usePaginatedList<StoreProduct>({
     fetchPage,
     getErrorMessage,
     controlledPage: page,
+    enabled: !isProtectedDataError(categoryError),
+    requestKey: JSON.stringify([search, categoryId, status, csa, sort, nameLocale]),
     onPage: (next) => navigate({ page: next > 1 ? String(next) : "" }),
   });
+  const lastPage = meta ? Math.max(1, Math.ceil(meta.total / meta.page_size)) : page;
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (query.trim() === search && page === 1) reload();
-    else navigate({ search: query.trim(), page: "" });
+  useEffect(() => {
+    if (loading || page <= lastPage) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("page", String(lastPage));
+    router.replace(storeProductHref(params), { scroll: false });
+  }, [lastPage, loading, page, router, searchParams]);
+
+  function reloadProducts() {
+    if (categoryRows === null && categoryRequest.current?.signal.aborted) {
+      setCategoryRetry((value) => value + 1);
+    }
+    reload();
   }
-  const labels = new Map(
-    categories.map((item) => [item.id, categoryPath(item, categories, locale)]),
-  );
-  return (
-    <section aria-busy={loading}>
-      <ListToolbar
-        busy={loading}
-        clearLabel={t.common.clearFilters}
-        filter={
-          <>
-            <label className="field">
-              <span>{copy.category}</span>
-              <select
-                className="input"
-                value={categoryId}
-                onChange={(event) => navigate({ category_id: event.target.value, page: "" })}
-              >
-                <option value="">{copy.all}</option>
-                {categories.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {categoryPath(item, categories, locale)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>{copy.status}</span>
-              <select
-                className="input"
-                value={published}
-                onChange={(event) => navigate({ is_published: event.target.value, page: "" })}
-              >
-                <option value="">{copy.all}</option>
-                <option value="true">{copy.published}</option>
-                <option value="false">{copy.draft}</option>
-              </select>
-            </label>
-            <label className="field">
-              <span>{copy.activeLabel}</span>
-              <select
-                className="input"
-                value={active}
-                onChange={(event) => navigate({ is_active: event.target.value, page: "" })}
-              >
-                <option value="">{copy.all}</option>
-                <option value="true">{copy.active}</option>
-                <option value="false">{copy.inactive}</option>
-              </select>
-            </label>
-            <label className="field">
-              <span>{copy.saleType}</span>
-              <select
-                className="input"
-                value={csa}
-                onChange={(event) => navigate({ csa_eligible: event.target.value, page: "" })}
-              >
-                <option value="">{copy.all}</option>
-                <option value="true">{copy.csaSaleOption}</option>
-                <option value="false">{copy.retailOnly}</option>
-              </select>
-            </label>
-          </>
-        }
-        hasFilters={Boolean(query || search || categoryId || active || published || csa)}
-        onClear={() => {
-          setQuery("");
-          navigate({
-            search: "",
-            category_id: "",
-            is_active: "",
-            is_published: "",
-            csa_eligible: "",
-            page: "",
-          });
-        }}
-        onQueryChange={setQuery}
-        onSubmit={submit}
-        placeholder={copy.searchProduct}
-        query={query}
-        resultCount={meta?.total}
-        resultCountLabel={t.common.resultCount}
-        resultCountSingularLabel={t.common.resultCountSingular}
-        searchLabel={copy.search}
-        searchSubmitLabel={copy.search}
-      />
-      {categoryError && (
-        <p className="error-box" role="alert">
-          {categoryError}{" "}
-          <button
-            className="button secondary"
-            onClick={() => setCategoryRetry((value) => value + 1)}
-          >
-            {t.common.retry}
-          </button>
-        </p>
-      )}
-      <ListState
-        empty={copy.noProducts}
-        error={error}
-        hasData={items !== null}
-        isEmpty={items?.length === 0}
-        loading={loading}
-        loadingLabel={copy.loading}
-        onRetry={reload}
-        retryLabel={t.common.retry}
-      />
-      {items && items.length > 0 && (
-        <div className="table-wrap">
-          <table className="table store-product-table">
-            <thead>
-              <tr>
-                <th>{copy.productName}</th>
-                <th>{copy.category}</th>
-                <th>{copy.price}</th>
-                <th>{copy.saleType}</th>
-                <th>{copy.status}</th>
-                <th>{copy.updatedAt}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const name =
-                  item.translations.find((value) => value.locale === locale)?.name ||
-                  item.translations[0]?.name ||
-                  item.sku;
+
+  function submit(value: string) {
+    const applied = value.trim();
+    if (applied === search && page === 1) reloadProducts();
+    else navigate({ search: applied, page: "" });
+  }
+
+  function clearFilters() {
+    setQuery("");
+    navigate({ search: "", category_id: "", status: "", csa_eligible: "", page: "" });
+  }
+
+  const { categoryOptions, labels } = useMemo(() => {
+    const options = buildCategoryOptions(categoryRows ?? [], locale);
+    return {
+      categoryOptions: [{ value: "", label: copy.all }, ...options],
+      labels: new Map(options.map(({ value, label }) => [value, label])),
+    };
+  }, [categoryRows, locale, copy.all]);
+  const initialLoading = items === null && loading;
+  const columns: {
+    label: string;
+    sortColumn?: "name" | "price" | "updated";
+    firstDirection?: SortDirection;
+  }[] = [
+    { label: copy.productName, sortColumn: "name", firstDirection: "asc" },
+    { label: copy.category },
+    { label: copy.price, sortColumn: "price" },
+    { label: copy.saleType },
+    { label: copy.status },
+    { label: copy.updatedAt, sortColumn: "updated" },
+  ];
+  const sortBy = (next: StoreProductSort) =>
+    navigate({ sort: next === DEFAULT_PRODUCT_LIST_SORT ? "" : next, page: "" });
+  const table = (
+    <Table.ScrollContainer
+      type="native"
+      minWidth={700}
+      role="region"
+      aria-label={copy.products}
+      aria-hidden={initialLoading || undefined}
+      tabIndex={initialLoading ? undefined : 0}
+      style={{ outlineOffset: -2 }}
+    >
+      <Table aria-label={copy.products} aria-busy={loading || undefined} withRowBorders>
+        <Table.Thead>
+          <Table.Tr>
+            {columns.map(({ label, sortColumn, firstDirection = "desc" }) =>
+              sortColumn ? (
+                <SortableTh
+                  key={label}
+                  column={sortColumn}
+                  sort={sort}
+                  firstDirection={firstDirection}
+                  disabled={initialLoading}
+                  focusRef={sortFocus}
+                  onSort={sortBy}
+                >
+                  {label}
+                </SortableTh>
+              ) : (
+                <Table.Th key={label} scope="col">
+                  {label}
+                </Table.Th>
+              ),
+            )}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {initialLoading
+            ? Array.from({ length: 5 }, (_, row) => (
+                <Table.Tr key={row}>
+                  {columns.map(({ label }) => (
+                    <Table.Td key={label}>
+                      <Skeleton height={label === copy.productName ? 48 : 16} width="72%" />
+                    </Table.Td>
+                  ))}
+                </Table.Tr>
+              ))
+            : items?.map((item) => {
+                const translation =
+                  item.translations.find((value) => value.locale === locale && value.name) ||
+                  item.translations[0];
+                const name = translation?.name || item.sku;
                 return (
-                  <tr key={item.id}>
-                    <td data-label={copy.productName}>
-                      <div className="store-product-identity">
-                        {item.primary_image && (
-                          <Image
-                            alt=""
-                            src={mediaUrlForWidth(item.primary_image, 96)}
-                            width={48}
-                            height={48}
-                            unoptimized
-                          />
-                        )}
-                        <div>
-                          <Link
-                            className="csa-list-primary-link"
-                            href={`/store-catalog/products/${item.id}`}
+                  <Table.Tr key={item.id}>
+                    <Table.Td>
+                      <Group gap="sm" wrap="nowrap" miw={0}>
+                        <ProductThumbnail image={item.primary_image} />
+                        <Stack
+                          gap="calc(var(--mantine-spacing-xs) / 2)"
+                          miw={0}
+                          style={{ overflowWrap: "anywhere" }}
+                        >
+                          <DataListRecordLink
+                            component={AdminNavigationLink}
+                            href={storeProductHref(searchParams, item.id)}
                           >
                             {name}
-                          </Link>
-                          <small className="table-secondary">{item.sku}</small>
-                        </div>
-                      </div>
-                    </td>
-                    <td data-label={copy.category}>
+                          </DataListRecordLink>
+                          {translation?.subtitle?.trim() && (
+                            <Text size="sm" c="dimmed" lineClamp={2}>
+                              {translation.subtitle}
+                            </Text>
+                          )}
+                          <Text size="sm" c="dimmed">
+                            {item.sku}
+                          </Text>
+                        </Stack>
+                      </Group>
+                    </Table.Td>
+                    <Table.Td style={{ overflowWrap: "anywhere" }}>
                       {labels.get(item.category_id) ?? item.category_slug}
-                    </td>
-                    <td data-label={copy.price}>
-                      {new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US").format(
-                        BigInt(item.retail_price_vnd),
-                      )}{" "}
-                      ₫
-                    </td>
-                    <td data-label={copy.saleType}>
+                    </Table.Td>
+                    <Table.Td>
+                      {formatCommercePrice(item.retail_price_vnd, locale, item.sale_mode)}
+                    </Table.Td>
+                    <Table.Td>
                       {item.csa_quota_group_id ? copy.csaEligible : copy.retailOnly}
-                    </td>
-                    <td data-label={copy.status}>
-                      <span className={`badge ${item.is_published ? "" : "warm"}`}>
-                        {item.is_published ? copy.published : copy.draft}
-                      </span>{" "}
-                      {!item.is_active && <span className="badge warm">{copy.inactive}</span>}
-                    </td>
-                    <td data-label={copy.updatedAt}>{formatAdminDate(item.updated_at)}</td>
-                  </tr>
+                    </Table.Td>
+                    <Table.Td>
+                      <ProductLifecycleStatus status={item.status} />
+                    </Table.Td>
+                    <Table.Td>
+                      <Text component="time" dateTime={item.updated_at} size="sm" c="dimmed">
+                        {formatAdminDate(item.updated_at)}
+                      </Text>
+                    </Table.Td>
+                  </Table.Tr>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {meta && (
-        <Pagination
-          disabled={loading}
-          nextLabel={t.common.next}
-          onPage={setPage}
-          page={meta.page}
-          pageSize={meta.page_size}
-          previousLabel={t.common.previous}
-          summary={t.common.pagination}
-          total={meta.total}
-        />
-      )}
-    </section>
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+
+  return (
+    <Stack component="section" aria-busy={loading} gap="md" miw={0}>
+      <PageHeading title={copy.products} visuallyHiddenTitle />
+      <ListToolbar
+        busy={loading}
+        refresh={{
+          label: t.common.refreshList,
+          onRefresh: reloadProducts,
+          loading: loading && items !== null,
+          disabled: initialLoading,
+        }}
+        primaryAction={
+          <Button
+            component={AdminNavigationLink}
+            href={storeProductHref(searchParams, undefined, "new")}
+          >
+            {copy.addProduct}
+          </Button>
+        }
+        search={{
+          label: copy.search,
+          placeholder: copy.searchProduct,
+          value: query,
+          appliedValue: search,
+          formatAppliedValue: (value) => t.users.appliedSearch.replace("{query}", value),
+          onChange: setQuery,
+          onSubmit: submit,
+          clearLabel: t.common.clearFilters,
+          onClear: clearFilters,
+        }}
+        filterPopover={{
+          label: t.users.filter,
+          activeCount: activeFilterCount,
+          clearLabel: t.common.clearFilters,
+          onOpen: filters.reset,
+          onDismiss: filters.reset,
+          clearDisabled: !activeFilterCount && !filters.changed,
+          onClear: () => {
+            filters.setDraft({ categoryId: "", status: DEFAULT_PRODUCT_LIST_STATUS, csa: "" });
+            if (activeFilterCount)
+              navigate({ category_id: "", status: "", csa_eligible: "", page: "" });
+          },
+          apply: {
+            label: t.users.applyFilters,
+            disabled: !filters.changed,
+            onApply: () =>
+              navigate({
+                category_id: filters.draft.categoryId,
+                status:
+                  filters.draft.status === DEFAULT_PRODUCT_LIST_STATUS ? "" : filters.draft.status,
+                csa_eligible: filters.draft.csa,
+                page: "",
+              }),
+          },
+          children: (
+            <>
+              <Select
+                {...listFilterSelectProps}
+                role="combobox"
+                label={copy.category}
+                disabled={loading}
+                value={filters.draft.categoryId}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({ ...current, categoryId: value ?? "" }))
+                }
+                data={categoryOptions}
+              />
+              <Select
+                {...listFilterSelectProps}
+                role="combobox"
+                label={copy.status}
+                disabled={loading}
+                value={filters.draft.status}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({
+                    ...current,
+                    status:
+                      value === "draft" || value === "active" || value === "discontinued"
+                        ? value
+                        : DEFAULT_PRODUCT_LIST_STATUS,
+                  }))
+                }
+                data={[
+                  { value: "all", label: copy.all },
+                  { value: "draft", label: copy.productDraft },
+                  { value: "active", label: copy.selling },
+                  { value: "discontinued", label: copy.discontinued },
+                ]}
+              />
+              <Select
+                {...listFilterSelectProps}
+                role="combobox"
+                label={copy.saleType}
+                disabled={loading}
+                value={filters.draft.csa}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({
+                    ...current,
+                    csa: value === "true" || value === "false" ? value : "",
+                  }))
+                }
+                data={[
+                  { value: "", label: copy.all },
+                  { value: "true", label: copy.csaSaleOption },
+                  { value: "false", label: copy.retailOnly },
+                ]}
+              />
+            </>
+          ),
+        }}
+      />
+      <Paper w="100%" miw={0} style={{ overflow: "hidden" }}>
+        {categoryError != null && (
+          <Box p="md">
+            <RecoveryAlert
+              message={requestErrorMessage(categoryError, t)}
+              retryLabel={t.common.retry}
+              onRetry={() => setCategoryRetry((value) => value + 1)}
+            />
+          </Box>
+        )}
+        {Boolean(items?.length) && table}
+        <Box p={error && !loading ? "md" : undefined}>
+          <ListState
+            embedded
+            empty={copy.noProducts}
+            error={loading ? "" : error}
+            hasData={items !== null}
+            isEmpty={items?.length === 0}
+            loading={initialLoading}
+            loadingLabel={copy.loading}
+            loadingPlaceholder={initialLoading ? table : undefined}
+            noResults={hasAppliedFilters ? copy.noMatchingProducts : undefined}
+            onRetry={reloadProducts}
+            retryLabel={t.common.retry}
+          />
+        </Box>
+        {meta && (
+          <>
+            <Divider />
+            <Box px="md" py="sm">
+              <Pagination
+                disabled={loading}
+                nextLabel={t.common.next}
+                onPage={setPage}
+                page={meta.page}
+                pageSize={meta.page_size}
+                previousLabel={t.common.previous}
+                resultCountLabel={t.common.resultCount}
+                resultCountSingularLabel={t.common.resultCountSingular}
+                summary={t.common.pagination}
+                total={meta.total}
+              />
+            </Box>
+          </>
+        )}
+      </Paper>
+    </Stack>
   );
 }
