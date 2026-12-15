@@ -124,7 +124,7 @@ it.each([
       group: "product",
       page: 1,
       search: "",
-      sort: "name",
+      sort: "name_asc",
       start: "2026-12-01",
       end: "2026-12-07",
     }).queryKey,

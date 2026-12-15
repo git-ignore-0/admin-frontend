@@ -5,11 +5,17 @@ import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import { isCommerceSaleMode, type CommerceSaleMode } from "@/lib/commerce-quantity";
-import { stockWriteOffKinds, type PaginationMeta } from "@/lib/types";
+import { stockWriteOffKinds, type ListSort, type PaginationMeta } from "@/lib/types";
 
 export const stockHistoryTypes = ["receipt", "sale", "return", ...stockWriteOffKinds] as const;
 export type StockHistoryType = (typeof stockHistoryTypes)[number];
-export const stockLedgerSorts = ["waste", "name"] as const;
+export const DEFAULT_STOCK_LEDGER_SORT = "waste_desc";
+export const stockLedgerSorts = [
+  DEFAULT_STOCK_LEDGER_SORT,
+  "waste_asc",
+  "name_asc",
+  "name_desc",
+] as const satisfies readonly ListSort[];
 export type StockLedgerSort = (typeof stockLedgerSorts)[number];
 export type StockLedgerGroup = "product" | "farm";
 

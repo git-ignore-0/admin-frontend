@@ -35,7 +35,6 @@ export function StockHistoryList({
   filterPopover,
   onClearTypes,
   onPage,
-  onAccessLost,
 }: {
   filter: StockHistoryFilter;
   /** Product and Farm columns; a screen fixed to one of them hides it. */
@@ -43,12 +42,11 @@ export function StockHistoryList({
   filterPopover: ListFilterOptions;
   onClearTypes: () => void;
   onPage: (page: number) => void;
-  onAccessLost?: (cause: unknown) => void;
 }) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
   const typeLabel = filter.types?.map((type) => s.historyTypes[type]).join(", ");
-  const result = useQuery({ ...stockHistoryQuery(filter) });
+  const result = useQuery(stockHistoryQuery(filter));
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
   const data = denied || result.isPlaceholderData ? undefined : result.data;
@@ -58,9 +56,6 @@ export function StockHistoryList({
     ? Math.max(1, Math.ceil(data.meta.total / data.meta.page_size))
     : filter.page;
 
-  useEffect(() => {
-    if (denied) onAccessLost?.(result.error);
-  }, [denied, onAccessLost, result.error]);
   const settled = Boolean(data);
   useEffect(() => {
     if (settled && lastPage < filter.page) onPage(lastPage);

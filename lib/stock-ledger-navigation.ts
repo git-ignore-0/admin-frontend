@@ -2,6 +2,7 @@ import { adminTodayIso } from "@/lib/admin-date";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { isStockDay, stockBatchRangeForPreset } from "@/lib/farm-stock";
 import {
+  DEFAULT_STOCK_LEDGER_SORT,
   stockHistoryTypes,
   stockLedgerSorts,
   type StockHistoryType,
@@ -147,7 +148,11 @@ export function readStockLedgerView(
     search: Array.from(search?.get(names.search)?.trim() ?? "")
       .slice(0, 200)
       .join(""),
-    sort: stockLedgerSorts.includes(sort as StockLedgerSort) ? (sort as StockLedgerSort) : "waste",
+    // Old bookmarks used bare column names. Bare waste is also the default.
+    sort:
+      sort === "name"
+        ? "name_asc"
+        : (stockLedgerSorts.find((value) => value === sort) ?? DEFAULT_STOCK_LEDGER_SORT),
     page: readPage(search?.get(names.page)),
   };
 }
@@ -193,7 +198,8 @@ export function withStockParams(href: string, values: StockParams) {
     set(names.end, values.period?.end);
   }
   if (values.search !== undefined) set(names.search, values.search.trim());
-  if (values.sort !== undefined) set(names.sort, values.sort === "waste" ? "" : values.sort);
+  if (values.sort !== undefined)
+    set(names.sort, values.sort === DEFAULT_STOCK_LEDGER_SORT ? "" : values.sort);
   if (values.page !== undefined) set(names.page, values.page > 1 ? String(values.page) : "");
   if (values.farmId !== undefined) set(names.farm, values.farmId ?? "");
   if (values.categoryId !== undefined) set(names.category, values.categoryId ?? "");

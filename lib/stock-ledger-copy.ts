@@ -1,5 +1,5 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
-import type { StockHistoryType, StockLedgerSort } from "@/lib/stock-ledger-api";
+import type { StockHistoryType } from "@/lib/stock-ledger-api";
 import type { StockPeriodPreset } from "@/lib/stock-ledger-navigation";
 import type { StockBatchStatus, StockWriteOffKind } from "@/lib/types";
 
@@ -101,11 +101,6 @@ const copy = {
     ledgerSearchSubmit: "Tìm",
     ledgerSearchClear: "Xóa tìm kiếm",
     refresh: "Tải lại",
-    sort: "Sắp xếp",
-    sorts: {
-      waste: "Bỏ đi nhiều nhất",
-      name: "Tên",
-    } satisfies Record<StockLedgerSort, string>,
     columns: {
       product: "Sản phẩm",
       farm: "Trang trại",
@@ -242,11 +237,6 @@ const copy = {
     ledgerSearchSubmit: "Search",
     ledgerSearchClear: "Clear search",
     refresh: "Refresh",
-    sort: "Sort by",
-    sorts: {
-      waste: "Most wasted",
-      name: "Name",
-    } satisfies Record<StockLedgerSort, string>,
     columns: {
       product: "Product",
       farm: "Farm",

@@ -114,12 +114,12 @@ it("reads ledger pages with product counts or Farm totals", async () => {
     group: "product",
     farmId,
     search: "cải",
-    sort: "waste",
+    sort: "waste_desc",
     page: 1,
   });
   expect(products.meta.summary).toEqual(summary);
   expect(fetchMock.mock.calls[0][0]).toBe(
-    "/api/backend/admin/stock-ledger?start=2026-12-01&end=2026-12-31&group=product&sort=waste" +
+    "/api/backend/admin/stock-ledger?start=2026-12-01&end=2026-12-31&group=product&sort=waste_desc" +
       `&page=1&farm_id=${farmId}&search=c%E1%BA%A3i`,
   );
 
@@ -136,7 +136,7 @@ it("reads ledger pages with product counts or Farm totals", async () => {
     group: "farm",
     productId,
     search: "",
-    sort: "name",
+    sort: "name_asc",
     page: 1,
   });
   expect(farms.meta.summary.product.id).toBe(productId);
@@ -160,7 +160,7 @@ it("reads ledger pages with product counts or Farm totals", async () => {
     group: "farm",
     productId,
     search: "",
-    sort: "name",
+    sort: "name_asc",
     page: 1,
   });
   expect(now.meta.summary.stock).toEqual({ reserved: 4, sellable: 9 });
@@ -174,14 +174,14 @@ it("reads ledger pages with product counts or Farm totals", async () => {
     productId,
     farmId,
     search: "",
-    sort: "name" as const,
+    sort: "name_asc" as const,
     page: 1,
   };
   const farmMeta = { ...ledgerMeta, summary: { product, totals: [{ unit, ...numbers }] } };
   fetchMock.mockResolvedValueOnce(Response.json({ data: [farmRow], meta: farmMeta }));
   expect((await listStockLedger(narrowed)).data.map((row) => row.farm?.id)).toEqual([farmId]);
   expect(fetchMock.mock.lastCall?.[0]).toBe(
-    "/api/backend/admin/stock-ledger?start=2026-12-01&end=2026-12-31&group=farm&sort=name" +
+    "/api/backend/admin/stock-ledger?start=2026-12-01&end=2026-12-31&group=farm&sort=name_asc" +
       `&page=1&farm_id=${farmId}&product_id=${productId}`,
   );
   fetchMock.mockResolvedValueOnce(
@@ -219,7 +219,7 @@ it("reads ledger pages with product counts or Farm totals", async () => {
         group: "farm",
         productId,
         search: "",
-        sort: "name",
+        sort: "name_asc",
         page: 1,
       }),
     ).rejects.toThrow("invalid_response");
@@ -237,7 +237,7 @@ it("reads ledger pages with product counts or Farm totals", async () => {
         end: "2026-12-31",
         group: "product",
         search: "",
-        sort: "waste",
+        sort: "waste_desc",
         page: 1,
       }),
     ).rejects.toThrow("invalid_response");
@@ -267,7 +267,7 @@ it("reads stock URL state with safe defaults and writes only its own parameters"
     start: "2026-12-01",
     end: "2026-12-31",
     search: "",
-    sort: "waste",
+    sort: "waste_desc",
     page: 1,
   });
   const month = { start: "2026-12-01", end: "2026-12-31" };
@@ -289,13 +289,13 @@ it("reads stock URL state with safe defaults and writes only its own parameters"
 
   expect(
     withStockParams(`/stock?search=xanh&page=4&farm=${farmId}`, {
-      sort: "name",
+      sort: "name_asc",
       page: 1,
       farmId: null,
       types: ["damaged", "lost"],
       tab: "history",
     }),
-  ).toBe("/stock?search=xanh&tab=history&sort=name&type=damaged%2Clost");
+  ).toBe("/stock?search=xanh&tab=history&sort=name_asc&type=damaged%2Clost");
   expect(stockReceiptHref({ farmId, productId })).toBe(
     `/stock/receipts/new?farm=${farmId}&product=${productId}`,
   );
@@ -348,7 +348,7 @@ it("reads an opening below zero left by a lowered receipt", async () => {
     end: "2026-12-02",
     group: "product",
     search: "",
-    sort: "waste",
+    sort: "waste_desc",
     page: 1,
   });
   expect(page.data[0]).toMatchObject({ opening: -5, closing: 5 });
@@ -373,5 +373,21 @@ it("keys units so labels containing the separator never collide", () => {
   // The same size written two ways is still one unit.
   expect(unitKey({ ...unit, unit_label_vi: "bó", unit_label_en: "bunch" })).toBe(
     unitKey({ ...unit, unit_size: "0.500", unit_label_vi: "bó", unit_label_en: "bunch" }),
+  );
+});
+
+it.each([
+  ["name", "name_asc"],
+  ["waste", "waste_desc"],
+  ["name_asc", "name_asc"],
+  ["name_desc", "name_desc"],
+  ["waste_asc", "waste_asc"],
+  ["waste_desc", "waste_desc"],
+  ["sold_desc", "waste_desc"],
+] as const)("reads stock sort %s and writes its canonical URL", (raw, expected) => {
+  const { sort } = readStockLedgerView(new URLSearchParams({ sort: raw }));
+  expect(sort).toBe(expected);
+  expect(withStockParams("/stock?sort=name&page=3", { sort, page: 1 })).toBe(
+    expected === "waste_desc" ? "/stock" : `/stock?sort=${expected}`,
   );
 });

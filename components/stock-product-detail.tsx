@@ -2,7 +2,7 @@
 
 import { Button, Group, Select, Stack, Tabs, Text, Title } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
 
@@ -21,7 +21,7 @@ import { StockHistoryPanel } from "@/components/stock-history-panel";
 import { StockLedgerPanel } from "@/components/stock-ledger-table";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
-import { stockLedgerQuery } from "@/lib/stock-ledger-api";
+import { DEFAULT_STOCK_LEDGER_SORT, stockLedgerQuery } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import {
   readStockFarm,
@@ -64,14 +64,33 @@ export function StockProductDetail({ productId }: { productId: string }) {
       go({ ...change, ...(change.farmId !== undefined ? { page: 1, historyPage: 1 } : {}) }),
     [go],
   );
+  // Even a filtered ledger carries the whole product's stock and Farm picker.
+  const ledgerFarmId = tab === "ledger" ? urlFarmId : undefined;
   const ledger = useQuery({
-    ...stockLedgerQuery({ ...view, group: "farm", productId }),
-    placeholderData: keepPreviousData,
+    ...stockLedgerQuery({ ...view, group: "farm", productId, farmId: ledgerFarmId }),
+    placeholderData: (previous) =>
+      previous?.meta.summary.product.id === productId ? previous : undefined,
   });
-  const denied = isProtectedDataError(ledger.error);
-  const summary = denied ? undefined : ledger.data?.meta.summary;
+  const summary = isProtectedDataError(ledger.error) ? undefined : ledger.data?.meta.summary;
   const product = summary?.product;
-  const rows = denied ? [] : (ledger.data?.data ?? []).flatMap((row) => (row.farm ? [row] : []));
+  // Older Core versions need unfiltered rows to fill in missing summary fields.
+  const needsRows = Boolean(summary && (!summary.stock || !summary.farms));
+  const fallback = useQuery({
+    ...stockLedgerQuery({
+      ...view,
+      group: "farm",
+      productId,
+      page: 1,
+      sort: DEFAULT_STOCK_LEDGER_SORT,
+    }),
+    enabled: Boolean(ledgerFarmId && needsRows),
+  });
+  const source = ledgerFarmId ? fallback : ledger;
+  // A placeholder may still contain just the previously selected Farm.
+  const rows =
+    needsRows && !source.isPlaceholderData && !isProtectedDataError(source.error)
+      ? (source.data?.data ?? []).filter((row) => row.farm)
+      : [];
   // A Farm has a row per unit it received the product in; only the current unit holds stock.
   const farms = rows.filter(
     (row, index) => rows.findIndex((other) => other.farm?.id === row.farm?.id) === index,
@@ -92,7 +111,13 @@ export function StockProductDetail({ productId }: { productId: string }) {
   const farm = useQuery({
     ...stockFarmQuery(selectedId ?? ""),
     // Only a Farm the loaded ledger does not list needs its own read.
-    enabled: Boolean(selectedId) && Boolean(ledger.data) && !selectedRow,
+    enabled: Boolean(
+      selectedId &&
+      summary &&
+      !ledger.isPlaceholderData &&
+      !selectedRow &&
+      (summary.farms || source.data),
+    ),
   });
   const selectedName = selectedRow
     ? farmName(selectedRow, locale)
@@ -197,7 +222,7 @@ export function StockProductDetail({ productId }: { productId: string }) {
           {product && (
             <Text size="sm" c="dimmed">
               {product.sku} · {locale === "vi" ? product.unit_label_vi : product.unit_label_en}
-              {farms.length > 0 &&
+              {(summary?.stock || farms.length > 0) &&
                 ` · ${s.stockNow
                   .replace("{sellable}", quantity(sellable))
                   .replace("{reserved}", quantity(reserved))}`}

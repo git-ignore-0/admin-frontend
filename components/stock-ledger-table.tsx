@@ -1,40 +1,37 @@
 "use client";
 
 import {
-  ActionIcon,
   Anchor,
   Box,
   Divider,
   Group,
   Stack,
   Table,
-  Select,
   Text,
   Tooltip,
   VisuallyHidden,
 } from "@mantine/core";
-import { IconAlertTriangle, IconInfoCircle, IconRefresh } from "@tabler/icons-react";
+import { IconAlertTriangle, IconInfoCircle } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
-import { StockCategoryFilter } from "@/components/stock-category-filter";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { DataState } from "@/components/nfv-controls";
-import { listFilterSelectProps, ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
+import { SortableTh } from "@/components/sortable-th";
+import { useStockFilters, type StockFarmFilter } from "@/components/stock-filters";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import {
   sameUnit,
   stockLedgerQuery,
-  stockLedgerSorts,
   currentUnit,
   unitKey,
   type StockFarmSummary,
@@ -44,14 +41,12 @@ import {
   type StockLedgerRow,
   type StockLedgerSort,
   type StockUnit,
-  type StockPeriod,
   type StockProductSummary,
 } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import type { StockLedgerView } from "@/lib/stock-ledger-navigation";
 
-export type StockLedgerChange = Partial<{
-  period: StockPeriod;
+type StockLedgerChange = Partial<{
   search: string;
   sort: StockLedgerSort;
   page: number;
@@ -68,12 +63,11 @@ type Props = {
   searchable?: boolean;
   onChange: (change: StockLedgerChange) => void;
   /** Farm picker for the filter popover; the screen chooses which Farms it offers. */
-  farmFilter?: (value: string | null, onChange: (value: string | null) => void) => ReactNode;
+  farmFilter: StockFarmFilter;
   primaryAction?: ReactNode;
   /** History of some movement types, for one row or (without a row) for the whole table. */
-  historyHref?: (types: readonly StockHistoryType[], row?: StockLedgerRow) => string;
-  rowHref?: (row: StockLedgerRow) => string;
-  onAccessLost?: (cause: unknown) => void;
+  historyHref: (types: readonly StockHistoryType[], row?: StockLedgerRow) => string;
+  rowHref: (row: StockLedgerRow) => string;
 };
 
 /**
@@ -135,30 +129,22 @@ export function StockLedgerPanel({
   onChange,
   historyHref,
   rowHref,
-  onAccessLost,
 }: Props) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
-  const filters = useListFilterDraft({
-    categoryId: categoryId ?? null,
-    farmId: farmId ?? null,
-    sort: view.sort,
-  });
+  const filterPopover = useStockFilters({ farmId, categoryId, productId, farmFilter, onChange });
+  const sortFocus = useRef<string | null>(null);
   const [searchDraft, setSearchDraft] = useState(view.search);
-  const result = useQuery({
-    ...stockLedgerQuery({ ...view, group, farmId, categoryId, productId }),
-  });
+  const result = useQuery(stockLedgerQuery({ ...view, group, farmId, categoryId, productId }));
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
   const data = denied || result.isPlaceholderData ? undefined : result.data;
   const initialLoading = result.isFetching && !data;
+  const waitingForNetwork = result.isPaused && !data;
   const showingError = Boolean(result.error && !result.isFetching);
   const lastPage = data ? Math.max(1, Math.ceil(data.meta.total / data.meta.page_size)) : view.page;
 
   useEffect(() => setSearchDraft(view.search), [view.search]);
-  useEffect(() => {
-    if (denied) onAccessLost?.(result.error);
-  }, [denied, onAccessLost, result.error]);
   const settled = Boolean(data);
   useEffect(() => {
     if (settled && lastPage < view.page) onChange({ page: lastPage });
@@ -171,11 +157,6 @@ export function StockLedgerPanel({
   const highWasteRate = meta?.high_waste_rate ?? 0.15;
   const highWasteCount =
     group === "product" ? ((meta?.summary as StockProductSummary | undefined)?.high_waste ?? 0) : 0;
-  const activeCount =
-    Number(Boolean(farmFilter && farmId)) +
-    Number(Boolean(categoryId)) +
-    Number(view.sort !== "waste");
-  const hasToolbar = searchable || group === "product" || Boolean(farmFilter);
   const unitLabel = (unit: StockUnit) =>
     locale === "vi" ? unit.unit_label_vi : unit.unit_label_en;
   // Two pack sizes can share a label; then the size tells their rows and totals apart.
@@ -236,7 +217,7 @@ export function StockLedgerPanel({
       const value = columnValue(numbers, column.key);
       const lossShown = "loss" in column && value > 0;
       let content = quantity(value, mode);
-      if (lossShown && historyHref)
+      if (lossShown)
         content = (
           <Anchor
             component={AdminNavigationLink}
@@ -251,12 +232,6 @@ export function StockLedgerPanel({
           >
             {content}
           </Anchor>
-        );
-      else if (lossShown)
-        content = (
-          <Text span c="red" inherit>
-            {content}
-          </Text>
         );
       return (
         <Table.Td key={column.key} style={numberCell}>
@@ -314,6 +289,12 @@ export function StockLedgerPanel({
     );
   }
 
+  const sortProps = {
+    sort: view.sort,
+    disabled: initialLoading,
+    focusRef: sortFocus,
+    onSort: (sort: StockLedgerSort) => onChange({ sort, page: 1 }),
+  };
   const columnCount = ledgerColumns.length + 3;
   const table = (
     <Table.ScrollContainer
@@ -327,9 +308,9 @@ export function StockLedgerPanel({
       <Table aria-label={s.ledgerTable} aria-busy={result.isFetching || undefined}>
         <Table.Thead>
           <Table.Tr>
-            <Table.Th scope="col">
+            <SortableTh {...sortProps} column="name" firstDirection="asc">
               {group === "product" ? s.columns.product : s.columns.farm}
-            </Table.Th>
+            </SortableTh>
             {ledgerColumns.map((column) => (
               <Table.Th key={column.key} scope="col" style={numberCell}>
                 <Group gap={4} wrap="nowrap" justify="flex-end">
@@ -362,9 +343,9 @@ export function StockLedgerPanel({
               <span aria-hidden>= </span>
               {s.columns.closing}
             </Table.Th>
-            <Table.Th scope="col" style={numberCell}>
+            <SortableTh {...sortProps} column="waste" firstDirection="desc" style={numberCell}>
               {s.columns.wasteRate}
-            </Table.Th>
+            </SortableTh>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -386,7 +367,7 @@ export function StockLedgerPanel({
                   <Table.Td>
                     <DataListRecordLink
                       component={AdminNavigationLink}
-                      href={rowHref?.(row) ?? ""}
+                      href={rowHref(row)}
                       data-record-link
                     >
                       {name}
@@ -430,152 +411,68 @@ export function StockLedgerPanel({
 
   return (
     <Stack gap="sm" miw={0}>
-      {hasToolbar && (
-        <ListToolbar
-          busy={result.isFetching}
-          growSearch
-          search={
-            searchable
-              ? {
-                  label: s.ledgerSearch,
-                  placeholder: s.ledgerSearchPlaceholder,
-                  value: searchDraft,
-                  onChange: setSearchDraft,
-                  onSubmit: (value) => onChange({ search: value, page: 1 }),
-                  submitLabel: s.ledgerSearchSubmit,
-                  clearLabel: s.ledgerSearchClear,
-                  onClear: () => {
-                    setSearchDraft("");
-                    onChange({ search: "", page: 1 });
-                  },
-                }
-              : undefined
-          }
-          filterPopover={
-            hasToolbar
-              ? {
-                  label: t.users.filter,
-                  activeCount,
-                  clearLabel: t.common.clearFilters,
-                  onOpen: filters.reset,
-                  onDismiss: filters.reset,
-                  clearDisabled: !filters.changed && !activeCount,
-                  onClear: () => {
-                    filters.setDraft({
-                      categoryId: null,
-                      farmId: farmFilter ? null : (farmId ?? null),
-                      sort: "waste",
-                    });
-                    if (activeCount)
-                      onChange({
-                        sort: "waste",
-                        page: 1,
-                        ...(categoryId ? { categoryId: null } : {}),
-                        ...(farmFilter && farmId ? { farmId: null } : {}),
-                      });
-                  },
-                  apply: {
-                    label: t.users.applyFilters,
-                    disabled: !filters.changed,
-                    onApply: () =>
-                      onChange({
-                        sort: filters.draft.sort,
-                        ...(filters.draft.categoryId !== (categoryId ?? null)
-                          ? { categoryId: filters.draft.categoryId }
-                          : {}),
-                        page: 1,
-                        ...(farmFilter && filters.draft.farmId !== (farmId ?? null)
-                          ? { farmId: filters.draft.farmId }
-                          : {}),
-                      }),
-                  },
-                  children: (
-                    <>
-                      {farmFilter?.(filters.draft.farmId, (value) =>
-                        filters.setDraft((current) => ({ ...current, farmId: value })),
-                      )}
-                      {group === "product" && (
-                        <StockCategoryFilter
-                          value={filters.draft.categoryId}
-                          onChange={(value) =>
-                            filters.setDraft((current) => ({ ...current, categoryId: value }))
-                          }
-                        />
-                      )}
-                      <Select
-                        {...listFilterSelectProps}
-                        role="combobox"
-                        label={s.sort}
-                        allowDeselect={false}
-                        value={filters.draft.sort}
-                        data={stockLedgerSorts.map((value) => ({ value, label: s.sorts[value] }))}
-                        onChange={(value) => {
-                          if (value)
-                            filters.setDraft((current) => ({
-                              ...current,
-                              sort: value as StockLedgerSort,
-                            }));
-                        }}
-                      />
-                    </>
-                  ),
-                }
-              : undefined
-          }
-          refresh={{
-            label: s.refresh,
-            onRefresh: () => result.refetch({ cancelRefetch: false }).then(() => undefined),
-            loading: result.isFetching,
-          }}
-          primaryAction={primaryAction}
-        />
-      )}
-      {(highWasteCount > 0 || !hasToolbar) && (
-        <Group justify="space-between" gap="sm" wrap="wrap">
-          {highWasteCount > 0 && (
-            <Group gap={4} c="red" wrap="nowrap">
-              <IconAlertTriangle size={16} aria-hidden />
-              <Text size="sm" inherit>
-                {s.highWasteCount
-                  .replace("{count}", String(highWasteCount))
-                  .replace("{rate}", percent(highWasteRate, locale))}
-              </Text>
-            </Group>
-          )}
-          {!hasToolbar && (
-            <Tooltip label={s.refresh}>
-              <ActionIcon
-                aria-label={s.refresh}
-                aria-busy={result.isFetching}
-                loading={result.isFetching}
-                disabled={result.isFetching}
-                onClick={() => void result.refetch({ cancelRefetch: false })}
-                type="button"
-                variant="default"
-                ml="auto"
-              >
-                <IconRefresh size={17} aria-hidden />
-              </ActionIcon>
-            </Tooltip>
-          )}
+      <ListToolbar
+        busy={result.isFetching}
+        growSearch
+        search={
+          searchable
+            ? {
+                label: s.ledgerSearch,
+                placeholder: s.ledgerSearchPlaceholder,
+                value: searchDraft,
+                onChange: setSearchDraft,
+                onSubmit: (value) => onChange({ search: value, page: 1 }),
+                submitLabel: s.ledgerSearchSubmit,
+                clearLabel: s.ledgerSearchClear,
+                onClear: () => {
+                  setSearchDraft("");
+                  onChange({ search: "", page: 1 });
+                },
+              }
+            : undefined
+        }
+        filterPopover={filterPopover}
+        refresh={{
+          label: s.refresh,
+          onRefresh: () => result.refetch({ cancelRefetch: false }).then(() => undefined),
+          loading: result.isFetching,
+        }}
+        primaryAction={primaryAction}
+      />
+      {highWasteCount > 0 && (
+        <Group gap={4} c="red" wrap="nowrap">
+          <IconAlertTriangle size={16} aria-hidden />
+          <Text size="sm" inherit>
+            {s.highWasteCount
+              .replace("{count}", String(highWasteCount))
+              .replace("{rate}", percent(highWasteRate, locale))}
+          </Text>
         </Group>
       )}
       <DataListPaper>
-        {Boolean(data?.data.length) && table}
-        <Box p={showingError || (data && result.isFetching) ? "md" : undefined}>
-          <ListState
-            embedded
-            loadingPlaceholder={table}
-            loading={result.isFetching}
-            loadingLabel={s.loadingLedger}
-            hasData={Boolean(data)}
-            isEmpty={data?.data.length === 0}
-            empty={categoryId || farmId || view.search ? s.stockFilteredEmpty : s.ledgerEmpty}
-            error={showingError ? requestErrorMessage(result.error, t) : ""}
-            onRetry={() => void result.refetch({ cancelRefetch: false })}
-            retryLabel={t.common.retry}
-          />
-        </Box>
+        {/* Keep the same scroll container while sorting the rightmost column. */}
+        {(initialLoading || Boolean(data?.data.length)) && table}
+        {waitingForNetwork ? (
+          <Text role="status" p="md" size="sm">
+            {t.users.offline}
+          </Text>
+        ) : initialLoading ? (
+          <VisuallyHidden role="status">{s.loadingLedger}</VisuallyHidden>
+        ) : (
+          <Box p={showingError || (data && result.isFetching) ? "md" : undefined}>
+            <ListState
+              embedded
+              loading={result.isFetching}
+              loadingLabel={s.loadingLedger}
+              hasData={Boolean(data)}
+              isEmpty={data?.data.length === 0}
+              empty={categoryId || farmId || view.search ? s.stockFilteredEmpty : s.ledgerEmpty}
+              error={showingError ? requestErrorMessage(result.error, t) : ""}
+              onRetry={() => void result.refetch({ cancelRefetch: false })}
+              retryLabel={t.common.retry}
+            />
+          </Box>
+        )}
         {data && (
           <>
             <Divider />
