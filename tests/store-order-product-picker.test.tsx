@@ -676,3 +676,34 @@ it("dismisses only the filter draft on Escape without closing the picker or losi
   fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
   expect(onClose).toHaveBeenCalledOnce();
 });
+
+it("explains a category load failure and retries on refresh without losing selection", async () => {
+  vi.mocked(listStoreCategories).mockRejectedValueOnce(new Error("network_error"));
+  vi.mocked(listStoreProducts).mockResolvedValue({
+    data: [active],
+    meta: { page: 1, page_size: 1, total: 1 },
+  });
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="delivered"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Select Basil/ }));
+  const filter = screen.getByRole("button", { name: "Filter" });
+  fireEvent.click(filter);
+  expect(
+    await screen.findByText("Could not connect. Check your network connection and try again."),
+  ).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Category" })).toBeDisabled();
+  fireEvent.click(filter);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(vi.mocked(listStoreCategories)).toHaveBeenCalledTimes(2));
+  fireEvent.click(filter);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Category" })).toBeEnabled());
+  expect(screen.getByRole("checkbox", { name: /Select Basil/ })).toBeChecked();
+});

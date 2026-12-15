@@ -209,7 +209,11 @@ export function StockHistoryList({
             loadingLabel={s.loadingHistory}
             hasData={Boolean(data)}
             isEmpty={data?.data.length === 0}
-            empty={filter.farmId || typeLabel ? s.historyFilteredEmpty : s.historyEmpty}
+            empty={
+              filter.farmId || filter.categoryId || typeLabel
+                ? s.stockFilteredEmpty
+                : s.historyEmpty
+            }
             error={showingError ? requestErrorMessage(result.error, t) : ""}
             onRetry={() => void result.refetch({ cancelRefetch: false })}
             retryLabel={t.common.retry}

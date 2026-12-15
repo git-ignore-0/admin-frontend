@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
@@ -92,12 +92,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.useRealTimers();
 });
 
 it("opens the product overview for all Farms while keeping Farm-specific stock links scoped", async () => {
   search = new URLSearchParams(`search=xanh&farm=${farmId}`);
   respond({
+    "admin/store-categories": { data: [] },
     "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
     [`admin/farms/${farmId}`]: { data: fullFarm },
   });
@@ -147,10 +149,11 @@ it("opens the product overview for all Farms while keeping Farm-specific stock l
     `/stock?search=xanh&farm=${farmId}&from=2026-11-01&to=2026-11-30`,
     { scroll: false },
   );
-  // One ledger page and one Farm label; no batch or source reads for list rows.
+  // Opening the filters loads categories once, with no batch or source reads for list rows.
   expect(paths()).toEqual([
     "/api/backend/admin/stock-ledger",
     `/api/backend/admin/farms/${farmId}`,
+    "/api/backend/admin/store-categories",
   ]);
 });
 
@@ -709,6 +712,7 @@ it("does not page a new filter by the previous filter's page count", async () =>
 
 it("reuses the selected Farm option without an extra draft label request", async () => {
   respond({
+    "admin/store-categories": { data: [] },
     "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
     "admin/farms": { data: [fullFarm], meta: { page: 1, page_size: 20, total: 1 } },
   });
@@ -720,7 +724,11 @@ it("reuses the selected Farm option without an extra draft label request", async
   await act(async () => fireEvent.click(option));
   expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
   expect(push).not.toHaveBeenCalled();
-  expect(paths()).toEqual(["/api/backend/admin/stock-ledger", "/api/backend/admin/farms"]);
+  expect(paths()).toEqual([
+    "/api/backend/admin/stock-ledger",
+    "/api/backend/admin/store-categories",
+    "/api/backend/admin/farms",
+  ]);
 });
 
 it("cannot change a draft through an already-open sort menu during background refresh", async () => {
@@ -860,4 +868,106 @@ it("does not offer to receive stock at a Farm that removed the product", async (
     await screen.findByText("Trang trại B đã gỡ sản phẩm này nên không nhập hàng được."),
   ).toBeVisible();
   expect(screen.queryByRole("link", { name: /Nhập hàng/u })).toBeNull();
+});
+
+it("applies a category to the ledger and history, then clears it from history", async () => {
+  const categoryId = "ebf1fc7e-b776-4f43-8972-65627b2f65ac";
+  search = new URLSearchParams("search=xanh&history_page=3");
+  respond({
+    "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
+    "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
+    "admin/store-categories": {
+      data: [
+        {
+          id: categoryId,
+          slug: "rau",
+          parent_id: null,
+          depth: 1,
+          sort_order: 0,
+          product_count: 1,
+          is_active: true,
+          has_children: false,
+          translations: [{ locale: "vi", name: "Rau", description: "" }],
+        },
+      ],
+    },
+  });
+  const navigate = () =>
+    act(() => {
+      search = new URL(push.mock.calls.at(-1)![0], "https://admin.test").searchParams;
+      listeners.forEach((listener) => listener());
+    });
+  const filtered = (path: string) =>
+    fetchMock.mock.calls.some(([url]) => {
+      const request = new URL(url, "https://admin.test");
+      return (
+        request.pathname.endsWith(path) && request.searchParams.get("category_id") === categoryId
+      );
+    });
+  view(<StockList />);
+  await screen.findByText("1 sản phẩm bỏ đi từ 15%");
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  const category = screen.getByRole("combobox", { name: "Danh mục" });
+  await waitFor(() => expect(category).toBeEnabled());
+  selectOption(category, categoryId);
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+  expect(push).toHaveBeenLastCalledWith(`/stock?search=xanh&category_id=${categoryId}`, {
+    scroll: false,
+  });
+  navigate();
+  await waitFor(() => expect(filtered("stock-ledger")).toBe(true));
+  fireEvent.click(screen.getByRole("tab", { name: "Lịch sử kho" }));
+  navigate();
+  await screen.findByText("Dập");
+  expect(filtered("stock-history")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(push).toHaveBeenLastCalledWith("/stock?search=xanh&tab=history", { scroll: false });
+});
+
+it("explains an empty ledger when a saved category no longer exists and lets users remove it", async () => {
+  search = new URLSearchParams("category_id=ebf1fc7e-b776-4f43-8972-65627b2f65ac&search=rau");
+  respond({
+    "admin/stock-ledger": {
+      data: [],
+      meta: { ...ledgerMeta, total: 0, summary: { high_waste: 0 } },
+    },
+    "admin/store-categories": { data: [] },
+  });
+  view(<StockList />);
+  expect(await screen.findByText("Không có biến động khớp bộ lọc.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  expect(await screen.findByText("Danh mục đã chọn không còn trong danh sách.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(push).toHaveBeenLastCalledWith("/stock?search=rau", { scroll: false });
+});
+
+it.each([
+  ["stock", "error"],
+  ["history", "error"],
+  ["stock", "offline"],
+  ["history", "offline"],
+])("clears just the category draft on %s when options are unavailable (%s)", async (tab, mode) => {
+  const base = `farm=${farmId}&${monthPeriod}&${tab === "history" ? "tab=history&type=damaged" : "search=xanh&sort=name"}`;
+  search = new URLSearchParams(`${base}&category_id=ebf1fc7e-b776-4f43-8972-65627b2f65ac`);
+  respond({
+    [`admin/farms/${farmId}`]: { data: fullFarm },
+    "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
+    "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
+  });
+  view(<StockList />);
+  await screen.findByText(tab === "stock" ? "1 sản phẩm bỏ đi từ 15%" : "Dập");
+  if (mode === "offline") act(() => onlineManager.setOnline(false));
+  fireEvent.click(
+    screen.getByRole("button", { name: tab === "stock" ? "Bộ lọc (3)" : "Bộ lọc (2)" }),
+  );
+  if (mode === "offline") {
+    expect(await screen.findByText("Đang chờ kết nối mạng.")).toBeVisible();
+    expect(paths()).not.toContain("/api/backend/admin/store-categories");
+  }
+  fireEvent.click(await screen.findByRole("button", { name: "Bỏ lọc danh mục" }));
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+  expect(push).toHaveBeenCalledExactlyOnceWith(`/stock?${base}`, { scroll: false });
 });

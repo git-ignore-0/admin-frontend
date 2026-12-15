@@ -1156,6 +1156,25 @@ it("shows the linked-product thumbnail and links the product to its stock at thi
   expect(mocks.productDetail).not.toHaveBeenCalled();
 });
 
+it("can clear an obsolete linked-product category while keeping the search", async () => {
+  setRoute(`/farms/farm-1?supply_search=rau&supply_category=${greensCategoryId}`);
+  mocks.categories.mockResolvedValue([]);
+  mocks.linked.mockResolvedValue(linkedResult([]));
+  view(<FarmProducts farm={farm} />);
+  const button = await screen.findByRole("button", { name: "Bộ lọc (1)" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(await screen.findByText("Danh mục đã chọn không còn trong danh sách.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  await waitFor(() =>
+    expect(mocks.linked).toHaveBeenLastCalledWith(
+      farm.id,
+      { page: 1, search: "rau", supplyStatus: "supplying" },
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
 it("retires a category popup when the Products tab becomes inactive", async () => {
   mocks.linked.mockResolvedValue(linkedResult([linkedProduct]));
   function TabScope() {

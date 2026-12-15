@@ -12,7 +12,7 @@ export function readStoreProductListContext(params: SearchReader | null) {
   const page = Number(params?.get("page"));
   return {
     search: params?.get("search") ?? "",
-    categoryId: params?.get("category_id") ?? "",
+    categoryId: params?.get("category_id")?.toLowerCase() ?? "",
     status:
       status === "draft" || status === "active" || status === "discontinued"
         ? status

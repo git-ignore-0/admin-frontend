@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 
+import { StockCategoryFilter } from "@/components/stock-category-filter";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { StockHistoryList } from "@/components/stock-history-list";
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
@@ -13,6 +14,7 @@ export type StockHistoryChange = Partial<{
   period: StockPeriod;
   historyPage: number;
   farmId: string | null;
+  categoryId: string | null;
 }>;
 
 /**
@@ -21,6 +23,7 @@ export type StockHistoryChange = Partial<{
  */
 export function StockHistoryPanel({
   farmId,
+  categoryId,
   productId,
   view,
   farmFilter,
@@ -28,6 +31,7 @@ export function StockHistoryPanel({
   onAccessLost,
 }: {
   farmId?: string;
+  categoryId?: string;
   productId?: string;
   view: StockHistoryView;
   farmFilter: (value: string | null, onChange: (value: string | null) => void) => ReactNode;
@@ -35,29 +39,50 @@ export function StockHistoryPanel({
   onAccessLost?: (cause: unknown) => void;
 }) {
   const { t } = useAdminI18n();
-  const filters = useListFilterDraft({ farmId: farmId ?? null });
+  const filters = useListFilterDraft({ categoryId: categoryId ?? null, farmId: farmId ?? null });
 
   return (
     <StockHistoryList
-      filter={{ farmId, productId, types: view.types, period: view.period, page: view.page }}
+      filter={{
+        farmId,
+        categoryId,
+        productId,
+        types: view.types,
+        period: view.period,
+        page: view.page,
+      }}
       columns={{ product: !productId, farm: !farmId }}
       filterPopover={{
         label: t.users.filter,
-        activeCount: farmId ? 1 : 0,
+        activeCount: Number(Boolean(farmId)) + Number(Boolean(categoryId)),
         clearLabel: t.common.clearFilters,
         onOpen: filters.reset,
         onDismiss: filters.reset,
-        clearDisabled: !farmId && !filters.draft.farmId,
+        clearDisabled: !farmId && !categoryId && !filters.changed,
         onClear: () => {
-          filters.setDraft({ farmId: null });
-          if (farmId) onChange({ farmId: null, historyPage: 1 });
+          filters.setDraft({ farmId: null, categoryId: null });
+          if (farmId || categoryId) onChange({ farmId: null, categoryId: null, historyPage: 1 });
         },
         apply: {
           label: t.users.applyFilters,
           disabled: !filters.changed,
-          onApply: () => onChange({ farmId: filters.draft.farmId, historyPage: 1 }),
+          onApply: () => onChange({ ...filters.draft, historyPage: 1 }),
         },
-        children: farmFilter(filters.draft.farmId, (value) => filters.setDraft({ farmId: value })),
+        children: (
+          <>
+            {farmFilter(filters.draft.farmId, (value) =>
+              filters.setDraft((current) => ({ ...current, farmId: value })),
+            )}
+            {!productId && (
+              <StockCategoryFilter
+                value={filters.draft.categoryId}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({ ...current, categoryId: value }))
+                }
+              />
+            )}
+          </>
+        ),
       }}
       onClearTypes={() => onChange({ types: null, historyPage: 1 })}
       onPage={(historyPage) => onChange({ historyPage })}

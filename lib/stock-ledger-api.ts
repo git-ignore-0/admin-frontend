@@ -135,6 +135,7 @@ export type StockLedgerMeta<G extends StockLedgerGroup = StockLedgerGroup> = Pag
 export type StockPeriod = { start: string; end: string };
 export type StockHistoryFilter = {
   farmId?: string;
+  categoryId?: string;
   productId?: string;
   types?: readonly StockHistoryType[];
   period?: StockPeriod;
@@ -143,6 +144,7 @@ export type StockHistoryFilter = {
 export type StockLedgerFilter<G extends StockLedgerGroup = StockLedgerGroup> = StockPeriod & {
   group: G;
   farmId?: string;
+  categoryId?: string;
   productId?: string;
   search: string;
   sort: StockLedgerSort;
@@ -260,6 +262,7 @@ function requireHistoryEntry(entry: StockHistoryEntry, filter: StockHistoryFilte
 
 export function listStockHistory(filter: StockHistoryFilter, signal?: AbortSignal) {
   const params = new URLSearchParams({ page: String(filter.page) });
+  if (filter.categoryId) params.set("category_id", filter.categoryId);
   if (filter.farmId) params.set("farm_id", filter.farmId);
   if (filter.productId) params.set("product_id", filter.productId);
   if (filter.types?.length) params.set("type", filter.types.join(","));
@@ -354,6 +357,7 @@ export function listStockLedger<G extends StockLedgerGroup>(
     sort: filter.sort,
     page: String(filter.page),
   });
+  if (filter.categoryId) params.set("category_id", filter.categoryId);
   if (filter.farmId) params.set("farm_id", filter.farmId);
   if (filter.productId) params.set("product_id", filter.productId);
   if (filter.search) params.set("search", filter.search);

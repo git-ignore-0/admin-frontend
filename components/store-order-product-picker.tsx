@@ -430,7 +430,12 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
               children: (
                 <>
                   <FarmProductCategoryFilter
-                    categories={categoriesQuery.data ?? []}
+                    categories={categoriesQuery.isSuccess ? categoriesQuery.data : []}
+                    error={
+                      categoriesQuery.error
+                        ? requestErrorMessage(categoriesQuery.error, t)
+                        : undefined
+                    }
                     pending={categoriesQuery.isPending}
                     fetching={categoriesQuery.isFetching}
                     disabled={checking || denied || !categoriesQuery.isSuccess}
@@ -461,7 +466,12 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
                 </>
               ),
             }}
-            onRefresh={refetch}
+            onRefresh={async () => {
+              await Promise.all([
+                refetch(),
+                categoriesQuery.isError && categoriesQuery.refetch({ cancelRefetch: false }),
+              ]);
+            }}
             refreshing={query.isFetching && Boolean(data)}
           />
         )

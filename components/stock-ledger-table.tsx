@@ -18,6 +18,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { StockCategoryFilter } from "@/components/stock-category-filter";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
@@ -55,11 +56,13 @@ export type StockLedgerChange = Partial<{
   sort: StockLedgerSort;
   page: number;
   farmId: string | null;
+  categoryId: string | null;
 }>;
 
 type Props = {
   group: StockLedgerGroup;
   farmId?: string;
+  categoryId?: string;
   productId?: string;
   view: StockLedgerView;
   searchable?: boolean;
@@ -123,6 +126,7 @@ const closingStyle = {
 export function StockLedgerPanel({
   group,
   farmId,
+  categoryId,
   productId,
   view,
   searchable = false,
@@ -135,10 +139,14 @@ export function StockLedgerPanel({
 }: Props) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
-  const filters = useListFilterDraft({ farmId: farmId ?? null, sort: view.sort });
+  const filters = useListFilterDraft({
+    categoryId: categoryId ?? null,
+    farmId: farmId ?? null,
+    sort: view.sort,
+  });
   const [searchDraft, setSearchDraft] = useState(view.search);
   const result = useQuery({
-    ...stockLedgerQuery({ ...view, group, farmId, productId }),
+    ...stockLedgerQuery({ ...view, group, farmId, categoryId, productId }),
   });
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
@@ -163,7 +171,10 @@ export function StockLedgerPanel({
   const highWasteRate = meta?.high_waste_rate ?? 0.15;
   const highWasteCount =
     group === "product" ? ((meta?.summary as StockProductSummary | undefined)?.high_waste ?? 0) : 0;
-  // A Farm-grouped ledger has no search or sort, so its refresh joins the period row.
+  const activeCount =
+    Number(Boolean(farmFilter && farmId)) +
+    Number(Boolean(categoryId)) +
+    Number(view.sort !== "waste");
   const hasToolbar = searchable || group === "product" || Boolean(farmFilter);
   const unitLabel = (unit: StockUnit) =>
     locale === "vi" ? unit.unit_label_vi : unit.unit_label_en;
@@ -444,22 +455,22 @@ export function StockLedgerPanel({
             hasToolbar
               ? {
                   label: t.users.filter,
-                  activeCount:
-                    Number(Boolean(farmFilter && farmId)) + Number(view.sort !== "waste"),
+                  activeCount,
                   clearLabel: t.common.clearFilters,
                   onOpen: filters.reset,
                   onDismiss: filters.reset,
-                  clearDisabled:
-                    !filters.changed && !(farmFilter && farmId) && view.sort === "waste",
+                  clearDisabled: !filters.changed && !activeCount,
                   onClear: () => {
                     filters.setDraft({
+                      categoryId: null,
                       farmId: farmFilter ? null : (farmId ?? null),
                       sort: "waste",
                     });
-                    if (view.sort !== "waste" || (farmFilter && farmId))
+                    if (activeCount)
                       onChange({
                         sort: "waste",
                         page: 1,
+                        ...(categoryId ? { categoryId: null } : {}),
                         ...(farmFilter && farmId ? { farmId: null } : {}),
                       });
                   },
@@ -469,6 +480,9 @@ export function StockLedgerPanel({
                     onApply: () =>
                       onChange({
                         sort: filters.draft.sort,
+                        ...(filters.draft.categoryId !== (categoryId ?? null)
+                          ? { categoryId: filters.draft.categoryId }
+                          : {}),
                         page: 1,
                         ...(farmFilter && filters.draft.farmId !== (farmId ?? null)
                           ? { farmId: filters.draft.farmId }
@@ -479,6 +493,14 @@ export function StockLedgerPanel({
                     <>
                       {farmFilter?.(filters.draft.farmId, (value) =>
                         filters.setDraft((current) => ({ ...current, farmId: value })),
+                      )}
+                      {group === "product" && (
+                        <StockCategoryFilter
+                          value={filters.draft.categoryId}
+                          onChange={(value) =>
+                            filters.setDraft((current) => ({ ...current, categoryId: value }))
+                          }
+                        />
                       )}
                       <Select
                         {...listFilterSelectProps}
@@ -548,7 +570,7 @@ export function StockLedgerPanel({
             loadingLabel={s.loadingLedger}
             hasData={Boolean(data)}
             isEmpty={data?.data.length === 0}
-            empty={s.ledgerEmpty}
+            empty={categoryId || farmId || view.search ? s.stockFilteredEmpty : s.ledgerEmpty}
             error={showingError ? requestErrorMessage(result.error, t) : ""}
             onRetry={() => void result.refetch({ cancelRefetch: false })}
             retryLabel={t.common.retry}

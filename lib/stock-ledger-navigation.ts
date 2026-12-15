@@ -22,6 +22,7 @@ const names = {
   sort: "sort",
   page: "page",
   farm: "farm",
+  category: "category_id",
   types: "type",
   historyPage: "history_page",
   tab: "tab",
@@ -131,6 +132,11 @@ export function readStockFarm(search: SearchReader | null) {
   return farm && UUID_PATH_SEGMENT.test(farm) ? farm.toLowerCase() : undefined;
 }
 
+export function readStockCategory(search: SearchReader | null) {
+  const category = search?.get(names.category);
+  return category && UUID_PATH_SEGMENT.test(category) ? category.toLowerCase() : undefined;
+}
+
 export function readStockLedgerView(
   search: SearchReader | null,
   today = adminTodayIso(),
@@ -169,6 +175,7 @@ export type StockParams = {
   sort?: StockLedgerSort;
   page?: number;
   farmId?: string | null;
+  categoryId?: string | null;
   types?: readonly StockHistoryType[] | null;
   historyPage?: number;
   tab?: StockTab | StockProductTab;
@@ -189,6 +196,7 @@ export function withStockParams(href: string, values: StockParams) {
   if (values.sort !== undefined) set(names.sort, values.sort === "waste" ? "" : values.sort);
   if (values.page !== undefined) set(names.page, values.page > 1 ? String(values.page) : "");
   if (values.farmId !== undefined) set(names.farm, values.farmId ?? "");
+  if (values.categoryId !== undefined) set(names.category, values.categoryId ?? "");
   if (values.types !== undefined) set(names.types, values.types?.join(",") ?? "");
   if (values.historyPage !== undefined)
     set(names.historyPage, values.historyPage > 1 ? String(values.historyPage) : "");

@@ -6,6 +6,7 @@ import { deferred } from "@/tests/deferred";
 import { StoreProductList } from "@/components/store-product-list";
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminShell } from "@/components/admin-shell";
+import * as storeCategories from "@/lib/store-categories";
 import { adminDictionaries } from "@/lib/admin-i18n";
 import { ADMIN_SESSION_CHANGED_EVENT } from "@/lib/client-api";
 
@@ -273,6 +274,51 @@ describe("store product filters", () => {
     expect(mocks.categories).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["lower", "upper"])("keeps category deselection for %s-case UUIDs", async (format) => {
+    const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    mocks.search = new URLSearchParams({
+      category_id: format === "upper" ? id.toUpperCase() : id,
+      search: "rau",
+      status: "draft",
+    });
+    mocks.categories.mockResolvedValue([{ id, slug: "rau", translations: [] }]);
+    renderList();
+    await screen.findByText("70 kết quả");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+    const category = screen.getByRole("combobox", { name: "Danh mục" });
+    expect(category).toHaveValue("rau");
+    expect(
+      screen.queryByText(adminDictionaries.vi.storeCatalog.missingCategory),
+    ).not.toBeInTheDocument();
+    selectOption(category, id);
+    expect(category).toHaveValue(adminDictionaries.vi.storeCatalog.all);
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    expect(mocks.push).toHaveBeenCalledWith("/store-catalog/products?search=rau&status=draft", {
+      scroll: false,
+    });
+  });
+
+  it("only warns about a stale category after loading and lets the user replace it", async () => {
+    const categories = deferred<{ id: string; slug: string; translations: [] }[]>();
+    mocks.categories.mockReturnValueOnce(categories.promise);
+    mocks.search = new URLSearchParams("search=rau&category_id=old&status=draft&page=2");
+    renderList();
+    await screen.findByText("70 kết quả");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+    const warning = "Danh mục đã chọn không còn trong danh sách.";
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    await act(async () => categories.resolve([{ id: "new", slug: "rau", translations: [] }]));
+    expect(await screen.findByText(warning)).toBeVisible();
+    selectOption(screen.getByRole("combobox", { name: "Danh mục" }), "new");
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect(mocks.push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    expect(mocks.push).toHaveBeenCalledWith(
+      "/store-catalog/products?search=rau&category_id=new&status=draft",
+      { scroll: false },
+    );
+  });
+
   it("clears the filters and page while preserving search", async () => {
     mocks.search = new URLSearchParams(
       "page=2&search=rau&category_id=category-1&status=draft&csa_eligible=false",
@@ -485,3 +531,37 @@ function productPage(name: string, page: number, total: number) {
     meta: { page, page_size: 30, total },
   };
 }
+
+it("reloads category choices on refresh without dropping the applied filters", async () => {
+  mocks.search = new URLSearchParams("category_id=old&search=rau");
+  mocks.categories.mockResolvedValueOnce([{ id: "old", slug: "rau", translations: [] }]);
+  renderList();
+  await screen.findByText("70 kết quả");
+  fireEvent.click(screen.getByRole("button", { name: "Làm mới danh sách" }));
+  await waitFor(() => expect(mocks.categories).toHaveBeenCalledTimes(2));
+  const filter = screen.getByRole("button", { name: "Bộ lọc (1)" });
+  await waitFor(() => expect(filter).toBeEnabled());
+  fireEvent.click(filter);
+  expect(await screen.findByText(adminDictionaries.vi.storeCatalog.missingCategory)).toBeVisible();
+  expect(mocks.products).toHaveBeenLastCalledWith(
+    expect.objectContaining({ category_id: "old", search: "rau" }),
+    expect.any(AbortSignal),
+  );
+  expect(mocks.push).not.toHaveBeenCalled();
+});
+
+it("reuses the category paths shown in the table when opening the filter", async () => {
+  const build = vi.spyOn(storeCategories, "buildCategoryOptions");
+  try {
+    mocks.categories.mockResolvedValue([{ id: "category-1", slug: "greens", translations: [] }]);
+    mocks.products.mockResolvedValue(productPage("Rau", 2, 70));
+    renderList();
+    await screen.findByText("greens");
+    build.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+    selectOption(screen.getByRole("combobox", { name: "Danh mục" }), "category-1");
+    expect(build).not.toHaveBeenCalled();
+  } finally {
+    build.mockRestore();
+  }
+});
