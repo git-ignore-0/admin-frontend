@@ -989,6 +989,8 @@ export type StoreOrder = {
   /** Where to pay while money is due; Core omits it once paid or without an account. */
   payment_qr?: StoreOrderPaymentQr | null;
   admin_note?: string;
+  /** The buyer's own note. Absent from lists and from Core before the field existed. */
+  customer_note?: string;
   csa?: {
     round: import("@/lib/csa-rounds").CSARound;
     selection: import("@/lib/csa-rounds").CSASelection;

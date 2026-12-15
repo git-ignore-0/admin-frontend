@@ -20,6 +20,7 @@ import {
   type StoreOrderInitialStatus,
   type StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
+import { STORE_ADMIN_NOTE_MAX_LENGTH } from "@/lib/store-order-action";
 import { zonedDateTimeInputToIso } from "@/lib/zoned-date-time";
 import { normalizeEditablePhone, type EditablePhone } from "@/lib/phone-number";
 import { parseNonNegativeBigInteger, parsePositiveInteger } from "@/lib/numeric-input";
@@ -34,7 +35,7 @@ type DraftProduct = Pick<
   "id" | "status" | "retail_price_vnd" | "sale_mode" | "min_order_quantity" | "max_order_quantity"
 >;
 
-export const MAX_ADMIN_NOTE_LENGTH = 2000;
+export const MAX_CUSTOMER_NOTE_LENGTH = 120;
 const TIME_ZONE = "Asia/Ho_Chi_Minh";
 export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   status: StoreOrderInitialStatus;
@@ -44,6 +45,8 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   /** Delivered orders only. */
   deliveredAt: AdminDateTimeValue;
   adminNote: string;
+  /** What the buyer asked for. Core keeps it unchanged once the order exists. */
+  customerNote: string;
   buyerType: OrderBuyerType;
   userId: string | null;
   guest: StoreOrderGuest;
@@ -84,6 +87,7 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
     deliveryDate: "",
     deliveredAt: placedAt,
     adminNote: "",
+    customerNote: "",
     buyerType: "user",
     userId: null,
     guest: { recipient_name: "", phone_number: "", province_code: "", ward_code: "", address: "" },
@@ -131,6 +135,19 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
   };
 }
 
+/** The order note and the points belong to one buyer, so a different buyer starts without them. */
+export function changeStoreOrderBuyer<P extends DraftProduct>(
+  draft: StoreOrderDraft<P>,
+  buyer: Partial<Pick<StoreOrderDraft, "userId" | "buyerType">>,
+): StoreOrderDraft<P> {
+  return {
+    ...draft,
+    ...buyer,
+    customerNote: "",
+    lines: withoutStoreOrderPoints(draft.lines),
+  };
+}
+
 /** Points belong to one buyer's waiting order, so a change of either unticks every line. */
 export function withoutStoreOrderPoints<L extends { useQuota?: boolean }>(lines: L[]) {
   return lines.map((line) => ({ ...line, useQuota: undefined }));
@@ -169,6 +186,7 @@ type DraftIssues = {
   deliveryDate?: boolean;
   deliveredAt?: boolean;
   adminNote?: boolean;
+  customerNote?: boolean;
   products?: boolean;
   user?: boolean;
   shippingFee?: boolean;
@@ -214,6 +232,15 @@ export function parseStoreOrderQuantity(raw: string) {
   return parsePositiveInteger(raw, { max: MAX_ORDER_QUANTITY }).value;
 }
 
+/** Core counts characters, not UTF-16 units, so an emoji is one. */
+export function storeOrderNoteLength(note: string) {
+  return Array.from(note).length;
+}
+
+function storeOrderNoteTooLong(note: string, max: number) {
+  return storeOrderNoteLength(note) > max;
+}
+
 export function validateStoreOrderDraft(
   draft: StoreOrderDraft,
   locale: AdminLocale,
@@ -241,7 +268,9 @@ export function validateStoreOrderDraft(
     if (!deliveryDate) errors.deliveryDate = true;
   }
   const adminNote = draft.adminNote.trim();
-  if (Array.from(adminNote).length > MAX_ADMIN_NOTE_LENGTH) errors.adminNote = true;
+  if (storeOrderNoteTooLong(adminNote, STORE_ADMIN_NOTE_MAX_LENGTH)) errors.adminNote = true;
+  const customerNote = draft.customerNote.trim();
+  if (storeOrderNoteTooLong(customerNote, MAX_CUSTOMER_NOTE_LENGTH)) errors.customerNote = true;
 
   const guest =
     draft.buyerType === "guest"
@@ -349,6 +378,7 @@ export function validateStoreOrderDraft(
       placed_at: placedIso,
       ...(delivered ? { delivered_at: deliveredIso! } : { delivery_date: deliveryDate! }),
       ...(adminNote && { admin_note: adminNote }),
+      ...(customerNote && { customer_note: customerNote }),
       ...(withFee !== null && { shipping_fee_vnd: withFee.toString() }),
       locale,
       include_line_snapshot: true,
@@ -361,6 +391,7 @@ export function validateStoreOrderDraft(
     !errors.shippingFee &&
     !errors.total &&
     !errors.adminNote &&
+    !errors.customerNote &&
     !errors.placedAt &&
     Object.keys(errors.lines).length === 0 &&
     suggestionLines.length === draft.lines.length &&

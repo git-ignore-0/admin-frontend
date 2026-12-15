@@ -1843,6 +1843,45 @@ it("sends the internal note", async () => {
   expect(readBody(fetcher.mock.calls[0][1])).toMatchObject({ admin_note: "Phone order" });
 });
 
+it("sends the order note and shows it, with who can read it, in the review", async () => {
+  const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
+    makeQuote(readBody(init) as StoreOrderQuoteInput),
+  );
+  stubOrderFetch(fetcher);
+  render(tree());
+  await setupDraft();
+  expect(screen.getByText("0/120")).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox", { name: /Order note/ }), {
+    target: { value: "Deliver after 5pm" },
+  });
+  expect(screen.getByText("17/120")).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox", { name: "Internal note" }), {
+    target: { value: "Phone order" },
+  });
+  submitDraft();
+  const review = await screen.findByRole("dialog", { name: "Review order details" });
+  expect(readBody(fetcher.mock.calls[0][1])).toMatchObject({
+    customer_note: "Deliver after 5pm",
+    admin_note: "Phone order",
+  });
+  expect(within(review).getByText("Order note").parentElement).toHaveTextContent(
+    "Deliver after 5pm",
+  );
+  expect(within(review).getByText("Internal note").parentElement).toHaveTextContent("Phone order");
+});
+
+it("blocks an order note over 120 characters under its own field", async () => {
+  stubOrderFetch(vi.fn());
+  render(tree());
+  await setupDraft();
+  fireEvent.change(screen.getByRole("textbox", { name: /Order note/ }), {
+    target: { value: "a".repeat(121) },
+  });
+  submitDraft();
+  expect(await screen.findByText("Order note must be 120 characters or fewer.")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Review order details" })).not.toBeInTheDocument();
+});
+
 it("restores the draft only when Backend confirms that an unknown request was closed", async () => {
   let sent: StoreOrderCreateInput | undefined;
   const fetcher = vi.fn(async (path: string, init: RequestInit) => {

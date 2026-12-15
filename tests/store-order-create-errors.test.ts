@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
-import { storeOrderCreateErrors } from "@/lib/store-order-create-errors";
+import { keepUnchangedOrderErrors, storeOrderCreateErrors } from "@/lib/store-order-create-errors";
+import { blankStoreOrderDraft } from "@/lib/store-order-draft";
 
 it("assigns unavailable product IDs and existing nested field errors to their draft lines", () => {
   const problem = Object.assign(new Error("store_product_changed"), {
@@ -59,6 +60,7 @@ it("maps a rejected Farm and the new date and money fields to their form fields"
             placed_at: ["invalid"],
             delivered_at: ["invalid"],
             admin_note: ["invalid"],
+            customer_note: ["invalid"],
             initial_status: ["invalid"],
             lines: [{ farm_id: ["invalid"] }],
           },
@@ -80,7 +82,26 @@ it("maps a rejected Farm and the new date and money fields to their form fields"
     placedAt: true,
     deliveredAt: true,
     note: true,
+    customerNote: true,
     status: true,
     lines: { basil: { farm: "Farm invalid" } },
   });
+});
+
+it("clears the order note error only for the field that was edited", () => {
+  const submitted = { ...blankStoreOrderDraft(), customerNote: "x", adminNote: "y" };
+  const rejected = () =>
+    ({ buyer: {}, lines: {}, note: true, customerNote: true }) as Parameters<
+      typeof keepUnchangedOrderErrors
+    >[0];
+  const editedCustomer = keepUnchangedOrderErrors(rejected(), submitted, {
+    ...submitted,
+    customerNote: "z",
+  });
+  expect(editedCustomer).toMatchObject({ customerNote: false, note: true });
+  const editedInternal = keepUnchangedOrderErrors(rejected(), submitted, {
+    ...submitted,
+    adminNote: "z",
+  });
+  expect(editedInternal).toMatchObject({ customerNote: true, note: false });
 });

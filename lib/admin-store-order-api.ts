@@ -67,6 +67,8 @@ export type StoreOrderQuoteInput = {
   /** Waiting orders only; a delivered order uses the day of `delivered_at`. */
   delivery_date?: string;
   admin_note?: string;
+  /** What the buyer asked for; Core keeps it unchanged and the buyer can read it. */
+  customer_note?: string;
   shipping_fee_vnd?: StoreOrderMoneyInput;
   locale?: AdminLocale;
   include_line_snapshot: true;

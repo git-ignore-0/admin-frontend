@@ -65,13 +65,13 @@ import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { keepUnchangedOrderErrors, storeOrderCreateErrors } from "@/lib/store-order-create-errors";
 import {
   blankStoreOrderDraft,
+  changeStoreOrderBuyer,
   changeStoreOrderStatus,
   MAX_ORDER_LINES,
   newStoreOrderProductLine,
   storeOrderDeliveryMinimum,
   storeOrderPointsBuyer,
   validateStoreOrderDraft,
-  withoutStoreOrderPoints,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
@@ -680,6 +680,10 @@ export function StoreOrderCreate({
     (showErrors && preview.errors.adminNote) || backendErrors.note
       ? copy.adminNoteInvalid
       : undefined;
+  const customerNoteError =
+    (showErrors && preview.errors.customerNote) || backendErrors.customerNote
+      ? copy.customerNoteInvalid
+      : undefined;
   const detailPath =
     intent?.phase === "confirmed" && "id" in intent.receipt
       ? `${listPath}/${intent.receipt.id}`
@@ -807,6 +811,7 @@ export function StoreOrderCreate({
                         placed_at: copy.placedAt,
                         delivered_at: copy.deliveredAt,
                         admin_note: copy.adminNote,
+                        customer_note: c.customerNote,
                         farm_id: copy.farm,
                         delivery_date: c.deliveryDate,
                         buyer_user_id: c.recipient,
@@ -834,11 +839,7 @@ export function StoreOrderCreate({
                     status={draft.status}
                     userId={draft.userId}
                     onUserChange={(userId) =>
-                      update((previous) => ({
-                        ...previous,
-                        userId,
-                        lines: withoutStoreOrderPoints(previous.lines),
-                      }))
+                      update((previous) => changeStoreOrderBuyer(previous, { userId }))
                     }
                     guest={draft.guest}
                     guestAddress={guestAddress}
@@ -858,11 +859,7 @@ export function StoreOrderCreate({
                     }
                     buyerType={draft.buyerType}
                     onBuyerTypeChange={(buyerType) =>
-                      update((previous) => ({
-                        ...previous,
-                        buyerType,
-                        lines: withoutStoreOrderPoints(previous.lines),
-                      }))
+                      update((previous) => changeStoreOrderBuyer(previous, { buyerType }))
                     }
                     lookup={buyer}
                     disabled={locked}
@@ -882,6 +879,7 @@ export function StoreOrderCreate({
                     deliveredAt: deliveredAtError,
                     deliveryDate: dateError,
                     note: noteError,
+                    customerNote: customerNoteError,
                   }}
                   onStatusChange={changeStatus}
                   onChange={(change) => update((previous) => ({ ...previous, ...change }))}

@@ -34,7 +34,7 @@ export function OrderReviewFields({
   review: {
     quote: StoreOrderQuote;
     addressChanged: boolean;
-    input: { admin_note?: string };
+    input: { admin_note?: string; customer_note?: string };
   };
 }) {
   const { locale } = useAdminI18n();
@@ -43,7 +43,7 @@ export function OrderReviewFields({
   const {
     quote,
     addressChanged,
-    input: { admin_note: note },
+    input: { admin_note: note, customer_note: customerNote },
   } = review;
   const status = quote.initial_status;
   const delivered = status === "delivered";
@@ -77,6 +77,11 @@ export function OrderReviewFields({
         ) : (
           <RecordDetailField label={c.deliveryDate}>
             {formatAdminDate(quote.delivery_date)}
+          </RecordDetailField>
+        )}
+        {customerNote && (
+          <RecordDetailField label={c.customerNote}>
+            <Text style={{ whiteSpace: "pre-wrap" }}>{customerNote}</Text>
           </RecordDetailField>
         )}
         {note && <RecordDetailField label={copy.adminNote}>{note}</RecordDetailField>}

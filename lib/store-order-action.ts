@@ -22,6 +22,7 @@ export type StoreOrderIntent = {
 
 export const STORE_REASON_MAX_LENGTH = 1000;
 export const STORE_NOTE_MAX_LENGTH = 2000;
+export const STORE_ADMIN_NOTE_MAX_LENGTH = 500;
 
 export function trimActionText(value: string) {
   // Keep the existing UI trim and account for whitespace stripped by DRF.
