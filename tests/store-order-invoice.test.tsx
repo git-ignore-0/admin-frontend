@@ -7,6 +7,7 @@ import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderInvoice } from "@/components/store-order-invoice";
 import { StoreOrderPrintDialog } from "@/components/store-order-print-dialog";
 import { getAdministrativeProvinces, getAdministrativeWards } from "@/lib/administrative-units";
+import { invoiceLineLabels } from "@/lib/store-order-invoice";
 import { formatStoreMoney } from "@/lib/store-orders";
 import type { StoreOrder } from "@/lib/types";
 import {
@@ -48,6 +49,12 @@ function invoice(order: StoreOrder, locale: "vi" | "en" = "vi") {
   return render(<StoreOrderInvoice order={order} locale={locale} location="" />);
 }
 
+function expectTranslation(text: string, language: "vi" | "en") {
+  const translation = screen.getByText(`(${text})`, { selector: "small" });
+  expect(translation).toHaveAttribute("lang", language);
+  expect(translation).toBeVisible();
+}
+
 function dialogView(order = adminDeliveredStoreOrderFixture(), onClose = vi.fn()) {
   return (
     <AdminQueryProvider>
@@ -75,11 +82,56 @@ const qr = {
 };
 
 describe("Store order invoice", () => {
+  it("orders saved translations and removes duplicate or blank labels", () => {
+    const line = {
+      ...storeOrderFixture().lines[0],
+      names: { vi: "Rau muống", en: "Water spinach" },
+      unit_labels: { vi: "bó", en: "bunch" },
+    };
+    expect(invoiceLineLabels(line, "en")).toEqual({
+      name: "Water spinach",
+      secondaryName: "Rau muống",
+      unit: "bunch",
+      secondaryUnit: "bó",
+    });
+    expect(
+      invoiceLineLabels(
+        {
+          ...line,
+          names: { vi: "Rau muống", en: " " },
+          unit_labels: { vi: "kg", en: " kg " },
+        },
+        "en",
+      ),
+    ).toEqual({ name: "Rau muống", unit: "kg" });
+  });
+
+  it("pairs refunded status and transfer labels in the selected order", () => {
+    invoice(
+      storeOrderFixture({
+        status: "cancelled",
+        payment_status: "refunded",
+        payment_method: "bank_transfer",
+      }),
+      "en",
+    );
+    const title = screen.getByRole("heading", { name: "Invoice (Hóa đơn)" });
+    expect(title.querySelector('small[lang="vi"]')).toHaveTextContent("Hóa đơn");
+    expectTranslation("Đã hoàn tiền", "vi");
+    expect(screen.getByText("Refunded").closest("dd")).toHaveTextContent("Refunded (Đã hoàn tiền)");
+    expect(screen.getByText("Bank transfer").closest("dd")).toHaveTextContent(
+      "Bank transfer (Chuyển khoản)",
+    );
+  });
+
   it("shows invoice number, seller, recipient, items, totals, logo and footer", () => {
     const order = storeOrderFixture();
     invoice(order);
 
-    expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Hóa đơn (Invoice)" })).toBeVisible();
+    expectTranslation("Recipient", "en");
+    expectTranslation("Description", "en");
+    expectTranslation("Total", "en");
     expect(screen.getByText(order.reference_code)).toBeVisible();
     expect(screen.getByRole("contentinfo")).toHaveTextContent(order.reference_code);
     expect(screen.getByText("Natural Farming Vietnam")).toBeVisible();
@@ -91,15 +143,17 @@ describe("Store order invoice", () => {
       expect.stringContaining("logo-horizontal.png"),
     );
     const totals = screen.getAllByRole("table")[1];
-    expect(plain(within(totals).getByText("Tạm tính").nextElementSibling?.textContent)).toBe(
-      money(order.subtotal_vnd),
-    );
-    expect(plain(within(totals).getByText("Phí giao hàng").nextElementSibling?.textContent)).toBe(
-      money(order.shipping_fee_vnd),
-    );
-    expect(plain(within(totals).getByText("Tổng cộng").nextElementSibling?.textContent)).toBe(
-      money(order.total_vnd),
-    );
+    expect(
+      plain(within(totals).getByText("Tạm tính").closest("th")?.nextElementSibling?.textContent),
+    ).toBe(money(order.subtotal_vnd));
+    expect(
+      plain(
+        within(totals).getByText("Phí giao hàng").closest("th")?.nextElementSibling?.textContent,
+      ),
+    ).toBe(money(order.shipping_fee_vnd));
+    expect(
+      plain(within(totals).getByText("Tổng cộng").closest("th")?.nextElementSibling?.textContent),
+    ).toBe(money(order.total_vnd));
     expect(screen.queryByText(/VAT/)).not.toBeInTheDocument();
   });
 
@@ -109,8 +163,8 @@ describe("Store order invoice", () => {
   });
 
   it.each([
-    ["vi", "Giảm giá"],
-    ["en", "Discount"],
+    ["vi", "Giảm giá (Discount)"],
+    ["en", "Discount (Giảm giá)"],
   ] as const)("shows the discount without the coupon code in %s", (locale, label) => {
     invoice(storeOrderFixture(discountedOrderFields), locale);
     expect(screen.getByRole("article")).not.toHaveTextContent("SALE10");
@@ -130,15 +184,30 @@ describe("Store order invoice", () => {
             cash_subtotal_vnd: "0",
             cash_quantity: 0,
             quota_quantity: 3,
-            quota_units: 3,
+            quota_units: 2,
           },
         ],
       }),
     );
     const row = screen.getByText("Rau muống").closest("tr")!;
     expect(plain(within(row).getAllByRole("cell").at(-1)?.textContent)).toBe(money("0"));
-    expect(row).toHaveTextContent("Quyền lợi CSA: 3 sản phẩm · 3 lượt");
-    expect(row).toHaveTextContent("Tính tiền: 0 sản phẩm");
+    expect(row).toHaveTextContent(
+      "Quyền lợi CSA (CSA benefits) 3 sản phẩm (items) 2 lượt (units)",
+    );
+    expect(row).toHaveTextContent("Tính tiền (Charged) 0 sản phẩm (items)");
+  });
+
+  it("prints partial CSA usage once with English first", () => {
+    const order = storeOrderFixture();
+    Object.assign(order.lines[0], { quota_quantity: 2, quota_units: 1, cash_quantity: 1 });
+    invoice(order, "en");
+    const row = screen.getByText("Rau muống").closest("tr")!;
+    expect(row).toHaveTextContent(
+      "CSA benefits (Quyền lợi CSA) 2 items (sản phẩm) 1 unit (lượt)",
+    );
+    expectTranslation("Quyền lợi CSA", "vi");
+    expectTranslation("lượt", "vi");
+    expect(row).toHaveTextContent("Charged (Tính tiền) 1 item (sản phẩm)");
   });
 
   it("prints the payment QR only while Core sends one", () => {
@@ -147,6 +216,8 @@ describe("Store order invoice", () => {
       "src",
       expect.stringContaining("970436-123456789-qr_only.png"),
     );
+    expectTranslation("Scan to pay", "en");
+    expectTranslation("Transfer content", "en");
     expect(screen.getByText(/SO261209AB12CD34/)).toBeVisible();
     // The brand mark is overlaid on the code, as on the website's payment QR.
     expect(document.querySelector('img[src="/images/logo-mark.png"]')).not.toBeNull();
@@ -163,8 +234,8 @@ describe("Store order invoice", () => {
   });
 
   it.each([
-    ["vi", "Đã thanh toán", "Tổng cộng"],
-    ["en", "Paid", "Total"],
+    ["vi", "Đã thanh toán", "Tổng cộng (Total)"],
+    ["en", "Paid", "Total (Tổng cộng)"],
   ] as const)(
     "keeps the paid %s total in the summary without a second heading",
     (locale, paid, total) => {
@@ -192,19 +263,20 @@ describe("Store order invoice", () => {
   ] as const)("marks a cancelled order on the %s invoice", (locale, label, status, payment) => {
     invoice(storeOrderFixture({ status: "cancelled", payment_status: "unconfirmed" }), locale);
 
-    expect(screen.getByText(label).nextElementSibling).toHaveTextContent(status);
+    expect(screen.getByText(label).closest("dt")?.nextElementSibling).toHaveTextContent(status);
     expect(screen.getByText(payment)).toBeVisible();
   });
 
   it("uses the selected invoice language independently of the order locale", () => {
     const order = storeOrderFixture({ locale: "en" });
     invoice(order, "vi");
-    expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Hóa đơn (Invoice)" })).toBeVisible();
     cleanup();
 
     invoice(order, "en");
-    expect(screen.getByRole("heading", { name: "Invoice" })).toBeVisible();
-    expect(screen.getByText("Bill to")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Recipient (Người nhận)" })).toBeVisible();
+    expectTranslation("Người nhận", "vi");
   });
 
   it("keeps the saved name when the requested translation is missing", () => {
@@ -259,7 +331,7 @@ describe("Store order print dialog", () => {
       expect(invoice).toHaveAttribute("aria-selected", String(eligible));
       if (eligible) {
         expect(invoice).toBeEnabled();
-        expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+        expect(screen.getByRole("heading", { name: "Hóa đơn (Invoice)" })).toBeVisible();
       } else {
         expect(invoice).toBeDisabled();
         sheet.focus();
@@ -301,6 +373,7 @@ describe("Store order print dialog", () => {
     const order = storeOrderFixture({ status: "pending_delivery", payment_qr: qr });
     order.lines[0] = {
       ...order.lines[0],
+      names: { vi: "Rau muống", en: "Water spinach" },
       sale_mode: "weight",
       price_basis_quantity: 1000,
       ordered_quantity: 10000,
@@ -324,10 +397,11 @@ describe("Store order print dialog", () => {
     expect(dialog.querySelectorAll("article")).toHaveLength(1);
     expect(dialog.querySelectorAll("table")).toHaveLength(1);
     expect(dialog.querySelectorAll("img")).toHaveLength(1);
-    expect(dialog).not.toHaveTextContent(/8 kg|Nguyễn An|Đường Vườn|Bến Nghé|Total/);
+    expect(dialog).toHaveTextContent("Water spinach");
+    expect(dialog).not.toHaveTextContent(/Rau muống|8 kg|Nguyễn An|Đường Vườn|Bến Nghé|Total/);
 
     fireEvent.keyDown(screen.getByRole("tab", { name: "Phiếu đặt hàng" }), { key: "ArrowRight" });
-    expect(screen.getByRole("heading", { name: "Invoice" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
     expect(screen.getByRole("cell", { name: "8 kg" })).toBeVisible();
   });
 
@@ -346,7 +420,7 @@ describe("Store order print dialog", () => {
 
   it("removes the invoice if an open order becomes ineligible", () => {
     const { rerender } = render(dialogView());
-    expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Hóa đơn (Invoice)" })).toBeVisible();
     rerender(dialogView(storeOrderFixture({ status: "cancelled" })));
     expect(screen.getByRole("tab", { name: "Hóa đơn bán hàng" })).toBeDisabled();
     expect(screen.getByRole("heading", { name: "Phiếu đặt hàng" })).toBeVisible();
@@ -374,15 +448,26 @@ describe("Store order print dialog", () => {
     expect(screen.getByText("0901234567")).toBeVisible();
     expect(screen.getByRole("article")).not.toHaveTextContent("+84");
     expect(order.shipping_address.phone_number).toBe("+84901234567");
-    expect(screen.queryByText("Rau muống")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Invoice" })).toBeVisible();
+    const row = screen.getByText("Water spinach").closest("tr")!;
+    expect(within(row).getAllByRole("cell")).toHaveLength(4);
+    expect(row).toHaveTextContent("Water spinach (Rau muống)");
+    expect(row).toHaveTextContent("1 bunch (bó)");
+    expectTranslation("Rau muống", "vi");
+    expectTranslation("bó", "vi");
+    expect(screen.getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
     expect(await screen.findByText("Ben Nghe Ward, Ho Chi Minh City")).toBeVisible();
     expect(screen.getByRole("button", { name: "In" })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("radio", { name: "Tiếng Việt" }));
-    expect(screen.getByRole("heading", { name: "Hóa đơn" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Hóa đơn (Invoice)" })).toBeVisible();
     expect(screen.getByText("Rau muống")).toBeVisible();
-    expect(screen.getByText("1 bó")).toBeVisible();
+    expect(row).toHaveTextContent("Rau muống (Water spinach)");
+    expect(row).toHaveTextContent("1 bó (bunch)");
+    fireEvent.click(screen.getByRole("tab", { name: "Phiếu đặt hàng" }));
+    expect(screen.getByRole("article")).toHaveTextContent("Rau muống");
+    expect(screen.getByRole("article")).not.toHaveTextContent(/Water spinach|bunch/);
+    fireEvent.click(screen.getByRole("tab", { name: "Hóa đơn bán hàng" }));
+    expect(screen.getByRole("heading", { name: "Hóa đơn (Invoice)" })).toBeVisible();
     expect(screen.getByText("Phường Bến Nghé, Thành phố Hồ Chí Minh")).toBeVisible();
   });
 

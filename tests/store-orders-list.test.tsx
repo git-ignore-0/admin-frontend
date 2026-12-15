@@ -182,7 +182,7 @@ it("prints a pending order and uses the latest details when list statuses are st
   fireEvent.click(secondButton);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
   const invoice = within(await screen.findByRole("dialog", { name: "Print order" }));
-  expect(invoice.getByRole("heading", { name: "Invoice" })).toBeVisible();
+  expect(invoice.getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
   expect(invoice.getByRole("article")).toHaveTextContent(second.reference_code);
   expect(invoice.getByRole("article")).not.toHaveTextContent(first.reference_code);
   fireEvent.click(invoice.getByRole("tab", { name: "Order sheet" }));
@@ -214,7 +214,7 @@ it("opens the invoice for the clicked row and restores focus on Escape", async (
   fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
 
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
+  expect(within(dialog).getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
   expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([
     `admin/store-orders/${second.id}`,
   ]);

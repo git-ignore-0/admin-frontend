@@ -24,6 +24,25 @@ export function productPrintLabels(
   };
 }
 
+export function otherPrintLocale(locale: AdminLocale): AdminLocale {
+  return locale === "vi" ? "en" : "vi";
+}
+
+export function invoiceLineLabels(line: StoreOrderLine, locale: AdminLocale) {
+  const primary = productPrintLabels(line, locale);
+  const secondary = productPrintLabels(line, otherPrintLocale(locale));
+
+  function labels(first: string, second: string, saved: string) {
+    const main = first.trim() || saved.trim() || second.trim();
+    const sub = second.trim() || saved.trim();
+    return [main, sub && sub !== main ? sub : undefined] as const;
+  }
+
+  const [name, secondaryName] = labels(primary.name, secondary.name, line.name);
+  const [unit, secondaryUnit] = labels(primary.unit, secondary.unit, line.unit_label);
+  return { name, secondaryName, unit, secondaryUnit };
+}
+
 function formatOrderedQuantity(line: StoreOrderLine, unit: string, locale: AdminLocale) {
   const quantity = formatCommerceQuantity(line.ordered_quantity, line.sale_mode, locale);
   if (line.sale_mode === "weight") return quantity;
@@ -72,10 +91,12 @@ const copy = {
     paymentMethod: "Thanh toán",
     paymentStatus: "Trạng thái thanh toán",
     seller: "Bên bán",
-    billTo: "Người nhận",
     description: "Mô tả",
     quantity: "SL",
-    chargedQuantity: "Tính tiền: {quantity} sản phẩm",
+    benefits: "Quyền lợi CSA",
+    charged: "Tính tiền",
+    items: () => "sản phẩm",
+    units: () => "lượt",
     unitPrice: "Đơn giá",
     amount: "Thành tiền",
     subtotal: "Tạm tính",
@@ -101,10 +122,12 @@ const copy = {
     paymentMethod: "Payment method",
     paymentStatus: "Payment status",
     seller: "Seller",
-    billTo: "Bill to",
     description: "Description",
     quantity: "Qty",
-    chargedQuantity: "Charged: {quantity} items",
+    benefits: "CSA benefits",
+    charged: "Charged",
+    items: (count: number) => (count === 1 ? "item" : "items"),
+    units: (count: number) => (count === 1 ? "unit" : "units"),
     unitPrice: "Unit price",
     amount: "Amount",
     subtotal: "Subtotal",
