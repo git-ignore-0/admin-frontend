@@ -232,6 +232,8 @@ function makeQuote(
   });
   const subtotal = lines.reduce((sum, line) => sum + Number(line.subtotal_vnd), 0);
   const shipping = Number(input.shipping_fee_vnd ?? suggestedShippingFee);
+  // A code takes 10% off the goods, as the Backend's test code does.
+  const discount = input.coupon_code ? Math.round(subtotal / 10) : 0;
   return Response.json({
     data: {
       initial_status: input.initial_status,
@@ -242,9 +244,18 @@ function makeQuote(
       shipping_address_version: input.buyer_user_id ? "a".repeat(64) : null,
       shipping_discount_reason: null,
       subtotal_vnd: String(subtotal),
+      coupon: input.coupon_code
+        ? {
+            code: input.coupon_code.toUpperCase(),
+            discount_type: "percent",
+            discount_value: "10.00",
+            maximum_discount_amount: null,
+          }
+        : null,
+      discount_amount_vnd: String(discount),
       shipping_fee_vnd: String(shipping),
       suggested_shipping_fee_vnd: suggestedShippingFee,
-      total_vnd: String(subtotal + shipping),
+      total_vnd: String(subtotal - discount + shipping),
       lines,
       confirmation,
     },
@@ -818,8 +829,12 @@ it("focuses the required phone on submit and preserves a Backend guest phone err
 
   replaceGuestPhoneByPaste("0901 234 567");
   submitDraft();
-  await waitFor(() => expect(input).toHaveAccessibleDescription("Check the value you entered."));
-  expect(input).toHaveFocus();
+  // Core's refusal is told in the warning, where the focus lands; the phone only turns red.
+  const warning = await screen.findByRole("alert");
+  expect(warning).toHaveTextContent("Check the value you entered.");
+  await waitFor(() => expect(document.activeElement).toContainElement(warning));
+  expect(input).toBeInvalid();
+  expect(input).not.toHaveAccessibleDescription("Check the value you entered.");
   expect(orderFetch).toHaveBeenCalledOnce();
   fireEvent.change(input, { target: { value: "0987654321" } });
   expect(input).toBeValid();
@@ -1455,7 +1470,8 @@ it.each([false, true])(
     );
     if (!openBeforeResponse) view.rerender(tree());
     const quantity = await screen.findByRole("textbox", { name: /Quantity/ });
-    await waitFor(() => expect(quantity).toHaveFocus());
+    const warning = await screen.findByRole("alert");
+    await waitFor(() => expect(document.activeElement).toContainElement(warning));
     expect(quantity).toHaveValue("2");
     expect(quantity).toBeEnabled();
     expect(quantity).toHaveAttribute("aria-invalid", "true");
@@ -1638,7 +1654,7 @@ it("restores focus after closing the confirmation and moves it to recovery when 
   expect(document.activeElement).toContainElement(recovery);
 });
 
-it("focuses the first invalid control and maps Backend errors to the submitted product row", async () => {
+it("focuses the first invalid control, then tells Core's refusal in the warning and reddens the product row", async () => {
   const fetcher = vi.fn(async () =>
     Response.json({ lines: [{ quantity: ["Too much."] }] }, { status: 400 }),
   );
@@ -1649,9 +1665,35 @@ it("focuses the first invalid control and maps Backend errors to the submitted p
   await setupDraft();
   submitDraft();
   const quantity = screen.getByRole("textbox", { name: /Quantity/ });
-  await waitFor(() => expect(quantity).toHaveFocus());
+  const warning = await screen.findByRole("alert");
+  await waitFor(() => expect(document.activeElement).toContainElement(warning));
   expect(quantity).toHaveAttribute("aria-invalid", "true");
   expect(quantity).toHaveValue("2");
+});
+
+it("keeps Core's refusal in the warning, with its field red, until that field is edited", async () => {
+  stubOrderFetch(
+    vi.fn(async () => Response.json({ lines: [{ quantity: ["Too much."] }] }, { status: 400 })),
+  );
+  render(tree());
+  await setupDraft();
+  submitDraft();
+  const quantity = screen.getByRole("textbox", { name: /Quantity/ });
+  const words = "Check the quantity.";
+  expect((await screen.findByText(words)).closest('[role="alert"]')).not.toBeNull();
+  expect(quantity).toBeInvalid();
+  // The words stay once, in the warning, not under the field as well.
+  expect(screen.getAllByText(words)).toHaveLength(1);
+  // Editing something else leaves the refusal standing.
+  fireEvent.change(screen.getByRole("textbox", { name: /Unit price/ }), {
+    target: { value: "35000" },
+  });
+  expect(screen.getByText(words)).toBeVisible();
+  expect(quantity).toBeInvalid();
+  // Editing the field it concerns takes both away.
+  fireEvent.change(quantity, { target: { value: "3" } });
+  expect(screen.queryByText(words)).not.toBeInTheDocument();
+  expect(quantity).toBeValid();
 });
 
 it("maps a changed product to its row and keeps the row error until the line is fixed", async () => {
@@ -1855,9 +1897,11 @@ it("sends the order note and shows it, with who can read it, in the review", asy
     target: { value: "Deliver after 5pm" },
   });
   expect(screen.getByText("17/120")).toBeVisible();
-  fireEvent.change(screen.getByRole("textbox", { name: "Internal note" }), {
-    target: { value: "Phone order" },
-  });
+  const internal = screen.getByRole("textbox", { name: "Internal note" });
+  expect(screen.getByText("0/500")).toBeVisible();
+  fireEvent.change(internal, { target: { value: "Phone order" } });
+  expect(screen.getByText("11/500")).toBeVisible();
+  expect(internal).toHaveAccessibleDescription("11/500");
   submitDraft();
   const review = await screen.findByRole("dialog", { name: "Review order details" });
   expect(readBody(fetcher.mock.calls[0][1])).toMatchObject({
@@ -1868,6 +1912,52 @@ it("sends the order note and shows it, with who can read it, in the review", asy
     "Deliver after 5pm",
   );
   expect(within(review).getByText("Internal note").parentElement).toHaveTextContent("Phone order");
+});
+
+it("sends the discount code of a system user and shows what it takes off in the review", async () => {
+  const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
+    makeQuote(readBody(init) as StoreOrderQuoteInput),
+  );
+  stubOrderFetch(fetcher);
+  render(tree());
+  await setupDraft();
+  fireEvent.change(screen.getByRole("textbox", { name: "Discount code" }), {
+    target: { value: "sale10" },
+  });
+  submitDraft();
+  const review = await screen.findByRole("dialog", { name: "Review order details" });
+  expect(readBody(fetcher.mock.calls[0][1])).toMatchObject({ coupon_code: "SALE10" });
+  // 2 × 34,000 of goods: 10% off takes 6,800, and 7,000 of delivery is added back.
+  expect(within(review).getByText("Code: SALE10")).toBeVisible();
+  expect(review).toHaveTextContent(`−${formatStoreMoney("6800", "en")}`);
+  expect(review).toHaveTextContent(formatStoreMoney("68200", "en"));
+});
+
+it("offers no discount code for a guest or a delivered order", async () => {
+  stubOrderFetch(vi.fn());
+  render(tree());
+  await setupDraft("preparing", "guest");
+  expect(screen.queryByRole("textbox", { name: "Discount code" })).not.toBeInTheDocument();
+  cleanup();
+  render(tree());
+  await setupDraft("delivered");
+  expect(screen.queryByRole("textbox", { name: "Discount code" })).not.toBeInTheDocument();
+});
+
+it("tells the refusal of a code in the warning and only turns its field red", async () => {
+  stubOrderFetch(vi.fn(async () => businessError("coupon_usage_exhausted", 400)));
+  render(tree());
+  await setupDraft();
+  const field = screen.getByRole("textbox", { name: "Discount code" });
+  fireEvent.change(field, { target: { value: "SALE10" } });
+  submitDraft();
+  // One place carries the words: the warning above the form, never a second line by the field.
+  const message = await screen.findByText("This voucher has no uses remaining.");
+  expect(message.closest('[role="alert"]')).not.toBeNull();
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(screen.queryByRole("dialog", { name: "Review order details" })).not.toBeInTheDocument();
+  fireEvent.change(field, { target: { value: "SALE20" } });
+  expect(field).not.toHaveAttribute("aria-invalid", "true");
 });
 
 it("blocks an order note over 120 characters under its own field", async () => {
@@ -1973,9 +2063,9 @@ it.each([
   submitDraft();
   const message = await screen.findByText(/Enter a valid weight in kg/);
   const weight = screen.getByRole("textbox", { name: /Weight/ });
-  expect(message).toBeVisible();
+  expect(message.closest('[role="alert"]')).not.toBeNull();
   expect(weight).toBeInvalid();
-  expect(weight).toHaveAccessibleDescription(/Enter a valid weight in kg/);
+  expect(weight).not.toHaveAccessibleDescription(/Enter a valid weight in kg/);
   expect(screen.queryByText("Check the quantity.")).not.toBeInTheDocument();
 });
 

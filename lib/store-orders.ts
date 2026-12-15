@@ -209,6 +209,19 @@ function isVnd(value: unknown): value is string {
   return typeof value === "string" && /^\d+$/u.test(value);
 }
 
+/** The terms an order keeps of its discount code. */
+export function isStoreOrderCoupon(coupon: unknown): coupon is NonNullable<StoreOrder["coupon"]> {
+  return (
+    isApiObject(coupon) &&
+    typeof coupon.code === "string" &&
+    coupon.code !== "" &&
+    (coupon.discount_type === "percent" || coupon.discount_type === "fixed") &&
+    typeof coupon.discount_value === "string" &&
+    /^\d+(\.\d{1,2})?$/u.test(coupon.discount_value) &&
+    (coupon.maximum_discount_amount === null || isVnd(coupon.maximum_discount_amount))
+  );
+}
+
 function hasOrderDiscount(order: StoreOrder) {
   const coupon: unknown = order.coupon;
   return (
@@ -223,14 +236,7 @@ function hasOrderDiscount(order: StoreOrder) {
         (coupon !== null || BigInt(discount) === 0n) &&
         BigInt(total) === BigInt(subtotal) - BigInt(discount) + BigInt(order.shipping_fee_vnd),
     ) &&
-    (coupon === null ||
-      (isApiObject(coupon) &&
-        typeof coupon.code === "string" &&
-        coupon.code !== "" &&
-        (coupon.discount_type === "percent" || coupon.discount_type === "fixed") &&
-        typeof coupon.discount_value === "string" &&
-        /^\d+(\.\d{1,2})?$/u.test(coupon.discount_value) &&
-        (coupon.maximum_discount_amount === null || isVnd(coupon.maximum_discount_amount))))
+    (coupon === null || isStoreOrderCoupon(coupon))
   );
 }
 

@@ -6,6 +6,7 @@ import {
   changeStoreOrderStatus,
   defaultStoreOrderPlacedAt,
   storeOrderDeliveryMinimum,
+  storeOrderTakesCoupon,
   validateStoreOrderDraft,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
@@ -273,6 +274,42 @@ describe("order and delivered times", () => {
     expect(other).toMatchObject({ customerNote: "", adminNote: "Đã gọi", userId: null });
     expect(other.lines[0].useQuota).toBeUndefined();
     expect(changeStoreOrderBuyer(typed, { buyerType: "guest" }).customerNote).toBe("");
+  });
+
+  describe("discount code", () => {
+    const member = { buyerType: "user", userId, couponCode: " sale10 " } as const;
+    const code = (overrides: Partial<StoreOrderDraft>) =>
+      validateStoreOrderDraft(draft({ ...member, ...overrides }), "vi", now).input;
+
+    it("is sent trimmed for a waiting order of a system user", () => {
+      expect(code({})).toMatchObject({ coupon_code: "sale10" });
+      expect(code({ couponCode: "  " })).not.toHaveProperty("coupon_code");
+    });
+
+    it("is never sent for a guest or a delivered order", () => {
+      expect(code({ buyerType: "guest", userId: null })).not.toHaveProperty("coupon_code");
+      expect(code({ status: "delivered", lines: [{ ...line, farmId: "" }] })).not.toHaveProperty(
+        "coupon_code",
+      );
+    });
+
+    it("goes when the order is delivered or has another buyer", () => {
+      const typed = draft({ ...member, couponCode: "SALE10" });
+      expect(changeStoreOrderStatus(typed, "delivered").couponCode).toBe("");
+      expect(changeStoreOrderBuyer(typed, { userId: null }).couponCode).toBe("");
+      expect(changeStoreOrderBuyer(typed, { buyerType: "guest" }).couponCode).toBe("");
+    });
+
+    it("takes a code for waiting orders of a system user only", () => {
+      expect(storeOrderTakesCoupon({ ...member, status: "preparing" })).toBe(true);
+      expect(storeOrderTakesCoupon({ ...member, status: "delivered" })).toBe(false);
+      expect(storeOrderTakesCoupon({ status: "preparing", buyerType: "user", userId: null })).toBe(
+        false,
+      );
+      expect(storeOrderTakesCoupon({ status: "preparing", buyerType: "guest", userId })).toBe(
+        false,
+      );
+    });
   });
 
   it("limits the internal note", () => {

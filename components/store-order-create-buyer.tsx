@@ -20,6 +20,7 @@ import { PhoneInput } from "@/components/phone-input";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import type { StoreOrderGuest, StoreOrderInitialStatus } from "@/lib/admin-store-order-api";
+import type { BuyerFieldErrors } from "@/lib/store-order-field-errors";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage } from "@/lib/client-error";
 import { formatVietnamPhone, normalizeVietnamPhone, type EditablePhone } from "@/lib/phone-number";
@@ -45,7 +46,6 @@ const buyerCopy = {
   },
 } as const;
 
-type BuyerFieldErrors = Partial<Record<keyof StoreOrderGuest | "user", string>>;
 type GuestDetailsChange = Partial<Omit<StoreOrderGuest, "phone_number">>;
 
 export function useStoreOrderBuyer(userId: string | null) {

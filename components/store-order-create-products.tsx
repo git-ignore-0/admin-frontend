@@ -12,6 +12,7 @@ import {
   Paper,
   Stack,
   Text,
+  TextInput,
   Title,
   Tooltip,
 } from "@mantine/core";
@@ -33,6 +34,7 @@ import {
   type StoreOrderQuote,
 } from "@/lib/admin-store-order-api";
 import { formatDecimalInput } from "@/lib/numeric-input";
+import type { FieldError, LineFieldErrors } from "@/lib/store-order-field-errors";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import {
   parseStoreOrderAmount,
@@ -41,6 +43,7 @@ import {
   type StoreOrderDraft,
   type validateStoreOrderDraft,
 } from "@/lib/store-order-draft";
+import { COUPON_CODE_MAX_LENGTH, couponOffer } from "@/lib/csa-coupons";
 import { formatStoreMoney } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreProduct } from "@/lib/types";
@@ -49,7 +52,6 @@ import classes from "./store-order-create-products.module.css";
 type Lines = StoreOrderDraft<StoreProduct>["lines"];
 type Preview = ReturnType<typeof validateStoreOrderDraft>;
 type Amount = bigint | string | null;
-type LineError = Partial<Record<"product" | "quantity" | "unitPrice" | "farm", string>>;
 
 function money(value: Amount | undefined, locale: "vi" | "en") {
   return value == null ? "—" : formatStoreMoney(String(value), locale);
@@ -100,8 +102,9 @@ export function StoreOrderCreateProducts({
   points?: ReadonlyMap<string, StoreOrderLinePoints>;
   showErrors: boolean;
   disabled: boolean;
-  productsError?: string;
-  lineErrors?: Record<string, LineError>;
+  /** `true` only colours the picker; the words are told above the form. */
+  productsError?: FieldError;
+  lineErrors?: Record<string, LineFieldErrors>;
   onPicker: () => void;
   onEdit: (id: string, values: Partial<Omit<Lines[number], "product">>) => void;
   onRemove: (id: string) => void;
@@ -132,7 +135,7 @@ export function StoreOrderCreateProducts({
             leftSection={<IconPlus size={16} aria-hidden />}
             disabled={disabled || lines.length >= MAX_ORDER_LINES}
             aria-invalid={listError ? true : undefined}
-            aria-describedby={listError ? listErrorId : undefined}
+            aria-describedby={typeof listError === "string" ? listErrorId : undefined}
             onClick={onPicker}
           >
             {copy.addProduct}
@@ -143,7 +146,7 @@ export function StoreOrderCreateProducts({
             {copy.noProducts}
           </Text>
         )}
-        {listError && (
+        {typeof listError === "string" && (
           <Text
             id={listErrorId}
             size="sm"
@@ -391,6 +394,9 @@ export function StoreOrderCreatePricing({
   quote,
   shippingError,
   onShippingChange,
+  couponCode,
+  couponInvalid,
+  onCouponChange,
 }: {
   status: StoreOrderInitialStatus;
   rawShipping: string;
@@ -399,8 +405,13 @@ export function StoreOrderCreatePricing({
   showErrors: boolean;
   preview: Preview;
   quote?: StoreOrderQuote;
-  shippingError?: string;
+  /** `true` only colours the field; the words are told above the form. */
+  shippingError?: FieldError;
   onShippingChange: (value: string, rejected?: boolean) => void;
+  /** Present only while the order may take a code; a quote shows the code's terms instead. */
+  couponCode?: string;
+  couponInvalid?: boolean;
+  onCouponChange?: (code: string) => void;
 }) {
   const heading = useId();
   const { locale, t } = useAdminI18n();
@@ -417,6 +428,24 @@ export function StoreOrderCreatePricing({
         <StoreOrderAmounts
           status={status}
           subtotal={quote?.subtotal_vnd ?? preview.subtotal}
+          coupon={quote?.coupon}
+          discount={quote?.discount_amount_vnd}
+          couponEditor={
+            quote || !onCouponChange ? undefined : (
+              <TextInput
+                aria-label={copy.couponField}
+                maxLength={COUPON_CODE_MAX_LENGTH}
+                autoCapitalize="characters"
+                miw={0}
+                w="11rem"
+                maw="100%"
+                disabled={disabled}
+                value={couponCode ?? ""}
+                onChange={(event) => onCouponChange(event.currentTarget.value.toUpperCase())}
+                error={couponInvalid}
+              />
+            )
+          }
           shipping={quote?.shipping_fee_vnd ?? preview.fee}
           total={total}
           shippingEditor={
@@ -457,12 +486,20 @@ export function StoreOrderCreatePricing({
 export function StoreOrderAmounts({
   status,
   subtotal,
+  coupon,
+  discount,
+  couponEditor,
   shipping,
   total,
   shippingEditor,
 }: {
   status: StoreOrderInitialStatus;
   subtotal: Amount;
+  /** Only a quote knows the code's discount. */
+  coupon?: StoreOrderQuote["coupon"];
+  discount?: Amount;
+  /** The code field while the Admin is still editing; a quote shows the discount instead. */
+  couponEditor?: ReactNode;
   shipping: Amount;
   total: Amount;
   shippingEditor?: ReactNode;
@@ -475,6 +512,15 @@ export function StoreOrderAmounts({
     <Stack gap="xs">
       <Stack component="dl" m={0} gap="xs">
         <PaymentRow label={c.listedSubtotal}>{money(subtotal, locale)}</PaymentRow>
+        {couponEditor && <PaymentRow label={copy.couponField}>{couponEditor}</PaymentRow>}
+        {coupon && (
+          <PaymentRow
+            label={`${c.discount} (${couponOffer(coupon, locale)})`}
+            caption={`${c.discountCode}: ${coupon.code}`}
+          >
+            −{money(discount, locale)}
+          </PaymentRow>
+        )}
         <PaymentRow label={shippingEditor ? copy.shippingFeeVnd : c.shippingFee}>
           {shippingEditor ?? money(shipping, locale)}
         </PaymentRow>

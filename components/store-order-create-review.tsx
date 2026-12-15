@@ -158,6 +158,8 @@ export function OrderReviewFields({
         <StoreOrderAmounts
           status={status}
           subtotal={quote.subtotal_vnd}
+          coupon={quote.coupon}
+          discount={quote.discount_amount_vnd}
           shipping={quote.shipping_fee_vnd}
           total={quote.total_vnd}
         />

@@ -25,6 +25,11 @@ function hasIssue(issue: unknown): boolean {
   );
 }
 
+/** Core answers a code it refuses with a `coupon_*` code, as it does at the website checkout. */
+export function isStoreOrderCouponError(problem: ClientApiError | undefined) {
+  return problem?.message.startsWith("coupon_") ?? false;
+}
+
 export function storeOrderCreateErrors(
   problem: ClientApiError | undefined,
   products: Pick<StoreProduct, "id" | "sale_mode">[],
@@ -92,6 +97,7 @@ export function storeOrderCreateErrors(
     date: hasIssue(fields.delivery_date) || problem?.message === "store_delivery_date_invalid",
     note: hasIssue(fields.admin_note),
     customerNote: hasIssue(fields.customer_note),
+    coupon: hasIssue(fields.coupon_code) || isStoreOrderCouponError(problem),
     shipping: hasIssue(fields.shipping_fee_vnd) ? price : undefined,
     products: hasIssue(fields.lines),
   };
@@ -143,6 +149,7 @@ export function keepUnchangedOrderErrors(
     errors.deliveredAt = false;
   if (draft.adminNote !== submitted.adminNote) errors.note = false;
   if (draft.customerNote !== submitted.customerNote) errors.customerNote = false;
+  if (draft.couponCode !== submitted.couponCode) errors.coupon = false;
   if (changedStatus || draft.shippingFee !== submitted.shippingFee) errors.shipping = undefined;
   if (draft.lines.length !== submitted.lines.length) errors.products = false;
   return errors;

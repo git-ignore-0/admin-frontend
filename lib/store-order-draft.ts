@@ -47,6 +47,8 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   adminNote: string;
   /** What the buyer asked for. Core keeps it unchanged once the order exists. */
   customerNote: string;
+  /** Waiting orders of a system user only: the code Core checks as at the website checkout. */
+  couponCode: string;
   buyerType: OrderBuyerType;
   userId: string | null;
   guest: StoreOrderGuest;
@@ -88,6 +90,7 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
     deliveredAt: placedAt,
     adminNote: "",
     customerNote: "",
+    couponCode: "",
     buyerType: "user",
     userId: null,
     guest: { recipient_name: "", phone_number: "", province_code: "", ward_code: "", address: "" },
@@ -124,6 +127,7 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
   return {
     ...draft,
     status,
+    couponCode: status === "delivered" ? "" : draft.couponCode,
     lines:
       status === "delivered"
         ? withoutStoreOrderPoints(draft.lines).map((line) => ({
@@ -135,7 +139,7 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
   };
 }
 
-/** The order note and the points belong to one buyer, so a different buyer starts without them. */
+/** The order note, the code and the points belong to one buyer, so a different buyer starts without them. */
 export function changeStoreOrderBuyer<P extends DraftProduct>(
   draft: StoreOrderDraft<P>,
   buyer: Partial<Pick<StoreOrderDraft, "userId" | "buyerType">>,
@@ -144,6 +148,7 @@ export function changeStoreOrderBuyer<P extends DraftProduct>(
     ...draft,
     ...buyer,
     customerNote: "",
+    couponCode: "",
     lines: withoutStoreOrderPoints(draft.lines),
   };
 }
@@ -158,6 +163,13 @@ export function storeOrderPointsBuyer(
   draft: Pick<StoreOrderDraft, "status" | "buyerType" | "userId">,
 ) {
   return draft.status !== "delivered" && draft.buyerType === "user" ? draft.userId : null;
+}
+
+/** Core takes a discount code on a waiting order of a system user, as it does for points. */
+export function storeOrderTakesCoupon(
+  draft: Pick<StoreOrderDraft, "status" | "buyerType" | "userId">,
+) {
+  return storeOrderPointsBuyer(draft) !== null;
 }
 
 /** The earliest delivery day of a waiting order, as `YYYY-MM-DD`. */
@@ -291,6 +303,7 @@ export function validateStoreOrderDraft(
     errors.products = true;
 
   const pointsBuyer = storeOrderPointsBuyer(draft);
+  const couponCode = storeOrderTakesCoupon(draft) ? draft.couponCode.trim() : "";
   const perLine = new Map<string, bigint | null>();
   const suggestionLines = [];
   const orderLines = [];
@@ -379,6 +392,7 @@ export function validateStoreOrderDraft(
       ...(delivered ? { delivered_at: deliveredIso! } : { delivery_date: deliveryDate! }),
       ...(adminNote && { admin_note: adminNote }),
       ...(customerNote && { customer_note: customerNote }),
+      ...(couponCode && { coupon_code: couponCode }),
       ...(withFee !== null && { shipping_fee_vnd: withFee.toString() }),
       locale,
       include_line_snapshot: true,

@@ -55,7 +55,8 @@ export function UserPicker({
   name: string | undefined;
   onChange: (userId: string | null, record?: AdminUserListItem) => void;
   disabled: boolean;
-  error?: string;
+  /** A boolean only colours the field; the words are told elsewhere. */
+  error?: string | boolean;
   status?: AdminUserStatus;
   hasMembership?: boolean;
   inlineResults?: boolean;
@@ -125,7 +126,7 @@ export function UserPicker({
               </Text>
             )}
           </Box>
-          {error && (
+          {typeof error === "string" && error && (
             <Text id={selectionErrorId} size="sm" c="danger" role="alert">
               {error}
             </Text>
@@ -138,7 +139,7 @@ export function UserPicker({
           size="compact-sm"
           disabled={disabled}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? selectionErrorId : undefined}
+          aria-describedby={typeof error === "string" && error ? selectionErrorId : undefined}
           onClick={() => {
             focusAfterChange.current = "search";
             onChange(null);

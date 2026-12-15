@@ -54,6 +54,8 @@ const quote = {
   shipping_address_version: "b".repeat(64),
   shipping_discount_reason: null,
   subtotal_vnd: "90000",
+  coupon: null,
+  discount_amount_vnd: "0",
   shipping_fee_vnd: "30000",
   suggested_shipping_fee_vnd: "30000",
   total_vnd: "120000",
@@ -111,6 +113,45 @@ describe("Admin Store order quote contract", () => {
     expect(JSON.parse(request.body)).toEqual(input);
     expect(JSON.parse(request.body).include_line_snapshot).toBe(true);
     expect(new Headers(request.headers).get("x-nfv-admin-request")).toBe("1");
+  });
+
+  describe("with a discount code", () => {
+    const coupon = {
+      code: "SALE10",
+      discount_type: "percent",
+      discount_value: "10.00",
+      maximum_discount_amount: null,
+    };
+    const discounted = { ...quote, coupon, discount_amount_vnd: "9000", total_vnd: "111000" };
+    const withCode = { ...input, coupon_code: "sale10" } satisfies StoreOrderQuoteInput;
+
+    it("sends the code and keeps the terms and the discounted total", async () => {
+      const fetch = respond({ data: discounted });
+      await expect(quoteAdminStoreOrder(withCode)).resolves.toMatchObject({
+        coupon,
+        discount_amount_vnd: "9000",
+        total_vnd: "111000",
+      });
+      expect(JSON.parse(fetch.mock.calls[0][1].body).coupon_code).toBe("sale10");
+    });
+
+    it.each([
+      ["a total that ignores the discount", { total_vnd: "120000" }],
+      ["a discount above the goods", { discount_amount_vnd: "90001", total_vnd: "29999" }],
+      ["a different code", { coupon: { ...coupon, code: "OTHER" } }],
+      ["no terms for the requested code", { coupon: null }],
+    ])("rejects %s", async (_name, change) => {
+      respond({ data: { ...discounted, ...change } });
+      await expect(quoteAdminStoreOrder(withCode)).rejects.toThrow("invalid_response");
+    });
+
+    it.each([
+      ["terms nobody asked for", { coupon }],
+      ["a discount nobody asked for", { discount_amount_vnd: "1000", total_vnd: "119000" }],
+    ])("rejects %s", async (_name, change) => {
+      respond({ data: { ...quote, ...change } });
+      await expect(quoteAdminStoreOrder(input)).rejects.toThrow("invalid_response");
+    });
   });
 
   it("accepts the same instant written in another UTC offset", async () => {

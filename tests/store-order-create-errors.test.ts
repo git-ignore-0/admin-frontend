@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 
-import { keepUnchangedOrderErrors, storeOrderCreateErrors } from "@/lib/store-order-create-errors";
+import {
+  isStoreOrderCouponError,
+  keepUnchangedOrderErrors,
+  storeOrderCreateErrors,
+} from "@/lib/store-order-create-errors";
 import { blankStoreOrderDraft } from "@/lib/store-order-draft";
 
 it("assigns unavailable product IDs and existing nested field errors to their draft lines", () => {
@@ -104,4 +108,21 @@ it("clears the order note error only for the field that was edited", () => {
     adminNote: "z",
   });
   expect(editedInternal).toMatchObject({ customerNote: true, note: false });
+});
+
+it("marks the code field for a code Core refused, and clears it once the code is edited", () => {
+  const refused = Object.assign(new Error("coupon_usage_exhausted"), { status: 400, payload: {} });
+  const read = (problem: Error) =>
+    storeOrderCreateErrors(problem, [], "Invalid", () => "", "", "", "", "");
+  expect(read(refused).coupon).toBe(true);
+  expect(read(Object.assign(new Error("store_stock_changed"), { status: 400 })).coupon).toBe(false);
+  expect(isStoreOrderCouponError(refused)).toBe(true);
+
+  const submitted = { ...blankStoreOrderDraft(), couponCode: "SALE10" };
+  const rejected = () =>
+    ({ buyer: {}, lines: {}, coupon: true }) as Parameters<typeof keepUnchangedOrderErrors>[0];
+  expect(keepUnchangedOrderErrors(rejected(), submitted, submitted).coupon).toBe(true);
+  expect(
+    keepUnchangedOrderErrors(rejected(), submitted, { ...submitted, couponCode: "SALE20" }).coupon,
+  ).toBe(false);
 });

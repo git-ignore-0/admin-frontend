@@ -36,7 +36,8 @@ export function AddressFields({
   onChange: (value: AddressFieldsValue) => void;
   state: ReturnType<typeof useAddressFields>;
   disabled?: boolean;
-  errors?: Partial<Record<keyof AddressFieldsValue, string>>;
+  /** A boolean only colours the field; the words are told elsewhere. */
+  errors?: Partial<Record<keyof AddressFieldsValue, string | boolean>>;
 }) {
   const { t } = useAdminI18n();
   const copy = t.addressFields;
