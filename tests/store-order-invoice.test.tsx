@@ -124,6 +124,28 @@ describe("Store order invoice", () => {
     );
   });
 
+  it("prints the delivery date only when the order has one", () => {
+    const { unmount } = render(
+      <StoreOrderInvoice
+        order={storeOrderFixture({ delivery_date: "2026-12-20" })}
+        locale="vi"
+        location=""
+      />,
+    );
+    expect(screen.getByText("Ngày giao").closest("dt")?.nextElementSibling).toHaveTextContent(
+      "20/12/2026",
+    );
+    unmount();
+    render(
+      <StoreOrderInvoice
+        order={storeOrderFixture({ delivery_date: null })}
+        locale="vi"
+        location=""
+      />,
+    );
+    expect(screen.queryByText("Ngày giao")).toBeNull();
+  });
+
   it("shows invoice number, seller, recipient, items, totals, logo and footer", () => {
     const order = storeOrderFixture();
     invoice(order);
@@ -191,9 +213,7 @@ describe("Store order invoice", () => {
     );
     const row = screen.getByText("Rau muống").closest("tr")!;
     expect(plain(within(row).getAllByRole("cell").at(-1)?.textContent)).toBe(money("0"));
-    expect(row).toHaveTextContent(
-      "Quyền lợi CSA (CSA benefits) 3 sản phẩm (items) 2 lượt (units)",
-    );
+    expect(row).toHaveTextContent("Quyền lợi CSA (CSA benefits) 3 sản phẩm (items) 2 lượt (units)");
     expect(row).toHaveTextContent("Tính tiền (Charged) 0 sản phẩm (items)");
   });
 
@@ -202,9 +222,7 @@ describe("Store order invoice", () => {
     Object.assign(order.lines[0], { quota_quantity: 2, quota_units: 1, cash_quantity: 1 });
     invoice(order, "en");
     const row = screen.getByText("Rau muống").closest("tr")!;
-    expect(row).toHaveTextContent(
-      "CSA benefits (Quyền lợi CSA) 2 items (sản phẩm) 1 unit (lượt)",
-    );
+    expect(row).toHaveTextContent("CSA benefits (Quyền lợi CSA) 2 items (sản phẩm) 1 unit (lượt)");
     expectTranslation("Quyền lợi CSA", "vi");
     expectTranslation("lượt", "vi");
     expect(row).toHaveTextContent("Charged (Tính tiền) 1 item (sản phẩm)");
@@ -338,8 +356,8 @@ describe("Store order print dialog", () => {
         fireEvent.keyDown(sheet, { key: "ArrowRight" });
         expect(sheet).toHaveFocus();
         expect(screen.getByRole("heading", { name: "Phiếu đặt hàng" })).toBeVisible();
-        expect(getAdministrativeProvinces).not.toHaveBeenCalled();
-        expect(getAdministrativeWards).not.toHaveBeenCalled();
+        expect(getAdministrativeProvinces).toHaveBeenCalled();
+        expect(getAdministrativeWards).toHaveBeenCalled();
       }
     },
   );
@@ -398,14 +416,16 @@ describe("Store order print dialog", () => {
     expect(dialog.querySelectorAll("table")).toHaveLength(1);
     expect(dialog.querySelectorAll("img")).toHaveLength(1);
     expect(dialog).toHaveTextContent("Water spinach");
-    expect(dialog).not.toHaveTextContent(/Rau muống|8 kg|Nguyễn An|Đường Vườn|Bến Nghé|Total/);
+    expect(dialog).toHaveTextContent("Nguyễn An");
+    expect(dialog).toHaveTextContent("Đường Vườn, Phường Bến Nghé, Thành phố Hồ Chí Minh");
+    expect(dialog).not.toHaveTextContent(/Rau muống|8 kg|Total/);
 
     fireEvent.keyDown(screen.getByRole("tab", { name: "Phiếu đặt hàng" }), { key: "ArrowRight" });
     expect(screen.getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
     expect(screen.getByRole("cell", { name: "8 kg" })).toBeVisible();
   });
 
-  it("prints the sheet immediately while the invoice is waiting for address names", () => {
+  it("waits for address names before printing the sheet", () => {
     vi.mocked(getAdministrativeProvinces).mockReturnValue(new Promise(() => {}));
     const print = vi.fn();
     vi.stubGlobal("print", print);
@@ -413,9 +433,8 @@ describe("Store order print dialog", () => {
     expect(screen.getByRole("button", { name: "In" })).toBeDisabled();
     fireEvent.click(screen.getByRole("tab", { name: "Phiếu đặt hàng" }));
     const button = screen.getByRole("button", { name: "In" });
-    expect(button).toBeEnabled();
-    fireEvent.click(button);
-    expect(print).toHaveBeenCalledOnce();
+    expect(button).toBeDisabled();
+    expect(print).not.toHaveBeenCalled();
   });
 
   it("removes the invoice if an open order becomes ineligible", () => {
@@ -424,7 +443,7 @@ describe("Store order print dialog", () => {
     rerender(dialogView(storeOrderFixture({ status: "cancelled" })));
     expect(screen.getByRole("tab", { name: "Hóa đơn bán hàng" })).toBeDisabled();
     expect(screen.getByRole("heading", { name: "Phiếu đặt hàng" })).toBeVisible();
-    expect(screen.queryByText("Nguyễn An")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Hóa đơn (Invoice)" })).toBeNull();
   });
 
   it("switches the invoice language while keeping the dialog in Vietnamese", async () => {

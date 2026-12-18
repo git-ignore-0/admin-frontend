@@ -45,8 +45,8 @@ export function StoreOrderPrintDialog({
 
   const { province_code, ward_code } = order.shipping_address;
   const { loading, provinceName, wardName } = useAdministrativeUnitNames(
-    active === "invoice" ? province_code : null,
-    active === "invoice" ? ward_code : null,
+    province_code,
+    ward_code,
     printLocale,
   );
   const location = [wardName ?? ward_code, provinceName ?? province_code]
@@ -115,7 +115,10 @@ export function StoreOrderPrintDialog({
           <Modal.Body ref={body}>
             <Tabs.Panel value="sheet" tabIndex={0} data-document="sheet">
               {active === "sheet" && (
-                <StoreOrderSheet data={buildOrderSheet(order, printLocale)} locale={printLocale} />
+                <StoreOrderSheet
+                  data={buildOrderSheet(order, printLocale, location)}
+                  locale={printLocale}
+                />
               )}
             </Tabs.Panel>
             <Tabs.Panel value="invoice" tabIndex={0}>
@@ -141,11 +144,7 @@ export function StoreOrderPrintDialog({
                 { value: "en", label: t.common.english },
               ]}
             />
-            <Button
-              type="button"
-              loading={active === "invoice" && loading}
-              onClick={() => window.print()}
-            >
+            <Button type="button" loading={loading} onClick={() => window.print()}>
               {c.print}
             </Button>
           </Group>

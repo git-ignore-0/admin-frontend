@@ -1,6 +1,7 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { formatDecimalInput } from "@/lib/numeric-input";
+import { formatVietnamPhone } from "@/lib/phone-number";
 import type {
   StoreOrder,
   StoreOrderLine,
@@ -11,6 +12,7 @@ import type {
 
 export type OrderSheetData = {
   referenceCode: string;
+  recipient: { name: string; phone: string; address: string };
   rows: { id: string; name: string; quantity: string }[];
 };
 
@@ -54,9 +56,19 @@ function formatOrderedQuantity(line: StoreOrderLine, unit: string, locale: Admin
   return `${quantity} × ${localizedSize} ${unit}`;
 }
 
-export function buildOrderSheet(order: StoreOrder, locale: AdminLocale): OrderSheetData {
+export function buildOrderSheet(
+  order: StoreOrder,
+  locale: AdminLocale,
+  location = "",
+): OrderSheetData {
+  const { recipient_name, phone_number, address } = order.shipping_address;
   return {
     referenceCode: order.reference_code,
+    recipient: {
+      name: recipient_name,
+      phone: formatVietnamPhone(phone_number) ?? "",
+      address: [address, location].filter(Boolean).join(", "),
+    },
     rows: order.lines.map((line) => {
       const { name, unit } = productPrintLabels(line, locale);
       return { id: line.id, name, quantity: formatOrderedQuantity(line, unit, locale) };
@@ -87,6 +99,7 @@ const copy = {
     title: "Hóa đơn",
     invoiceNumber: "Mã đơn hàng",
     dateOfIssue: "Ngày đặt",
+    deliveryDate: "Ngày giao",
     orderStatus: "Trạng thái đơn hàng",
     paymentMethod: "Thanh toán",
     paymentStatus: "Trạng thái thanh toán",
@@ -118,6 +131,7 @@ const copy = {
     title: "Invoice",
     invoiceNumber: "Order number",
     dateOfIssue: "Date placed",
+    deliveryDate: "Delivery date",
     orderStatus: "Order status",
     paymentMethod: "Payment method",
     paymentStatus: "Payment status",

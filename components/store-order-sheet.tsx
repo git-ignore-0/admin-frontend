@@ -8,6 +8,9 @@ const copy = {
   vi: {
     title: "Phiếu đặt hàng",
     orderNumber: "Mã đơn hàng",
+    recipient: "Người nhận",
+    phone: "Số điện thoại",
+    address: "Địa chỉ",
     rowNumber: "STT",
     product: "Sản phẩm",
     quantity: "Số lượng",
@@ -15,6 +18,9 @@ const copy = {
   en: {
     title: "Order Sheet",
     orderNumber: "Order number",
+    recipient: "Recipient",
+    phone: "Phone number",
+    address: "Address",
     rowNumber: "No.",
     product: "Product",
     quantity: "Quantity",
@@ -31,6 +37,16 @@ export function StoreOrderSheet({ data, locale }: { data: OrderSheetData; locale
       <dl className={styles.meta}>
         <dt>{c.orderNumber}</dt>
         <dd>{data.referenceCode}</dd>
+        <dt>{c.recipient}</dt>
+        <dd>{data.recipient.name}</dd>
+        <dt>{c.phone}</dt>
+        <dd>{data.recipient.phone}</dd>
+        {data.recipient.address && (
+          <>
+            <dt>{c.address}</dt>
+            <dd>{data.recipient.address}</dd>
+          </>
+        )}
       </dl>
 
       <table className={styles.table}>

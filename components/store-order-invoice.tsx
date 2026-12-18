@@ -59,6 +59,12 @@ export function StoreOrderInvoice({
         <dd>{order.reference_code}</dd>
         <dt>{pair(c.dateOfIssue, sub.dateOfIssue)}</dt>
         <dd>{formatAdminDate(order.placed_at)}</dd>
+        {order.delivery_date && (
+          <>
+            <dt>{pair(c.deliveryDate, sub.deliveryDate)}</dt>
+            <dd>{formatAdminDate(order.delivery_date)}</dd>
+          </>
+        )}
         {order.status === "cancelled" && (
           <>
             <dt>{pair(c.orderStatus, sub.orderStatus)}</dt>
