@@ -82,6 +82,8 @@ export type StoreOrderQuoteInput = {
 export type StoreOrderCreateInput = StoreOrderQuoteInput & {
   confirmation: string;
   idempotency_key: string;
+  /** Guest orders only; Core saves the guest in the same transaction. */
+  save_guest_contact?: true;
 };
 
 type StoreOrderQuoteFarm = {

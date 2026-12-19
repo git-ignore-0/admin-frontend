@@ -202,6 +202,14 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
       (path[5] === "confirm" || path[5] === "reject")
     );
   }
+  if (resource === "store-guest-contacts") {
+    if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);
+    return (
+      path.length === 3 &&
+      UUID_PATH_SEGMENT.test(id) &&
+      ["PATCH", "DELETE"].includes(normalizedMethod)
+    );
+  }
   if (resource === "store-orders") {
     if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);
     if (id === "quote" || id === "farm-options" || id === "close-creation")

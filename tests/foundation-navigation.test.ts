@@ -15,6 +15,7 @@ describe("foundation contextual navigation", () => {
     ["/points/a-user", "/users", "community"],
     ["/memberships/assign", "/csa-customers", "csa"],
     ["/memberships/a-membership", "/csa-customers", "csa"],
+    ["/guest-customers", "/guest-customers", "store"],
     ["/store-catalog/products/new", "/store-catalog/products", "store"],
     ["/store-catalog/categories/a/edit", "/store-catalog/categories", "store"],
     ["/store-catalog", "/store-catalog/products", "store"],

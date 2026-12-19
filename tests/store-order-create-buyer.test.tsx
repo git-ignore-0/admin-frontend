@@ -89,7 +89,9 @@ function BuyerHarness({
 }) {
   const [buyerType, onBuyerTypeChange] = useState(type);
   const [userId, onUserChange] = useState<string | null>(null);
-  const [{ guest, guestPhoneEntry }, setDraft] = useState(() => blankStoreOrderDraft());
+  const [{ guest, guestPhoneEntry, saveGuestContact }, setDraft] = useState(() =>
+    blankStoreOrderDraft(),
+  );
   const lookup = useStoreOrderBuyer(userId);
   const guestAddress = useAddressFields(guest, buyerType === "guest");
   return (
@@ -111,6 +113,10 @@ function BuyerHarness({
           guest: { ...draft.guest, phone_number: value },
           guestPhoneEntry: entry,
         }))
+      }
+      saveGuest={saveGuestContact}
+      onSaveGuestChange={(saveGuestContact) =>
+        setDraft((draft) => ({ ...draft, saveGuestContact }))
       }
       lookup={lookup}
       errors={errors}
@@ -347,7 +353,8 @@ it.each(["preparing", "delivered"] as const)(
       <BuyerHarness type="guest" status={status === "delivered" ? "preparing" : "delivered"} />,
     );
     expect(province).toHaveValue("Second City");
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    // The areas are not read again; the other request asks whether the number is saved.
+    expect(fetcher.mock.calls.filter(([path]) => path.includes("shipping-areas"))).toHaveLength(1);
   },
 );
 
@@ -429,4 +436,110 @@ it("blocks a retained guest phone after an invalid typed or autofilled replaceme
   expect(input).toHaveAccessibleDescription("Invalid phone number");
   fireEvent.input(input, { target: { value: "0902345678" } });
   expect(input).not.toHaveAttribute("aria-invalid", "true");
+});
+
+it.each([
+  { ward: "00004", supported: true },
+  { ward: "00008", supported: false },
+])("fills the guest fields from a saved guest in ward $ward", async ({ ward, supported }) => {
+  const contact = {
+    id: primary,
+    recipient_name: "Lan Tran",
+    phone_number: phone,
+    province_code: "01",
+    ward_code: ward,
+    address: "5 Le Loi",
+    updated_at: timestamp,
+  };
+  const fetcher = vi.fn(async (path: string) =>
+    path.includes("store-guest-contacts")
+      ? Response.json({ data: [contact], meta: { page: 1, page_size: 20, total: 1 } })
+      : Response.json({
+          data: [
+            {
+              province_code: "01",
+              province_name: "Ha Noi",
+              wards: [{ ward_code: "00004", ward_name: "Ba Dinh", shipping_fee_vnd: "1" }],
+            },
+          ],
+        }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  render(<BuyerHarness type="guest" />, { wrapper });
+  const search = screen.getByRole("combobox", { name: "Search the saved list" });
+  fireEvent.focus(search);
+  fireEvent.change(search, { target: { value: "Lan" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Lan Tran.*0912345678/ }));
+
+  expect(screen.getByRole("textbox", { name: "Recipient name" })).toHaveValue("Lan Tran");
+  expect(screen.getByRole("textbox", { name: "Phone number" })).toHaveValue("0912345678");
+  expect(screen.getByRole("textbox", { name: "Detailed address" })).toHaveValue("5 Le Loi");
+  expect(search).toHaveValue("");
+  await waitFor(() =>
+    expect(screen.queryByRole("checkbox", { name: "Save to the list" })).not.toBeInTheDocument(),
+  );
+  if (supported) {
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Ward/Commune" })).toHaveValue("Ba Dinh"),
+    );
+  } else {
+    expect(
+      await screen.findByText("This address is not currently in a supported delivery area."),
+    ).toBeVisible();
+  }
+});
+
+it("says that no guest matches, not that no user does", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      path.includes("store-guest-contacts")
+        ? Response.json({ data: [], meta: { page: 1, page_size: 20, total: 0 } })
+        : Response.json({ data: [] }),
+    ),
+  );
+  render(<BuyerHarness type="guest" />, { wrapper });
+  const search = screen.getByRole("combobox", { name: "Search the saved list" });
+  fireEvent.focus(search);
+  fireEvent.change(search, { target: { value: "Nobody" } });
+  expect(await screen.findByText("No matching guests.")).toBeVisible();
+});
+
+it("offers to save only a complete phone number that the list does not hold", async () => {
+  const contact = {
+    id: primary,
+    recipient_name: "Lan Tran",
+    phone_number: phone,
+    province_code: "01",
+    ward_code: "00004",
+    address: "5 Le Loi",
+    updated_at: timestamp,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (!path.includes("store-guest-contacts")) return Response.json({ data: [] });
+      const saved = path.includes("search=0912345678") ? [contact] : [];
+      return Response.json({
+        data: saved,
+        meta: { page: 1, page_size: 20, total: saved.length },
+      });
+    }),
+  );
+  render(<BuyerHarness type="guest" />, { wrapper });
+  const input = screen.getByRole("textbox", { name: "Phone number" });
+  const box = () => screen.queryByRole("checkbox", { name: "Save to the list" });
+  expect(box()).not.toBeInTheDocument();
+
+  fireEvent.change(input, { target: { value: "0987654321" } });
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Save to the list" }));
+  expect(box()).toBeChecked();
+
+  fireEvent.change(input, { target: { value: "0912345678" } });
+  expect(await screen.findByText("This phone number is already in the list.")).toBeVisible();
+  expect(box()).not.toBeInTheDocument();
+
+  // The tick belonged to the previous number.
+  fireEvent.change(input, { target: { value: "0987654321" } });
+  expect(await screen.findByRole("checkbox", { name: "Save to the list" })).not.toBeChecked();
 });

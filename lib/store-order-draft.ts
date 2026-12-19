@@ -22,7 +22,7 @@ import {
 } from "@/lib/admin-store-order-api";
 import { STORE_ADMIN_NOTE_MAX_LENGTH } from "@/lib/store-order-action";
 import { zonedDateTimeInputToIso } from "@/lib/zoned-date-time";
-import { normalizeEditablePhone, type EditablePhone } from "@/lib/phone-number";
+import { formatVietnamPhone, normalizeEditablePhone, type EditablePhone } from "@/lib/phone-number";
 import { parseNonNegativeBigInteger, parsePositiveInteger } from "@/lib/numeric-input";
 import type { StoreProduct } from "@/lib/types";
 
@@ -53,6 +53,8 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   userId: string | null;
   guest: StoreOrderGuest;
   guestPhoneEntry: EditablePhone["entry"];
+  /** Guest orders only: keep these details in the saved list once the order exists. */
+  saveGuestContact: boolean;
   lines: {
     product: P;
     quantity: string;
@@ -79,6 +81,10 @@ export function defaultStoreOrderPlacedAt(now = new Date()): AdminDateTimeValue 
   return isoToAdminDateTime(now.getTime() < Date.parse(nineAm) ? now.toISOString() : nineAm);
 }
 
+export function blankStoreOrderGuest(): StoreOrderGuest {
+  return { recipient_name: "", phone_number: "", province_code: "", ward_code: "", address: "" };
+}
+
 export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
   now = new Date(),
 ): StoreOrderDraft<P> {
@@ -93,8 +99,9 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
     couponCode: "",
     buyerType: "user",
     userId: null,
-    guest: { recipient_name: "", phone_number: "", province_code: "", ward_code: "", address: "" },
+    guest: blankStoreOrderGuest(),
     guestPhoneEntry: "ready",
+    saveGuestContact: false,
     lines: [],
     shippingFee: "",
   };
@@ -147,6 +154,7 @@ export function changeStoreOrderBuyer<P extends DraftProduct>(
   return {
     ...draft,
     ...buyer,
+    saveGuestContact: false,
     customerNote: "",
     couponCode: "",
     lines: withoutStoreOrderPoints(draft.lines),
@@ -207,7 +215,24 @@ type DraftIssues = {
   lines: Record<string, LineIssues>;
 };
 
-function guestPayload(
+/** A stored guest as the guest fields hold it: the phone number is typed in domestic form. */
+export function editableStoreOrderGuest({
+  recipient_name,
+  phone_number,
+  province_code,
+  ward_code,
+  address,
+}: StoreOrderGuest): StoreOrderGuest {
+  return {
+    recipient_name,
+    phone_number: formatVietnamPhone(phone_number) ?? phone_number,
+    province_code,
+    ward_code,
+    address,
+  };
+}
+
+export function storeOrderGuestPayload(
   draft: StoreOrderGuest,
   errors: GuestIssues,
   phoneEntry: EditablePhone["entry"],
@@ -286,7 +311,7 @@ export function validateStoreOrderDraft(
 
   const guest =
     draft.buyerType === "guest"
-      ? guestPayload(draft.guest, errors.guest, draft.guestPhoneEntry)
+      ? storeOrderGuestPayload(draft.guest, errors.guest, draft.guestPhoneEntry)
       : null;
   const buyer = guest
     ? { guest }

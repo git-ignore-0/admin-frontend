@@ -62,6 +62,8 @@ admin/memberships/{membership}/contract	GET	no
 admin/memberships/{membership}/contract/pdf	GET	no
 admin/csa-purchase-requests/{request}/payments/{sequence}/confirm	POST	no
 admin/csa-purchase-requests/{request}/payments/{sequence}/reject	POST	no
+admin/store-guest-contacts	GET,POST	no
+admin/store-guest-contacts/{contact}	PATCH,DELETE	no
 admin/store-orders	GET,POST	no
 admin/store-orders/quote	POST	no
 admin/store-orders/farm-options	POST	no

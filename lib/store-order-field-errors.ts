@@ -35,6 +35,14 @@ const guestChecked = ["recipient_name", "province_code", "ward_code", "address"]
  * (`mistakes`) keeps its words under the field. What Core refused (`refused`) only colours the
  * field, and its words are gathered once in `messages` for the warning above the form.
  */
+/** The words for a guest field the Admin left empty or filled in wrongly. */
+export function guestMistakeText(
+  mistake: "required" | "invalid",
+  copy: { guestRequired: string; guestInvalid: string },
+) {
+  return mistake === "required" ? copy.guestRequired : copy.guestInvalid;
+}
+
 export function splitOrderFieldErrors({
   refused,
   mistakes,
@@ -76,8 +84,7 @@ export function splitOrderFieldErrors({
   if (showMistakes) {
     for (const key of guestChecked) {
       const mistake = mistakes.guest[key];
-      if (mistake && !buyer[key])
-        buyer[key] = mistake === "required" ? copy.guestRequired : copy.guestInvalid;
+      if (mistake && !buyer[key]) buyer[key] = guestMistakeText(mistake, copy);
     }
     if (mistakes.guest.phone_number === "required") buyer.phone_number ??= copy.phoneRequired;
     if (mistakes.user) buyer.user ??= copy.buyerRequired;

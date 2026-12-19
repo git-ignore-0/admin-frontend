@@ -398,3 +398,8 @@ describe("buyer, prices and totals", () => {
     expect(validateStoreOrderDraft(valid, "vi", now).total).toBe(75000n);
   });
 });
+
+it("forgets the save-to-list tick when the buyer changes", () => {
+  const draft = { ...blankStoreOrderDraft(), saveGuestContact: true };
+  expect(changeStoreOrderBuyer(draft, { buyerType: "user" }).saveGuestContact).toBe(false);
+});

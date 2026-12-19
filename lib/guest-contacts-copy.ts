@@ -1,0 +1,56 @@
+import type { AdminLocale } from "@/lib/admin-i18n";
+
+const copy = {
+  vi: {
+    search: "Tìm theo tên hoặc số điện thoại",
+    add: "Thêm khách",
+    addTitle: "Thêm khách vãng lai",
+    editTitle: "Sửa khách vãng lai",
+    deleteTitle: "Xóa khách khỏi danh sách",
+    deleteMessage: "Xóa {name} khỏi danh sách? Đơn đã tạo không thay đổi.",
+    edit: "Sửa {name}",
+    delete: "Xóa {name}",
+    confirmDelete: "Xóa",
+    deleting: "Đang xóa…",
+    save: "Lưu",
+    saving: "Đang lưu…",
+    cancel: "Hủy",
+    actions: "Thao tác",
+    empty: "Chưa có khách vãng lai nào trong danh sách.",
+    noResults: "Không có khách phù hợp.",
+    loading: "Đang tải danh sách…",
+    phoneExists: "Số điện thoại này đã có trong danh sách.",
+    removed: "Khách này không còn trong danh sách.",
+    pickerLabel: "Tìm trong danh sách",
+    pickerPlaceholder: "Tên hoặc số điện thoại",
+    saveFromOrder: "Lưu vào danh sách",
+  },
+  en: {
+    search: "Search by name or phone number",
+    add: "Add guest",
+    addTitle: "Add guest customer",
+    editTitle: "Edit guest customer",
+    deleteTitle: "Remove guest from the list",
+    deleteMessage: "Remove {name} from the list? Existing orders do not change.",
+    edit: "Edit {name}",
+    delete: "Delete {name}",
+    confirmDelete: "Delete",
+    deleting: "Deleting…",
+    save: "Save",
+    saving: "Saving…",
+    cancel: "Cancel",
+    actions: "Actions",
+    empty: "No guest customers have been saved yet.",
+    noResults: "No matching guests.",
+    loading: "Loading the list…",
+    phoneExists: "This phone number is already in the list.",
+    removed: "This guest is no longer in the list.",
+    pickerLabel: "Search the saved list",
+    pickerPlaceholder: "Name or phone number",
+    saveFromOrder: "Save to the list",
+  },
+} as const;
+
+export function guestContactsCopy(locale: AdminLocale) {
+  return copy[locale];
+}

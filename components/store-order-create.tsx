@@ -431,6 +431,12 @@ export function StoreOrderCreate({
     setDraft(change);
   }
 
+  /** The tick is no part of the order, so a review or an earlier answer stays as it is. */
+  function setSaveGuestContact(saveGuestContact: boolean) {
+    if (!creation.canEdit() || protectedError) return;
+    setDraft((previous) => ({ ...previous, saveGuestContact }));
+  }
+
   function changeStatus(status: StoreOrderInitialStatus) {
     if (!creation.canEdit() || protectedError || status === draft.status) return;
     update((previous) => changeStoreOrderStatus(previous, status));
@@ -540,7 +546,12 @@ export function StoreOrderCreate({
       setReview(null);
       // The original confirmation still protects all the other details the Admin reviewed.
       void creation.create(
-        { ...input, confirmation: quote.confirmation, idempotency_key: crypto.randomUUID() },
+        {
+          ...input,
+          confirmation: quote.confirmation,
+          idempotency_key: crypto.randomUUID(),
+          ...(input.guest && draft.saveGuestContact && { save_guest_contact: true as const }),
+        },
         draft,
       );
     } catch (error) {
@@ -863,6 +874,8 @@ export function StoreOrderCreate({
                     onBuyerTypeChange={(buyerType) =>
                       update((previous) => changeStoreOrderBuyer(previous, { buyerType }))
                     }
+                    saveGuest={draft.saveGuestContact}
+                    onSaveGuestChange={setSaveGuestContact}
                     lookup={buyer}
                     disabled={locked}
                     errors={fieldErrors.buyer}

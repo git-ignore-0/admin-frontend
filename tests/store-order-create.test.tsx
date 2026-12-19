@@ -178,6 +178,10 @@ function stubOrderFetch(
 ) {
   vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
     if (path.startsWith(shippingAreasPath)) return getAreas();
+    if (path.includes("admin/store-guest-contacts"))
+      return Promise.resolve(
+        Response.json({ data: [], meta: { page: 1, page_size: 20, total: 0 } }),
+      );
     if (path === shippingQuotePath) {
       const { ward_code } = readBody(init) as typeof address;
       return Response.json({
@@ -2431,4 +2435,46 @@ it("says a ticked product the package no longer covers cannot use points", async
   await screen.findByText(/^Points cannot be used · 3 × /);
   // The tick stays reachable, so the Admin can clear it.
   expect(screen.getByRole("checkbox", { name: "Use CSA points · Tomato" })).toBeChecked();
+});
+
+it.each([true, false])(
+  "asks Core to save the guest only on creation (ticked: %s)",
+  async (ticked) => {
+    const orderFetch = vi.fn(async (path: string, init: RequestInit) => {
+      if (path === quotePath) return makeQuote(readBody(init) as StoreOrderQuoteInput);
+      return created(readBody(init) as StoreOrderCreateInput, { id: orderId });
+    });
+    stubOrderFetch(orderFetch);
+    render(tree());
+    await setupDraft("preparing", "guest");
+    const save = await screen.findByRole("checkbox", { name: "Save to the list" });
+    if (ticked) fireEvent.click(save);
+    submitDraft();
+    await approveQuote();
+    await waitFor(() => expect(orderFetch.mock.calls.at(-1)?.[0]).not.toBe(quotePath));
+    const bodies = orderFetch.mock.calls.map(([path, init]) => ({
+      quote: path === quotePath,
+      flag: (readBody(init) as StoreOrderCreateInput).save_guest_contact,
+    }));
+    expect(bodies.filter((body) => body.quote).every((body) => body.flag === undefined)).toBe(true);
+    expect(bodies.at(-1)).toEqual({ quote: false, flag: ticked ? true : undefined });
+  },
+);
+
+it("keeps the review being loaded when the save box is ticked", async () => {
+  const quote = deferred<Response>();
+  let input: StoreOrderQuoteInput | undefined;
+  const orderFetch = vi.fn(async (_path: string, init: RequestInit) => {
+    input = readBody(init) as StoreOrderQuoteInput;
+    return quote.promise;
+  });
+  stubOrderFetch(orderFetch);
+  render(tree());
+  await setupDraft("preparing", "guest");
+  const save = await screen.findByRole("checkbox", { name: "Save to the list" });
+  submitDraft();
+  await waitFor(() => expect(input).toBeDefined());
+  fireEvent.click(save);
+  await act(async () => quote.resolve(makeQuote(input!)));
+  expect(await screen.findByRole("dialog", { name: "Review order details" })).toBeVisible();
 });

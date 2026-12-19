@@ -11,10 +11,10 @@ import { RecoveryAlert } from "@/components/recovery-alert";
 import { StoreOrderCreate } from "@/components/store-order-create";
 import { invalidApiResponse, requestErrorMessage } from "@/lib/client-error";
 import { listStoreProducts } from "@/lib/commerce-api";
-import { formatVietnamPhone } from "@/lib/phone-number";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import {
   blankStoreOrderDraft,
+  editableStoreOrderGuest,
   MAX_ORDER_LINES,
   newStoreOrderProductLine,
 } from "@/lib/store-order-draft";
@@ -82,12 +82,8 @@ export function StoreOrderDuplicate({ sourceOrderId }: { sourceOrderId: string }
   }
   if (order.buyer_user_id) draft.userId = order.buyer_user_id;
   else {
-    const guest = order.shipping_address;
     draft.buyerType = "guest";
-    draft.guest = {
-      ...guest,
-      phone_number: formatVietnamPhone(guest.phone_number) ?? guest.phone_number,
-    };
+    draft.guest = editableStoreOrderGuest(order.shipping_address);
   }
   return (
     <StoreOrderCreate
