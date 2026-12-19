@@ -188,6 +188,10 @@ function Row({
   );
 }
 
+function sumAmounts(amounts: string[]) {
+  return amounts.reduce((total, amount) => total + BigInt(amount), 0n);
+}
+
 function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: string }) {
   const { locale, t } = useAdminI18n();
   const c = dashboardCopy[locale];
@@ -210,7 +214,7 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
       </Section>
     );
   const max = receipts.days
-    .flatMap((day) => [BigInt(day.store_vnd), BigInt(day.csa_vnd)])
+    .flatMap((day) => [day.store_vnd, day.csa_vnd, day.store_refund_vnd].map(BigInt))
     .reduce((a, b) => (a > b ? a : b), 0n);
   if (max === 0n)
     return (
@@ -219,7 +223,7 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
           <Text fw={600}>{formatCommerceMoney("0", locale)}</Text>
           <Text size="sm">{c.zero}</Text>
           <Text size="xs" c="dimmed">
-            {c.beforeRefund}
+            {c.basis}
           </Text>
         </Stack>
       </Section>
@@ -230,7 +234,18 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
     return <Box className={classes.bar} bg={color} h={height + "%"} />;
   }
   const store = "var(--primary)",
-    csa = "var(--info)";
+    csa = "var(--info)",
+    refund = "var(--danger)";
+  const money = (amount: string | bigint) => formatCommerceMoney(String(amount), locale);
+  const received = sumAmounts(receipts.days.flatMap((day) => [day.store_vnd, day.csa_vnd]));
+  const refunded = sumAmounts(receipts.days.map((day) => day.store_refund_vnd));
+  // Refunds can exceed receipts, and the money formatter takes unsigned amounts.
+  const net = received - refunded;
+  const totals = [
+    `${c.received} ${money(received)}`,
+    `${c.refunded} ${money(refunded)}`,
+    `${c.net} ${net < 0n ? `−${money(-net)}` : money(net)}`,
+  ].join(" · ");
   return (
     <Section compactTitle title={c.week}>
       <Stack gap="md">
@@ -238,6 +253,7 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
           {[
             [t.common.storeCatalog, store],
             [t.common.csa, csa],
+            [c.refunded, refund],
           ].map(([label, color]) => (
             <Group key={label} gap={6}>
               <Box w={10} h={10} bg={color} bdrs="xs" />
@@ -248,7 +264,12 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
         <Group gap={0} wrap="nowrap">
           {receipts.days.map((day) => {
             const date = formatAdminDate(day.date);
-            const label = `${date} · ${t.common.storeCatalog} ${formatCommerceMoney(day.store_vnd, locale)} · ${t.common.csa} ${formatCommerceMoney(day.csa_vnd, locale)}`;
+            const label = [
+              date,
+              `${t.common.storeCatalog} ${money(day.store_vnd)}`,
+              `${t.common.csa} ${money(day.csa_vnd)}`,
+              `${c.refunded} ${money(day.store_refund_vnd)}`,
+            ].join(" · ");
             return (
               <Tooltip
                 key={day.date}
@@ -277,6 +298,7 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
                   <Box className={classes.plot}>
                     {bar(day.store_vnd, store)}
                     {bar(day.csa_vnd, csa)}
+                    {bar(day.store_refund_vnd, refund)}
                   </Box>
                   <Text size="xs" c="dimmed" mt="xs">
                     {date.slice(0, 5)}
@@ -286,8 +308,11 @@ function Receipts({ receipts, asOf }: { receipts: Snapshot["receipts"]; asOf: st
             );
           })}
         </Group>
+        <Text size="sm" fw={600}>
+          {totals}
+        </Text>
         <Text size="xs" c="dimmed">
-          {c.beforeRefund}
+          {c.basis}
         </Text>
       </Stack>
     </Section>
@@ -312,7 +337,11 @@ function Overview({ data, today }: { data: Snapshot; today: string }) {
         />
         <Kpi
           icon={IconReceipt}
-          caption={c.gross}
+          caption={
+            receipts
+              ? `${c.refunded}: ${formatCommerceMoney(receipts.days[6].store_refund_vnd, locale)}`
+              : undefined
+          }
           label={current ? c.todayReceipts : `${c.receipts} · ${date}`}
           value={receipts ? formatCommerceMoney(receipts.today_total_vnd, locale) : "—"}
         />

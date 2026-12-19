@@ -26,6 +26,7 @@ export function snapshot() {
         date: "2026-01-0" + (i + 1),
         store_vnd: i === 6 ? "9007199254740992" : "10",
         csa_vnd: "1",
+        store_refund_vnd: "0",
       })),
     },
     csa: { active: 32, scheduled: 2, frozen: 1, purchase_pending_approval: 3, rounds: [round] },
