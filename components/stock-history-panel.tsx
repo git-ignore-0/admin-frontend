@@ -14,7 +14,7 @@ type StockHistoryChange = Partial<{
 
 /**
  * Movement history narrowed by the screen's Farm, product and period.
- * Movement types from ledger links can be cleared independently of the Farm.
+ * The movement type is a filter like the Farm; ledger links arrive with it already applied.
  */
 export function StockHistoryPanel({
   farmId,
@@ -31,7 +31,14 @@ export function StockHistoryPanel({
   farmFilter: StockFarmFilter;
   onChange: (change: StockHistoryChange) => void;
 }) {
-  const filterPopover = useStockFilters({ farmId, categoryId, productId, farmFilter, onChange });
+  const filterPopover = useStockFilters({
+    farmId,
+    categoryId,
+    types: view.types ?? [],
+    productId,
+    farmFilter,
+    onChange,
+  });
 
   return (
     <StockHistoryList
@@ -45,7 +52,6 @@ export function StockHistoryPanel({
       }}
       columns={{ product: !productId, farm: !farmId }}
       filterPopover={filterPopover}
-      onClearTypes={() => onChange({ types: null, historyPage: 1 })}
       onPage={(historyPage) => onChange({ historyPage })}
     />
   );

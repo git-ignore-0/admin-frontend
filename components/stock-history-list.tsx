@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Badge, Box, CloseButton, Divider, Group, Stack, Table, Text } from "@mantine/core";
+import { Anchor, Box, Divider, Stack, Table, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 
@@ -33,19 +33,16 @@ export function StockHistoryList({
   filter,
   columns,
   filterPopover,
-  onClearTypes,
   onPage,
 }: {
   filter: StockHistoryFilter;
   /** Product and Farm columns; a screen fixed to one of them hides it. */
   columns: { product: boolean; farm: boolean };
   filterPopover: ListFilterOptions;
-  onClearTypes: () => void;
   onPage: (page: number) => void;
 }) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
-  const typeLabel = filter.types?.map((type) => s.historyTypes[type]).join(", ");
   const result = useQuery(stockHistoryQuery(filter));
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
@@ -176,24 +173,6 @@ export function StockHistoryList({
           loading: result.isFetching,
         }}
       />
-      {typeLabel && (
-        <Group gap="xs" aria-label={s.activeFilters} role="group">
-          <Badge
-            variant="light"
-            color="gray"
-            tt="none"
-            rightSection={
-              <CloseButton
-                size="xs"
-                aria-label={s.removeFilter.replace("{label}", typeLabel)}
-                onClick={onClearTypes}
-              />
-            }
-          >
-            {typeLabel}
-          </Badge>
-        </Group>
-      )}
       <DataListPaper>
         {Boolean(data?.data.length) && table}
         <Box p={showingError || (data && result.isFetching) ? "md" : undefined}>
@@ -205,7 +184,7 @@ export function StockHistoryList({
             hasData={Boolean(data)}
             isEmpty={data?.data.length === 0}
             empty={
-              filter.farmId || filter.categoryId || typeLabel
+              filter.farmId || filter.categoryId || filter.types?.length
                 ? s.stockFilteredEmpty
                 : s.historyEmpty
             }

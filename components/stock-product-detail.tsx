@@ -61,7 +61,12 @@ export function StockProductDetail({ productId }: { productId: string }) {
   );
   const onStockChange = useCallback(
     (change: StockParams) =>
-      go({ ...change, ...(change.farmId !== undefined ? { page: 1, historyPage: 1 } : {}) }),
+      go({
+        ...change,
+        ...(change.farmId !== undefined || change.types !== undefined
+          ? { page: 1, historyPage: 1 }
+          : {}),
+      }),
     [go],
   );
   // Even a filtered ledger carries the whole product's stock and Farm picker.

@@ -9,11 +9,9 @@ import { stockWriteOffKinds, type ListSort, type PaginationMeta } from "@/lib/ty
 
 export const stockHistoryTypes = ["receipt", "sale", "return", ...stockWriteOffKinds] as const;
 export type StockHistoryType = (typeof stockHistoryTypes)[number];
-export const DEFAULT_STOCK_LEDGER_SORT = "waste_desc";
+export const DEFAULT_STOCK_LEDGER_SORT = "name_asc";
 export const stockLedgerSorts = [
   DEFAULT_STOCK_LEDGER_SORT,
-  "waste_asc",
-  "name_asc",
   "name_desc",
 ] as const satisfies readonly ListSort[];
 export type StockLedgerSort = (typeof stockLedgerSorts)[number];
@@ -113,15 +111,14 @@ export type StockLedgerRow = StockLedgerNumbers & {
   unit: StockUnit;
   product?: StockProductLabel;
   farm?: StockFarmLabel;
-  waste_rate: number | null;
   reserved: number;
   sellable: number;
   /** Left in closed batches until the nightly closing writes it off; absent from an older Core. */
   unclosed?: number;
 };
 
-/** Units differ between products, so the product summary counts products. */
-export type StockProductSummary = { high_waste: number };
+/** Units differ between products, so the product summary has nothing to add up. */
+export type StockProductSummary = Record<string, never>;
 /** One total per unit, the product's current unit first. */
 /** A Farm to pick for the product: in the ledger, or supplying it before its first batch. */
 export type StockProductFarm = StockFarmLabel & { supplying: boolean; stock: number };
@@ -134,7 +131,6 @@ export type StockFarmSummary = {
   farms?: StockProductFarm[];
 };
 export type StockLedgerMeta<G extends StockLedgerGroup = StockLedgerGroup> = PaginationMeta & {
-  high_waste_rate: number;
   summary: G extends "product" ? StockProductSummary : StockFarmSummary;
 };
 
@@ -178,9 +174,6 @@ function day(value: unknown) {
 }
 function text(value: unknown, allowEmpty = false): value is string {
   return typeof value === "string" && (allowEmpty || value.length > 0);
-}
-function rate(value: unknown) {
-  return value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 }
 
 function validProduct(value: unknown, expected?: string): value is StockProductLabel {
@@ -302,7 +295,6 @@ function requireLedgerRow(row: StockLedgerRow, filter: StockLedgerFilter) {
     !isApiObject(value) ||
     !validNumbers(value) ||
     !validUnit(value.unit) ||
-    !rate(value.waste_rate) ||
     ![value.reserved, value.sellable].every((number) => integer(number)) ||
     !(value.unclosed === undefined || integer(value.unclosed)) ||
     (filter.group === "product"
@@ -316,12 +308,11 @@ function requireLedgerMeta(meta: Record<string, unknown>, filter: StockLedgerFil
   const { summary } = meta;
   if (
     meta.page_size !== LEDGER_PAGE_SIZE ||
-    typeof meta.high_waste_rate !== "number" ||
-    !(meta.high_waste_rate > 0 && meta.high_waste_rate <= 1) ||
     !isApiObject(summary) ||
-    (filter.group === "product"
-      ? !integer(summary.high_waste) || summary.high_waste > (meta.total as number)
-      : !validProduct(summary.product, filter.productId) ||
+    // Only a Farm ledger carries a summary to check; an older Core still adds a count to the
+    // product one.
+    (filter.group === "farm" &&
+      (!validProduct(summary.product, filter.productId) ||
         !Array.isArray(summary.totals) ||
         !summary.totals.every(
           (total: unknown) =>
@@ -347,7 +338,7 @@ function requireLedgerMeta(meta: Record<string, unknown>, filter: StockLedgerFil
             ) &&
             new Set(summary.farms.map((farm: StockFarmLabel) => farm.id)).size ===
               summary.farms.length)
-        ))
+        )))
   )
     throw invalidApiResponse();
 }

@@ -53,9 +53,8 @@ export const ledgerRow = {
   unit,
   product,
   ...numbers,
-  waste_rate: 0.4,
   reserved: 0,
   sellable: 5,
 };
-export const summary = { high_waste: 1 };
-export const ledgerMeta = { page: 1, page_size: 30, total: 1, high_waste_rate: 0.15, summary };
+export const summary = {};
+export const ledgerMeta = { page: 1, page_size: 30, total: 1, summary };

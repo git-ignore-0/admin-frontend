@@ -148,7 +148,7 @@ export function readStockLedgerView(
     search: Array.from(search?.get(names.search)?.trim() ?? "")
       .slice(0, 200)
       .join(""),
-    // Old bookmarks used bare column names. Bare waste is also the default.
+    // Old bookmarks used bare column names; any value no longer offered falls back.
     sort:
       sort === "name"
         ? "name_asc"

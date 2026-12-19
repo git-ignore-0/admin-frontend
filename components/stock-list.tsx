@@ -48,7 +48,9 @@ export function StockList() {
     (change: StockParams) =>
       go({
         ...change,
-        ...(change.farmId !== undefined || change.categoryId !== undefined
+        ...(change.farmId !== undefined ||
+        change.categoryId !== undefined ||
+        change.types !== undefined
           ? { page: 1, historyPage: 1 }
           : {}),
       }),

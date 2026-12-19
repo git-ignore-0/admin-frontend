@@ -41,7 +41,6 @@ import {
   type StockLedgerRow,
   type StockLedgerSort,
   type StockUnit,
-  type StockProductSummary,
 } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import type { StockLedgerView } from "@/lib/stock-ledger-navigation";
@@ -94,22 +93,6 @@ function columnValue(numbers: StockLedgerNumbers, key: LedgerColumn["key"]) {
   return key === "damaged" ? numbers.damaged + numbers.lost : numbers[key];
 }
 
-/** Same rule as Core: expired, damaged and lost units over received units. */
-function wasteRate(numbers: StockLedgerNumbers) {
-  return numbers.received
-    ? (numbers.expired + numbers.damaged + numbers.lost) / numbers.received
-    : null;
-}
-
-/** Rounded down, so a rate under the high-waste threshold never shows as reaching it. */
-function percent(value: number, locale: string) {
-  // The epsilon keeps binary fractions such as 0.29 × 1000 from dropping a tenth.
-  const shown = Math.floor(value * 1000 + 1e-9) / 1000;
-  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(
-    shown,
-  );
-}
-
 const numberCell = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;
 const closingStyle = {
   ...numberCell,
@@ -154,9 +137,6 @@ export function StockLedgerPanel({
   if (denied) return <DataState kind="error" title={requestErrorMessage(result.error, t)} />;
   const meta = data?.meta;
   const totals = group === "farm" ? (meta?.summary as StockFarmSummary | undefined) : undefined;
-  const highWasteRate = meta?.high_waste_rate ?? 0.15;
-  const highWasteCount =
-    group === "product" ? ((meta?.summary as StockProductSummary | undefined)?.high_waste ?? 0) : 0;
   const unitLabel = (unit: StockUnit) =>
     locale === "vi" ? unit.unit_label_vi : unit.unit_label_en;
   // Two pack sizes can share a label; then the size tells their rows and totals apart.
@@ -276,26 +256,13 @@ export function StockLedgerPanel({
     );
   }
 
-  function rateCell(rate: number | null) {
-    if (rate === null) return <Table.Td style={numberCell}>—</Table.Td>;
-    const high = rate >= highWasteRate;
-    return (
-      <Table.Td style={numberCell}>
-        <Group gap={4} wrap="nowrap" justify="flex-end" c={high ? "red" : undefined}>
-          {high && <IconAlertTriangle size={14} aria-label={s.highWaste} />}
-          <span>{percent(rate, locale)}</span>
-        </Group>
-      </Table.Td>
-    );
-  }
-
   const sortProps = {
     sort: view.sort,
     disabled: initialLoading,
     focusRef: sortFocus,
     onSort: (sort: StockLedgerSort) => onChange({ sort, page: 1 }),
   };
-  const columnCount = ledgerColumns.length + 3;
+  const columnCount = ledgerColumns.length + 2;
   const table = (
     <Table.ScrollContainer
       type="native"
@@ -343,9 +310,6 @@ export function StockLedgerPanel({
               <span aria-hidden>= </span>
               {s.columns.closing}
             </Table.Th>
-            <SortableTh {...sortProps} column="waste" firstDirection="desc" style={numberCell}>
-              {s.columns.wasteRate}
-            </SortableTh>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -380,7 +344,6 @@ export function StockLedgerPanel({
                   </Table.Td>
                   {numberCells(row, mode, name, row)}
                   {closingCell(row, mode, true)}
-                  {rateCell(row.waste_rate)}
                 </Table.Tr>
               );
             })
@@ -399,7 +362,6 @@ export function StockLedgerPanel({
                   <Table.Th scope="row">{label}</Table.Th>
                   {numberCells(total, total.unit.sale_mode, label)}
                   {closingCell(total, total.unit.sale_mode)}
-                  {rateCell(wasteRate(total))}
                 </Table.Tr>
               );
             })}
@@ -439,18 +401,8 @@ export function StockLedgerPanel({
         }}
         primaryAction={primaryAction}
       />
-      {highWasteCount > 0 && (
-        <Group gap={4} c="red" wrap="nowrap">
-          <IconAlertTriangle size={16} aria-hidden />
-          <Text size="sm" inherit>
-            {s.highWasteCount
-              .replace("{count}", String(highWasteCount))
-              .replace("{rate}", percent(highWasteRate, locale))}
-          </Text>
-        </Group>
-      )}
       <DataListPaper>
-        {/* Keep the same scroll container while sorting the rightmost column. */}
+        {/* Keep the same scroll container while the list loads. */}
         {(initialLoading || Boolean(data?.data.length)) && table}
         {waitingForNetwork ? (
           <Text role="status" p="md" size="sm">

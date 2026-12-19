@@ -114,12 +114,12 @@ it("reads ledger pages with product counts or Farm totals", async () => {
     group: "product",
     farmId,
     search: "cải",
-    sort: "waste_desc",
+    sort: "name_asc",
     page: 1,
   });
   expect(products.meta.summary).toEqual(summary);
   expect(fetchMock.mock.calls[0][0]).toBe(
-    "/api/backend/admin/stock-ledger?start=2026-12-01&end=2026-12-31&group=product&sort=waste_desc" +
+    "/api/backend/admin/stock-ledger?start=2026-12-01&end=2026-12-31&group=product&sort=name_asc" +
       `&page=1&farm_id=${farmId}&search=c%E1%BA%A3i`,
   );
 
@@ -225,11 +225,7 @@ it("reads ledger pages with product counts or Farm totals", async () => {
     ).rejects.toThrow("invalid_response");
   }
 
-  for (const meta of [
-    { ...ledgerMeta, summary: { high_waste: 2 } },
-    { ...ledgerMeta, high_waste_rate: 0 },
-    { ...ledgerMeta, summary: undefined },
-  ]) {
+  for (const meta of [{ ...ledgerMeta, summary: undefined }]) {
     fetchMock.mockResolvedValueOnce(Response.json({ data: [ledgerRow], meta }));
     await expect(
       listStockLedger({
@@ -237,11 +233,29 @@ it("reads ledger pages with product counts or Farm totals", async () => {
         end: "2026-12-31",
         group: "product",
         search: "",
-        sort: "waste_desc",
+        sort: "name_asc",
         page: 1,
       }),
     ).rejects.toThrow("invalid_response");
   }
+});
+
+it("ignores the waste fields an older Core still sends", async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...ledgerRow, waste_rate: 0.4 }],
+      meta: { ...ledgerMeta, high_waste_rate: 0.15, summary: { high_waste: 1 } },
+    }),
+  );
+  const page = await listStockLedger({
+    start: "2026-12-01",
+    end: "2026-12-31",
+    group: "product",
+    search: "",
+    sort: "name_asc",
+    page: 1,
+  });
+  expect(page.data).toHaveLength(1);
 });
 
 it("reads stock URL state with safe defaults and writes only its own parameters", () => {
@@ -267,7 +281,7 @@ it("reads stock URL state with safe defaults and writes only its own parameters"
     start: "2026-12-01",
     end: "2026-12-31",
     search: "",
-    sort: "waste_desc",
+    sort: "name_asc",
     page: 1,
   });
   const month = { start: "2026-12-01", end: "2026-12-31" };
@@ -295,7 +309,7 @@ it("reads stock URL state with safe defaults and writes only its own parameters"
       types: ["damaged", "lost"],
       tab: "history",
     }),
-  ).toBe("/stock?search=xanh&tab=history&sort=name_asc&type=damaged%2Clost");
+  ).toBe("/stock?search=xanh&tab=history&type=damaged%2Clost");
   expect(stockReceiptHref({ farmId, productId })).toBe(
     `/stock/receipts/new?farm=${farmId}&product=${productId}`,
   );
@@ -348,7 +362,7 @@ it("reads an opening below zero left by a lowered receipt", async () => {
     end: "2026-12-02",
     group: "product",
     search: "",
-    sort: "waste_desc",
+    sort: "name_asc",
     page: 1,
   });
   expect(page.data[0]).toMatchObject({ opening: -5, closing: 5 });
@@ -378,16 +392,17 @@ it("keys units so labels containing the separator never collide", () => {
 
 it.each([
   ["name", "name_asc"],
-  ["waste", "waste_desc"],
   ["name_asc", "name_asc"],
   ["name_desc", "name_desc"],
-  ["waste_asc", "waste_asc"],
-  ["waste_desc", "waste_desc"],
-  ["sold_desc", "waste_desc"],
+  // Bookmarks of the removed waste-rate sort fall back to the name order.
+  ["waste", "name_asc"],
+  ["waste_asc", "name_asc"],
+  ["waste_desc", "name_asc"],
+  ["sold_desc", "name_asc"],
 ] as const)("reads stock sort %s and writes its canonical URL", (raw, expected) => {
   const { sort } = readStockLedgerView(new URLSearchParams({ sort: raw }));
   expect(sort).toBe(expected);
   expect(withStockParams("/stock?sort=name&page=3", { sort, page: 1 })).toBe(
-    expected === "waste_desc" ? "/stock" : `/stock?sort=${expected}`,
+    expected === "name_asc" ? "/stock" : `/stock?sort=${expected}`,
   );
 });

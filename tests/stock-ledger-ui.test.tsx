@@ -111,8 +111,7 @@ it("opens the product overview for all Farms while keeping Farm-specific stock l
   });
   view(<StockList />);
 
-  expect(await screen.findByText("1 sản phẩm bỏ đi từ 15%")).toBeVisible();
-  const table = within(screen.getByRole("table", { name: "Bảng nhập – xuất – tồn" }));
+  const table = within(await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" }));
   expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
     "Sản phẩm",
     "Đầu kỳ",
@@ -123,7 +122,6 @@ it("opens the product overview for all Farms while keeping Farm-specific stock l
     "− Hủy lô",
     "− Hỏng, mất",
     "= Cuối kỳ",
-    "% bỏ đi",
   ]);
   const product = `/stock/products/${productId}`;
   const period = "from=2026-12-01&to=2026-12-31";
@@ -136,7 +134,6 @@ it("opens the product overview for all Farms while keeping Farm-specific stock l
     `${product}?tab=history&${period}&farm=${farmId}&type=damaged%2Clost`,
   );
   expect(table.queryByRole("link", { name: /hủy lô/u })).toBeNull();
-  expect(table.getByText("40%")).toBeVisible();
   expect(
     new URL(fetchMock.mock.calls[0][0], "https://admin.test").searchParams.get("farm_id"),
   ).toBe(farmId);
@@ -163,7 +160,7 @@ it("opens the product overview for all Farms while keeping Farm-specific stock l
   ]);
 });
 
-it("shows history filters as removable badges named from the rows", async () => {
+it("shows the movement type of a history link in the filter popover", async () => {
   search = new URLSearchParams(`tab=history&from=2026-12-01&to=2026-12-31&type=damaged,lost`);
   respond({
     "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
@@ -179,13 +176,36 @@ it("shows history filters as removable badges named from the rows", async () => 
     end: "2026-12-31",
   });
   expect(query.has("farm_id")).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Bỏ lọc Hư hỏng, Thất thoát" }));
+  expect(screen.queryByText("Đang lọc")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  expect(screen.getByRole("textbox", { name: "Loại" })).toBeVisible();
+  expect(document.querySelector('input[type="hidden"][value="damaged,lost"]')).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
   expect(push).toHaveBeenLastCalledWith("/stock?tab=history&from=2026-12-01&to=2026-12-31", {
     scroll: false,
   });
 });
 
-it("clears the Farm from the stock history filter without clearing the movement type", async () => {
+it("chooses the movement types of the history in the filter", async () => {
+  search = new URLSearchParams("tab=history&from=2026-12-01&to=2026-12-31");
+  respond({
+    "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
+  });
+  view(<StockList />);
+
+  expect(await screen.findByText("Dập")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  fireEvent.click(screen.getByRole("textbox", { name: "Loại" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Hết hạn" }));
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+  expect(push).toHaveBeenCalledExactlyOnceWith(
+    "/stock?tab=history&from=2026-12-01&to=2026-12-31&type=expired",
+    { scroll: false },
+  );
+});
+
+it("clears the Farm and the movement type together from the history filter", async () => {
   search = new URLSearchParams(`tab=history&farm=${farmId}&type=damaged&page=3`);
   respond({
     "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
@@ -196,12 +216,12 @@ it("clears the Farm from the stock history filter without clearing the movement 
   expect(await screen.findByText("Dập")).toBeVisible();
   expect(screen.queryByText("Trang trại: Trang trại A")).not.toBeInTheDocument();
   expect(screen.queryByText("Đang lọc:")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
   await waitFor(() => {
     expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
   });
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
-  expect(push).toHaveBeenLastCalledWith("/stock?tab=history&type=damaged", { scroll: false });
+  expect(push).toHaveBeenLastCalledWith("/stock?tab=history", { scroll: false });
 });
 
 const farmB = {
@@ -285,20 +305,6 @@ it("opens the batches tab on the first Farm and receives stock for it", async ()
   );
 });
 
-it("rounds a waste rate down so it never shows as the high-waste threshold", async () => {
-  respond({
-    "admin/stock-ledger": {
-      data: [{ ...ledgerRow, waste_rate: 0.1499 }],
-      meta: { ...ledgerMeta, summary: { high_waste: 0 } },
-    },
-  });
-  view(<StockList />);
-
-  const table = within(await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" }));
-  expect(table.getByText("14,9%")).toBeVisible();
-  expect(table.queryByText("15%")).toBeNull();
-});
-
 it("keeps the Farm totals in the ledger tab and opens a Farm's batches from its row", async () => {
   search = new URLSearchParams("history_page=4");
   respond(farmRows);
@@ -310,7 +316,6 @@ it("keeps the Farm totals in the ledger tab and opens a Farm's batches from its 
     "href",
     `${base}&type=damaged%2Clost`,
   );
-  expect(total.getByText("53,3%")).toBeVisible();
   expect(
     screen.getByRole("link", { name: "1, xem lịch sử hỏng, mất: Trang trại A" }),
   ).toHaveAttribute("href", `${base}&farm=${farmId}&type=damaged%2Clost`);
@@ -345,43 +350,42 @@ it.each([
     report: farmRows["admin/stock-ledger"],
   },
 ])(
-  "sorts only $label and waste rate from their headers, preserving history",
+  "sorts only by $label from its header, preserving history",
   async ({ label, element, pathname, report }) => {
     search = new URLSearchParams("history_page=4");
     respond({ "admin/stock-ledger": report });
     view(element);
     const heading = (name: string) => screen.getByRole("columnheader", { name });
     await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
-    expect(heading("% bỏ đi")).toHaveAttribute("aria-sort", "descending");
+    expect(heading(label)).toHaveAttribute("aria-sort", "ascending");
     expect(
       screen.getAllByRole("columnheader").filter((cell) => within(cell).queryByRole("button")),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     for (const [name, sort, direction] of [
-      [label, "name_asc", "ascending"],
       [label, "name_desc", "descending"],
-      ["% bỏ đi", "waste_desc", "descending"],
-      ["% bỏ đi", "waste_asc", "ascending"],
+      [label, "name_asc", "ascending"],
     ]) {
       const button = within(heading(name)).getByRole("button");
       button.focus();
       fireEvent.click(button);
-      const href = `${pathname}?history_page=4${sort === "waste_desc" ? "" : "&sort=" + sort}`;
+      const href = `${pathname}?history_page=4${sort === "name_asc" ? "" : "&sort=" + sort}`;
       expect(push).toHaveBeenLastCalledWith(href, { scroll: false });
       act(() => {
         search = new URL(href, "https://admin.test").searchParams;
         listeners.forEach((listener) => listener());
       });
       await waitFor(() => expect(heading(name)).toHaveAttribute("aria-sort", direction));
-      expect(heading(name === label ? "% bỏ đi" : label)).not.toHaveAttribute("aria-sort");
       expect(within(heading(name)).getByRole("button")).toHaveFocus();
       expect(
         new URL(fetchMock.mock.calls.at(-1)![0], "https://admin.test").searchParams.get("sort"),
       ).toBe(sort);
     }
-    expect(paths()).toHaveLength(5);
+    expect(paths()).toHaveLength(3);
+    // The filter waits for the last read to finish.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Bộ lọc" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
     expect(screen.queryByRole("combobox", { name: "Sắp xếp" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Xóa bộ lọc" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Xóa bộ lọc" })).toBeDisabled();
   },
 );
 
@@ -456,7 +460,7 @@ it.each([
         .filter((url) => url.pathname.endsWith("stock-history"));
     view(element);
     await screen.findByText("Dập");
-    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
     fireEvent.click(screen.getByRole("combobox", { name: "Trang trại" }));
     fireEvent.click(await screen.findByRole("option", { name: "Trang trại B" }));
     expect(historyReads()).toHaveLength(1);
@@ -884,11 +888,10 @@ it("shows a weight below zero with its sign before the kilograms", async () => {
           damaged: 0,
           lost: 734,
           closing: -1234,
-          waste_rate: null,
           sellable: 0,
         },
       ],
-      meta: { ...ledgerMeta, summary: { high_waste: 0 } },
+      meta: ledgerMeta,
     },
   });
   view(<StockList />);
@@ -961,7 +964,7 @@ it("applies a category to the ledger and history, then clears it from history", 
       );
     });
   view(<StockList />);
-  await screen.findByText("1 sản phẩm bỏ đi từ 15%");
+  await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
   fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
   const category = screen.getByRole("combobox", { name: "Danh mục" });
   await waitFor(() => expect(category).toBeEnabled());
@@ -987,7 +990,7 @@ it("explains an empty ledger when a saved category no longer exists and lets use
   respond({
     "admin/stock-ledger": {
       data: [],
-      meta: { ...ledgerMeta, total: 0, summary: { high_waste: 0 } },
+      meta: { ...ledgerMeta, total: 0 },
     },
     "admin/store-categories": { data: [] },
   });
@@ -1013,9 +1016,10 @@ it.each([
     "admin/stock-history": { data: [historyEntry], meta: { page: 1, page_size: 30, total: 1 } },
   });
   view(<StockList />);
-  await screen.findByText(tab === "stock" ? "1 sản phẩm bỏ đi từ 15%" : "Dập");
+  if (tab === "stock") await screen.findByRole("link", { name: "Cải ngọt" });
+  else await screen.findByText("Dập");
   if (mode === "offline") act(() => onlineManager.setOnline(false));
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+  fireEvent.click(screen.getByRole("button", { name: `Bộ lọc (${tab === "history" ? 3 : 2})` }));
   if (mode === "offline") {
     expect(await screen.findByText("Đang chờ kết nối mạng.")).toBeVisible();
     expect(paths()).not.toContain("/api/backend/admin/store-categories");
@@ -1038,31 +1042,31 @@ it("uses unfiltered rows once for older Core and never totals a filtered placeho
   view(<StockProductDetail productId={productId} />);
   await screen.findByText(/Có thể bán 10/);
   expect(fetchMock).toHaveBeenCalledTimes(2);
-  navigate(`farm=${farmId}&sort=name`);
+  navigate(`farm=${farmId}&sort=name_desc`);
   await screen.findByRole("table");
   expect(screen.getByText(/Có thể bán 10/)).toBeVisible();
   expect(fetchMock).toHaveBeenCalledTimes(3);
 
   const pending = deferred<Response>();
   fetchMock.mockReturnValueOnce(pending.promise);
-  navigate("sort=name");
+  navigate("sort=name_desc");
   expect(screen.queryByText(/Có thể bán 5/)).toBeNull();
   await act(async () => pending.resolve(Response.json(all)));
   expect(await screen.findByText(/Có thể bán 10/)).toBeVisible();
 });
 
-it("keeps the scrolled waste column in view and ignores a late response after Back", async () => {
+it("keeps the scrolled table in view and ignores a late response after Back", async () => {
   const report = { data: [ledgerRow], meta: ledgerMeta };
   const pending = deferred<Response>();
   respond({ "admin/stock-ledger": report });
   view(<StockList />, "en");
-  const waste = await screen.findByRole("button", { name: "Waste" });
+  const sortByName = await screen.findByRole("button", { name: "Product" });
   const region = screen.getByRole("region", { name: /ledger/i });
   region.scrollLeft = 250;
   fetchMock.mockReturnValueOnce(pending.promise);
-  fireEvent.click(waste);
-  expect(push).toHaveBeenLastCalledWith("/stock?sort=waste_asc", { scroll: false });
-  navigate("sort=waste_asc");
+  fireEvent.click(sortByName);
+  expect(push).toHaveBeenLastCalledWith("/stock?sort=name_desc", { scroll: false });
+  navigate("sort=name_desc");
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   expect(screen.queryByRole("link", { name: "Choy sum" })).toBeNull();
   navigate("");
@@ -1076,9 +1080,9 @@ it("keeps the scrolled waste column in view and ignores a late response after Ba
     ),
   );
   expect(screen.queryByText("Stale")).toBeNull();
-  expect(screen.getByRole("columnheader", { name: "Waste" })).toHaveAttribute(
+  expect(screen.getByRole("columnheader", { name: "Product" })).toHaveAttribute(
     "aria-sort",
-    "descending",
+    "ascending",
   );
   expect(screen.getByRole("region", { name: /ledger/i }).scrollLeft).toBe(250);
 });
@@ -1122,7 +1126,7 @@ it("shares whole-product stock with the table when applying a Farm and changing 
     ),
   ).toEqual([null, farmId, farmId]);
   respond({ "admin/stock-ledger": report(7, []) });
-  navigate(`sort=waste_asc&farm=${farmId}`);
+  navigate(`sort=name_asc&farm=${farmId}`);
   await screen.findByText(/Có thể bán 7/);
   expect(screen.queryByRole("table")).toBeNull();
 });
@@ -1139,7 +1143,7 @@ it("waits offline without showing old rows and loads the requested sort on recon
   act(() => onlineManager.setOnline(true));
   expect(await screen.findByRole("columnheader", { name: "Sản phẩm" })).toHaveAttribute(
     "aria-sort",
-    "ascending",
+    "descending",
   );
   expect(screen.getByText(product.name_vi)).toBeVisible();
   expect(fetchMock).toHaveBeenCalledTimes(2);
