@@ -226,6 +226,13 @@ function ToolbarFilter({ filter, busy }: { filter: ListFilterOptions; busy: bool
   const hasActiveFilters = (activeCount ?? 0) > 0;
   const triggerLabel = hasActiveFilters ? `${label} (${activeCount})` : label;
   const clear = clearLabel && onClear;
+  const clearBlocked = busy || (clearDisabled ?? (activeCount !== undefined && !hasActiveFilters));
+
+  function clearFromTrigger() {
+    onClear?.();
+    // The shortcut unmounts with the last filter.
+    trigger.current?.focus();
+  }
 
   function changeOpened(next: boolean) {
     if (next === opened || (next && busy)) return;
@@ -261,24 +268,40 @@ function ToolbarFilter({ filter, busy }: { filter: ListFilterOptions; busy: bool
       shadow="sm"
       middlewares={{ size: { padding: 8 } }}
     >
-      <Tooltip label={triggerLabel}>
-        <Popover.Target>
-          <Button
-            aria-label={triggerLabel}
-            className={styles.filterTrigger}
-            disabled={busy}
-            onClick={() => changeOpened(!opened)}
-            onKeyDown={dismissOnEscape}
-            ref={trigger}
-            type="button"
-            variant={hasActiveFilters ? "light" : "default"}
-          >
-            <IconAdjustments size={17} aria-hidden />
-            <span className={styles.filterLabel}>{label}</span>
-            {hasActiveFilters && <span>({activeCount})</span>}
-          </Button>
-        </Popover.Target>
-      </Tooltip>
+      <Button.Group>
+        <Tooltip label={triggerLabel}>
+          <Popover.Target>
+            <Button
+              aria-label={triggerLabel}
+              className={styles.filterTrigger}
+              disabled={busy}
+              onClick={() => changeOpened(!opened)}
+              onKeyDown={dismissOnEscape}
+              ref={trigger}
+              type="button"
+              variant={hasActiveFilters ? "light" : "default"}
+            >
+              <IconAdjustments size={17} aria-hidden />
+              <span className={styles.filterLabel}>{label}</span>
+              {hasActiveFilters && <span>({activeCount})</span>}
+            </Button>
+          </Popover.Target>
+        </Tooltip>
+        {clear && hasActiveFilters && (
+          <Tooltip label={clearLabel}>
+            <Button
+              aria-label={`${clearLabel} (${activeCount})`}
+              disabled={clearBlocked}
+              onClick={clearFromTrigger}
+              px="xs"
+              type="button"
+              variant="light"
+            >
+              <IconX size={16} aria-hidden />
+            </Button>
+          </Tooltip>
+        )}
+      </Button.Group>
       <Popover.Dropdown className={styles.filterPanel} onKeyDownCapture={dismissOnEscape}>
         {/* Mantine wraps Tab in both directions from the dialog itself. */}
         <FocusTrap.InitialFocus
@@ -307,12 +330,7 @@ function ToolbarFilter({ filter, busy }: { filter: ListFilterOptions; busy: bool
         </Fieldset>
         <Group gap="xs" justify="flex-end">
           {clear && (
-            <Button
-              disabled={busy || (clearDisabled ?? (activeCount !== undefined && !hasActiveFilters))}
-              onClick={onClear}
-              type="button"
-              variant="default"
-            >
+            <Button disabled={clearBlocked} onClick={onClear} type="button" variant="default">
               {clearLabel}
             </Button>
           )}

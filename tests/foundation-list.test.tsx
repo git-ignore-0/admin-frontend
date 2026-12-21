@@ -286,6 +286,81 @@ describe("shared list toolbar", () => {
     expect(within(filter).getByRole("button", { name: "Xóa bộ lọc" })).toBeDisabled();
   });
 
+  it("clears active filters from beside the trigger without opening the popover", () => {
+    function ShortcutExample() {
+      const [count, setCount] = useState(2);
+      return (
+        <ListToolbar
+          filterPopover={{
+            label: "Bộ lọc",
+            activeCount: count,
+            clearLabel: "Xóa bộ lọc",
+            onClear: () => setCount(0),
+            apply: { label: "Áp dụng", onApply: vi.fn() },
+            children: <Checkbox label="Đang hoạt động" />,
+          }}
+        />
+      );
+    }
+
+    render(<ShortcutExample />);
+    fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc (2)" }));
+
+    const trigger = screen.getByRole("button", { name: "Bộ lọc" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("button", { name: /Xóa bộ lọc/ })).not.toBeInTheDocument();
+  });
+
+  it("does not pull focus back on a later reload after the clear shortcut", () => {
+    function ShortcutExample({ busy }: { busy: boolean }) {
+      const [count, setCount] = useState(1);
+      return (
+        <ListToolbar
+          busy={busy}
+          filterPopover={{
+            label: "Filters",
+            activeCount: count,
+            clearLabel: "Clear filters",
+            onClear: () => setCount(0),
+            apply: { label: "Apply", onApply: vi.fn() },
+            children: "Filter fields",
+          }}
+        />
+      );
+    }
+
+    const { rerender } = render(<ShortcutExample busy={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters (1)" }));
+    const trigger = screen.getByRole("button", { name: "Filters" });
+    act(() => trigger.blur());
+
+    rerender(<ShortcutExample busy />);
+    rerender(<ShortcutExample busy={false} />);
+    expect(trigger).not.toHaveFocus();
+  });
+
+  it("disables the clear shortcut while the list is busy", () => {
+    const onClear = vi.fn();
+    render(
+      <ListToolbar
+        busy
+        filterPopover={{
+          label: "Filters",
+          activeCount: 1,
+          clearLabel: "Clear filters",
+          onClear,
+          apply: { label: "Apply", onApply: vi.fn() },
+          children: "Filter fields",
+        }}
+      />,
+    );
+    const shortcut = screen.getByRole("button", { name: "Clear filters (1)" });
+    expect(shortcut).toBeDisabled();
+    fireEvent.click(shortcut);
+    expect(onClear).not.toHaveBeenCalled();
+  });
+
   it("starts a fresh deferred draft after toggle dismissal and conditional unmount", () => {
     function DeferredFilters({ visible }: { visible: boolean }) {
       const [applied, setApplied] = useState(false);
