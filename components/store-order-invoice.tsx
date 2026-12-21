@@ -65,12 +65,12 @@ export function StoreOrderInvoice({
             <dd>{formatAdminDate(order.delivery_date)}</dd>
           </>
         )}
-        {order.status === "cancelled" && (
+        {(order.status === "cancelled" || order.status === "returned") && (
           <>
             <dt>{pair(c.orderStatus, sub.orderStatus)}</dt>
             <dd>
               <strong>
-                {pair(orders.statuses.cancelled, secondaryOrders.statuses.cancelled)}
+                {pair(orders.statuses[order.status], secondaryOrders.statuses[order.status])}
               </strong>
             </dd>
           </>

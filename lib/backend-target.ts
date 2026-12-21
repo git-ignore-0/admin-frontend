@@ -216,6 +216,8 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
       return path.length === 3 && normalizedMethod === "POST";
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return path.length === 3 && normalizedMethod === "GET";
+    if (action === "return")
+      return path.length === 5 && normalizedMethod === "POST" && /^(approve|reject)$/u.test(extra!);
     return (
       path.length === 4 &&
       normalizedMethod === "POST" &&

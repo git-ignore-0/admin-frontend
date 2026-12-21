@@ -113,7 +113,9 @@ export function StockHistoryList({
                       label={
                         entry.cause === "order_deleted"
                           ? s.returnDeleted
-                          : s.historyTypes[entry.type]
+                          : entry.cause === "order_returned"
+                            ? s.returnByCustomer
+                            : s.historyTypes[entry.type]
                       }
                     />
                   </Table.Td>

@@ -40,6 +40,7 @@ import {
   StoreOrderPrintButton,
 } from "@/components/store-order-print-dialog";
 import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
+import { StoreOrderReturnFields, StoreOrderReturnPanel } from "@/components/store-order-return";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { StoreOrderSummary } from "@/components/store-order-summary";
 import { useToast } from "@/components/toast-provider";
@@ -82,7 +83,12 @@ import {
   storeOrdersCopy,
   storePaymentMethodLabel,
 } from "@/lib/store-orders-copy";
-import type { StoreOrder, StoreOrderAction, StorePaymentMethod } from "@/lib/types";
+import type {
+  StoreOrder,
+  StoreOrderAction,
+  StorePaymentMethod,
+  StoreReturnDisposition,
+} from "@/lib/types";
 import { StoreOrderNoteDialog } from "@/components/store-order-note-dialog";
 import {
   actionTextError,
@@ -181,6 +187,7 @@ function StoreOrderDetailContent({
   const [paymentMethod, setPaymentMethod] = useState<StorePaymentMethod | null>(null);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
+  const [dispositions, setDispositions] = useState<Record<string, StoreReturnDisposition>>({});
   const [deliveryDate, setDeliveryDate] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -420,9 +427,20 @@ function StoreOrderDetailContent({
   const actionLocked =
     loading || Boolean(error) || reloadRequired || actionBusy || Boolean(deleteReread);
   const fieldsLocked = actionLocked || unresolved;
-  const reasonRequired = action === "cancel" ? c.cancelReasonRequired : undefined;
+  // A guest sends no request, so the Admin states why the order comes back.
+  const reasonField =
+    action === "cancel"
+      ? { label: c.cancelReason, required: c.cancelReasonRequired }
+      : action === "reject_return"
+        ? { label: c.rejectReason, required: c.rejectReasonRequired }
+        : action === "approve_return" && !currentOrder.return_request
+          ? { label: c.returnReason, required: c.returnReasonRequired }
+          : undefined;
+  const reasonRequired = reasonField?.required;
   // Money already received must be paid back by the Admin before the order is cancelled.
-  const refundNeeded = action === "cancel" && currentOrder.payment_status === "received";
+  const refundNeeded =
+    (action === "cancel" && currentOrder.payment_status === "received") ||
+    (action === "approve_return" && (currentOrder.return_preview?.refund_vnd ?? "0") !== "0");
   const reasonError = reasonRequired
     ? actionTextError(reason, STORE_REASON_MAX_LENGTH, c, reasonRequired)
     : undefined;
@@ -451,9 +469,20 @@ function StoreOrderDetailContent({
     { label: c.deliveredAt, value: order.delivered_at },
     { label: c.paymentReceivedAt, value: order.payment_received_at },
     { label: c.cancelledAt, value: order.cancelled_at },
+    {
+      label: c.returnedAt,
+      value: order.status === "returned" ? order.return_request?.decided_at : null,
+    },
   ]
     .filter((event) => event.value)
     .sort((a, b) => Date.parse(a.value!) - Date.parse(b.value!));
+
+  const returnPreview = action === "approve_return" ? currentOrder.return_preview : null;
+  // Goods of a closed batch can only be written off; the others wait for the Admin's choice.
+  const returnChoices = returnPreview?.allocations.map((item) => ({
+    allocation_id: item.allocation_id,
+    disposition: item.can_restock ? dispositions[item.allocation_id] : ("discard" as const),
+  }));
 
   function openAction(next: StoreOrderAction) {
     if (
@@ -470,6 +499,14 @@ function StoreOrderDetailContent({
     if (pendingIntent) {
       if (pendingIntent.orderId !== orderId || pendingIntent.action !== next) return;
       const { reason: sentReason, note: sentNote, payment_method } = pendingIntent.payload;
+      setDispositions(
+        Object.fromEntries(
+          (pendingIntent.payload.allocations ?? []).map((item) => [
+            item.allocation_id,
+            item.disposition,
+          ]),
+        ),
+      );
       setReason(sentReason ?? "");
       setNote(sentNote ?? "");
       setPaymentMethod(payment_method ?? null);
@@ -483,6 +520,7 @@ function StoreOrderDetailContent({
     setPaymentMethod(null);
     setReason("");
     setNote("");
+    setDispositions({});
     setDeliveryDate(isoDateToAdminInput(currentOrder.delivery_date));
     setConfirmed(false);
     setActionError("");
@@ -500,6 +538,18 @@ function StoreOrderDetailContent({
       return paymentMethod ? { payment_method: paymentMethod, note: trimActionText(note) } : null;
     if (action === "change_delivery_date")
       return newDeliveryDate ? { delivery_date: newDeliveryDate } : null;
+    if (action === "reject_return") return { reason: trimActionText(reason) };
+    if (action === "approve_return") {
+      const allocations = returnChoices?.flatMap(({ allocation_id, disposition }) =>
+        disposition ? [{ allocation_id, disposition }] : [],
+      );
+      if (!allocations || allocations.length !== returnChoices?.length) return null;
+      return {
+        allocations,
+        ...(reasonRequired && { reason: trimActionText(reason) }),
+        ...(refundNeeded && { refund_confirmed: true }),
+      };
+    }
     return {};
   }
 
@@ -509,6 +559,7 @@ function StoreOrderDetailContent({
       return reasonError ?? noteError ?? deliveryDateError;
     if (action === "prepare" && !prepareDraft?.lines) return c.prepareInvalid;
     if (action === "record_payment" && !paymentMethod) return c.paymentMethodRequired;
+    if (returnChoices?.some((item) => !item.disposition)) return c.returnDispositionRequired;
   }
 
   function actionDisabled() {
@@ -752,6 +803,7 @@ function StoreOrderDetailContent({
       {unresolved && !action && (
         <Alert color="warning">{prepareInFlight ? c.prepareUncertain : c.mutationUncertain}</Alert>
       )}
+      <StoreOrderReturnPanel order={order} />
       <CSAOrderPanel
         order={order}
         disabled={fieldsLocked}
@@ -980,9 +1032,21 @@ function StoreOrderDetailContent({
               }))}
             />
           )}
-          {reasonRequired && (
+          {returnPreview && (
+            <StoreOrderReturnFields
+              order={order}
+              preview={returnPreview}
+              dispositions={dispositions}
+              disabled={fieldsLocked}
+              onChange={(allocationId, disposition) => {
+                setDispositions((previous) => ({ ...previous, [allocationId]: disposition }));
+                setActionError("");
+              }}
+            />
+          )}
+          {reasonField && (
             <Textarea
-              label={c.cancelReason}
+              label={reasonField.label}
               required
               withAsterisk={false}
               disabled={fieldsLocked}
@@ -1010,7 +1074,9 @@ function StoreOrderDetailContent({
             <Checkbox
               label={
                 refundNeeded
-                  ? c.refundConfirm
+                  ? action === "approve_return"
+                    ? c.returnRefundConfirm
+                    : c.refundConfirm
                   : action === "record_payment"
                     ? c.paymentConfirm
                     : c.deliveredConfirm

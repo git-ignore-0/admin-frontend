@@ -1,4 +1,9 @@
-import type { StoreOrderAction, StorePaymentMethod, StorePrepareLine } from "@/lib/types";
+import type {
+  StoreOrderAction,
+  StorePaymentMethod,
+  StoreReturnAllocationChoice,
+  StorePrepareLine,
+} from "@/lib/types";
 import type { StoreOrderConfirmation } from "@/lib/store-orders";
 import type { storeOrdersCopy } from "@/lib/store-orders-copy";
 
@@ -11,6 +16,7 @@ export type StoreOrderActionPayload = {
   refund_confirmed?: boolean;
   lines?: StorePrepareLine[];
   delivery_date?: string;
+  allocations?: StoreReturnAllocationChoice[];
 };
 
 export type StoreOrderIntent = {

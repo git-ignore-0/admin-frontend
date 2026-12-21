@@ -54,7 +54,7 @@ export type StockHistoryEntry = {
   actor: { id: string; name: string } | null;
 };
 
-export const stockHistoryCauses = ["order_deleted"] as const;
+export const stockHistoryCauses = ["order_deleted", "order_returned"] as const;
 export type StockHistoryCause = (typeof stockHistoryCauses)[number];
 
 const stockLedgerNumbers = [

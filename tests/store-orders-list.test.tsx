@@ -1338,7 +1338,7 @@ it.each([
   },
 );
 
-it("shows the seven order states as filters", async () => {
+it("shows every order state as a filter", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({
     data: [storeOrderFixture({ status: "cancelled" })],
     meta: { page: 1, page_size: 20, total: 21 },
@@ -1346,7 +1346,7 @@ it("shows the seven order states as filters", async () => {
   view();
   await screen.findByRole("link", { name: /NFV-STORE-001/u });
   const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-  expect(tabs.getAllByRole("radio")).toHaveLength(8);
+  expect(tabs.getAllByRole("radio")).toHaveLength(9);
   fireEvent.click(tabs.getByRole("radio", { name: "Hoàn thành" }));
   await waitFor(() =>
     expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=completed"),

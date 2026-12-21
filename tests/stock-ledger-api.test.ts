@@ -84,6 +84,15 @@ it("reads deleted orders and deletion returns, and history from a Core without t
   );
   const page = await listStockHistory({ page: 1 });
   expect(page.data[0]).toMatchObject({ cause: "order_deleted", order: { deleted: true } });
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      data: [{ ...back, cause: "order_returned" }],
+      meta: { page: 1, page_size: 30, total: 1 },
+    }),
+  );
+  await expect(listStockHistory({ page: 1 })).resolves.toMatchObject({
+    data: [{ cause: "order_returned" }],
+  });
   // An older Core sends neither field.
   expect(page.data[1]).toMatchObject({ cause: null, order: null });
 

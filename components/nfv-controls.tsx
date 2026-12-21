@@ -417,6 +417,7 @@ const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
     delivered: "yellow",
     completed: "green",
     cancelled: "gray",
+    returned: "gray",
   },
   "csa-round": {
     draft: "gray",

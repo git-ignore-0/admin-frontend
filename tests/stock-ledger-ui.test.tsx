@@ -738,13 +738,18 @@ it("shows a deleted order's code as plain text and its deletion as a return", as
     cause: "order_deleted",
     order,
   };
+  const returned = { ...back, id: back.id.slice(0, -1) + "9", cause: "order_returned" };
   respond({
-    "admin/stock-history": { data: [sale, back], meta: { page: 1, page_size: 30, total: 2 } },
+    "admin/stock-history": {
+      data: [sale, back, returned],
+      meta: { page: 1, page_size: 30, total: 3 },
+    },
   });
   view(<StockList />);
 
   expect(await screen.findByText("Hoàn do xóa đơn")).toBeVisible();
-  expect(screen.getAllByText("DH1024 (đã xóa)")).toHaveLength(2);
+  expect(screen.getByText("Khách trả hàng")).toBeVisible();
+  expect(screen.getAllByText("DH1024 (đã xóa)")).toHaveLength(3);
   expect(screen.queryByRole("link", { name: /DH1024/ })).not.toBeInTheDocument();
 });
 

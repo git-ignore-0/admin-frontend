@@ -285,6 +285,15 @@ describe("Store order invoice", () => {
     expect(screen.getByText(payment)).toBeVisible();
   });
 
+  it.each([
+    ["vi", "Trạng thái đơn hàng", "Trả hàng"],
+    ["en", "Order status", "Returned"],
+  ] as const)("marks a returned order on the %s invoice", (locale, label, status) => {
+    invoice(storeOrderFixture({ status: "returned", payment_status: "not_required" }), locale);
+
+    expect(screen.getByText(label).closest("dt")?.nextElementSibling).toHaveTextContent(status);
+  });
+
   it("uses the selected invoice language independently of the order locale", () => {
     const order = storeOrderFixture({ locale: "en" });
     invoice(order, "vi");

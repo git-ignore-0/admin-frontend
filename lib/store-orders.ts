@@ -50,6 +50,7 @@ export const storeOrderStatuses: StoreOrderStatus[] = [
   "delivered",
   "completed",
   "cancelled",
+  "returned",
 ];
 
 export function buildStoreOrderQuery(query: StoreOrderQuery) {
@@ -399,6 +400,37 @@ function hasPaymentQr(order: StoreOrder) {
   );
 }
 
+function hasReturnRequest(value: unknown) {
+  return (
+    value === undefined ||
+    value === null ||
+    (isApiObject(value) &&
+      ["pending", "approved", "rejected"].includes(String(value.status)) &&
+      stringFields(value, ["reason", "created_at"]) &&
+      optionalText(value.rejection_reason) &&
+      optionalText(value.decided_at) &&
+      isVnd(value.refund_vnd) &&
+      Array.isArray(value.images) &&
+      value.images.every((image) => isApiObject(image) && typeof image.url === "string"))
+  );
+}
+
+function hasReturnPreview(value: unknown) {
+  return (
+    value === undefined ||
+    value === null ||
+    (isApiObject(value) &&
+      isVnd(value.refund_vnd) &&
+      typeof value.quota_units === "string" &&
+      count(value.referral_points) &&
+      Array.isArray(value.allocations) &&
+      value.allocations.every(
+        (row) =>
+          isApiObject(row) && isUuid(row.allocation_id) && typeof row.can_restock === "boolean",
+      ))
+  );
+}
+
 function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder {
   if (
     !hasStoreOrderSummary(order) ||
@@ -438,6 +470,8 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
         !optionalText(order.shipping_benefit.delivery_at))) ||
     (order.csa !== undefined && !hasOrderCSA(order.csa, orderId)) ||
     !hasPaymentQr(order) ||
+    !hasReturnRequest(order.return_request) ||
+    !hasReturnPreview(order.return_preview) ||
     !hasOrderLines(order.lines)
   )
     throw invalidApiResponse();
@@ -585,6 +619,8 @@ const storeOrderActionPaths: Record<StoreOrderAction, string> = {
   cancel: "cancel",
   change_delivery_date: "delivery-date",
   edit_note: "edit-note",
+  approve_return: "return/approve",
+  reject_return: "return/reject",
 };
 
 /** Every Admin action of the lifecycle, in the order the buttons appear. */
@@ -657,6 +693,10 @@ export function reflectsStoreOrderAction(
       return typeof order.admin_note === "string";
     case "change_delivery_date":
       return order.delivery_date === deliveryDate;
+    case "approve_return":
+      return order.return_request?.status === "approved";
+    case "reject_return":
+      return order.return_request?.status === "rejected";
   }
 }
 

@@ -184,11 +184,7 @@ export function PointLedger({
         throw invalidApiResponse();
       }
       if (!isCurrent() || !controls.settle(attempt, null)) return;
-      if (
-        data?.transaction?.id === receipt.transaction_id &&
-        Number.isSafeInteger(data.balance) &&
-        data.balance >= 0
-      ) {
+      if (data?.transaction?.id === receipt.transaction_id && Number.isSafeInteger(data.balance)) {
         onBalanceChange?.(data.balance);
         if (mounted.current) {
           setMeta((current) => (current ? { ...current, balance: data.balance } : current));

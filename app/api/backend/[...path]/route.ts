@@ -219,6 +219,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
       "delivered",
       "completed",
       "cancelled",
+      "returned",
     ]);
     const paymentStatuses = new Set(["not_required", "unconfirmed", "received", "refunded"]);
     const positiveIntegerWithin = (key: string, maximum: bigint) => {
