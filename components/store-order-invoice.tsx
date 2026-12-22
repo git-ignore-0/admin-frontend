@@ -101,9 +101,7 @@ export function StoreOrderInvoice({
           {seller.phone && <p>{formatVietnamPhone(seller.phone)}</p>}
         </section>
         <section className={styles.party}>
-          <h3 className={styles.partyTitle}>
-            {pair(orders.recipient, secondaryOrders.recipient)}
-          </h3>
+          <h3 className={styles.partyTitle}>{pair(orders.recipient, secondaryOrders.recipient)}</h3>
           <p>{recipient.recipient_name}</p>
           <p>{formatVietnamPhone(recipient.phone_number)}</p>
           {recipient.address && <p>{recipient.address}</p>}
@@ -201,7 +199,10 @@ export function StoreOrderInvoice({
             <img className={styles.qrLogo} src="/images/logo-mark.png" alt="" aria-hidden="true" />
           </div>
           <p className={styles.sub}>
-            {pair(`${c.transferContent}: ${order.payment_qr.transfer_content}`, sub.transferContent)}
+            {pair(
+              `${c.transferContent}: ${order.payment_qr.transfer_content}`,
+              sub.transferContent,
+            )}
           </p>
         </section>
       )}

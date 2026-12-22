@@ -22,9 +22,7 @@ export function StoreOrderStatusBadge({
         label={storeOrderStatusLabel(status, locale)}
       />
       {order.return_request?.status === "pending" && (
-        <Badge color="yellow">
-          {storeOrdersCopy(locale).returnPending}
-        </Badge>
+        <Badge color="yellow">{storeOrdersCopy(locale).returnPending}</Badge>
       )}
     </>
   );
