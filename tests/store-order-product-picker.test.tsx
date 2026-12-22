@@ -79,6 +79,32 @@ it("keeps the rows on screen while a refresh loads, as other lists do", async ()
   await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
 });
 
+it("hides a failed refresh while retrying and keeps the rows, as other lists do", async () => {
+  const list = vi.mocked(listStoreProducts);
+  const page = { data: [active], meta: { page: 1, page_size: 30, total: 1 } };
+  list.mockResolvedValueOnce(page).mockRejectedValueOnce(new Error("offline"));
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="preparing"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  await screen.findByRole("checkbox", { name: /Select Basil/ });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  let finish!: () => void;
+  list.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve(page))));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(screen.getByRole("checkbox", { name: /Select Basil/ })).toBeVisible();
+  act(finish);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+});
+
 it("refreshes the applied catalog while preserving page, status, selection and the search draft", async () => {
   const list = vi.mocked(listStoreProducts);
   list.mockResolvedValue({ data: [active], meta: { page: 1, page_size: 1, total: 2 } });

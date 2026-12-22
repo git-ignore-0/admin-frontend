@@ -175,11 +175,14 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
     !denied && !checking && selection.size > 0 && selection.size <= remaining && !unavailable;
   // A refresh keeps the rows on screen; only a new filter or page waits on the skeleton.
   const showLoading = (!data && query.isFetching) || page > lastPage;
-  const error = query.error
-    ? requestErrorMessage(query.error, t)
-    : query.isPaused
-      ? t.users.offline
-      : "";
+  // As on the other lists, a retry or refresh hides the last error while it loads.
+  const error = query.isFetching
+    ? ""
+    : query.error
+      ? requestErrorMessage(query.error, t)
+      : query.isPaused
+        ? t.users.offline
+        : "";
 
   useEffect(() => {
     if (!query.error && page > lastPage) setPage(lastPage);

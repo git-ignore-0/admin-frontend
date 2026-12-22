@@ -430,7 +430,7 @@ export function StockLedgerPanel({
             {/* A refresh keeps the rows; only the refresh button shows it is loading. */}
             <ListState
               embedded
-              loading={initialLoading}
+              loading={false}
               loadingLabel={s.loadingLedger}
               hasData={Boolean(data)}
               isEmpty={data?.data.length === 0}
