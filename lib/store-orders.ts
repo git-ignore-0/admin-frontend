@@ -6,6 +6,7 @@ import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
   commerceLineSubtotalVnd,
+  commerceOrderLimit,
   commercePriceBasis,
   formatWeightKg,
   isCommerceSaleMode,
@@ -275,7 +276,6 @@ function hasOrderLine(value: unknown): value is StoreOrder["lines"][number] {
     count(value.ordered_cash_quantity) &&
     isVnd(value.ordered_cash_subtotal_vnd) &&
     value.ordered_cash_quantity + value.ordered_quota_quantity === value.ordered_quantity &&
-    value.quantity <= value.ordered_quantity &&
     (value.quota_group_id === null || isUuid(value.quota_group_id)) &&
     (value.quota_cost === null ||
       (typeof value.quota_cost === "number" && Number.isFinite(value.quota_cost))) &&
@@ -766,8 +766,8 @@ type FarmSelectionError = "chooseFarm" | "noEligibleFarm" | "farmIneligible" | "
 type QuantityError = "outOfRange";
 
 /**
- * Checks what the Admin entered against the order. A line may be prepared for fewer than
- * ordered but never more, and the Farm must hold the quantity prepared, not the quantity
+ * Checks what the Admin entered against the order. A line may be prepared for fewer or
+ * more than ordered, and the Farm must hold the quantity prepared, not the quantity
  * ordered, so a short Farm becomes usable once the line is lowered.
  */
 export function inspectStorePrepareDraft(
@@ -824,20 +824,16 @@ export function inspectStorePrepareDraft(
   return { selections, lines: valid ? lines : null };
 }
 
-/** 1 up to the ordered quantity: the Admin may lower a line, never raise or empty it. */
+/** 1 up to Core's line cap: the Admin may lower or raise a line, never empty it. Stock binds. */
 export function parsePrepareQuantity(
   entry: { quantity: string; locale: AdminLocale },
-  line: Pick<StoreOrder["lines"][number], "sale_mode" | "quantity">,
+  line: Pick<StoreOrder["lines"][number], "sale_mode">,
   locale: AdminLocale,
 ) {
-  const raw =
-    line.sale_mode === "weight"
-      ? weightDraftText(entry.quantity, entry.locale, locale)
-      : entry.quantity;
-  return line.sale_mode === "weight"
-    ? (parseCommerceQuantity(raw, { saleMode: "weight", locale, min: 1, max: line.quantity })
-        .value ?? null)
-    : parseStoreQuantity(raw, 1, line.quantity);
+  const max = commerceOrderLimit(line.sale_mode);
+  if (line.sale_mode !== "weight") return parseStoreQuantity(entry.quantity, 1, max);
+  const raw = weightDraftText(entry.quantity, entry.locale, locale);
+  return parseCommerceQuantity(raw, { saleMode: "weight", locale, min: 1, max }).value ?? null;
 }
 
 export const MAX_STORE_QUANTITY = 999999;

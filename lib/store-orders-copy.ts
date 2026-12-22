@@ -88,7 +88,9 @@ const copy = {
     prepareQuantity: "Số lượng thực tế · {product}",
     prepareQuantityRange: "Nhập số nguyên từ 1 đến {max}.",
     prepareHint:
-      "Chỉ được giảm số lượng so với khách đặt. Hết hẳn một sản phẩm thì hủy cả đơn. Đã chốt thì không sửa được nữa.",
+      "Nhập số lượng thực tế, có thể ít hoặc nhiều hơn khách đặt nếu kho còn đủ. Phần tăng thêm trừ điểm trước nếu dòng dùng điểm, còn lại tính tiền theo giá lúc đặt. Hết hẳn một sản phẩm thì hủy cả đơn. Đã chốt thì không sửa được nữa.",
+    prepareRaisedQuotaNote:
+      "Phần tăng sẽ trừ điểm trước nếu khách còn điểm. Tổng ở trên tính phần tăng bằng tiền; số cuối cùng hiện sau khi chốt.",
     prepareChanges: "Thay đổi so với đơn khách đặt",
     prepareNoChanges: "Không có thay đổi số lượng.",
     prepareTotal: "Tổng tiền",
@@ -321,7 +323,9 @@ const copy = {
     prepareQuantity: "Actual quantity · {product}",
     prepareQuantityRange: "Enter a whole number from 1 to {max}.",
     prepareHint:
-      "A quantity can only be lowered from what the customer ordered. If a product ran out, cancel the whole order. A prepared order cannot be edited.",
+      "Enter the actual quantity, below or above the order while stock lasts. Extra units on a line paid in points spend points first; the rest is charged at the ordered price. If a product ran out, cancel the whole order. A prepared order cannot be edited.",
+    prepareRaisedQuotaNote:
+      "Extra units spend the buyer's points first while they last. The total above charges them in cash; the final numbers show once prepared.",
     prepareChanges: "Changes from the customer's order",
     prepareNoChanges: "No quantity changes.",
     prepareTotal: "Total",

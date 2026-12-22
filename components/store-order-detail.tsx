@@ -987,6 +987,14 @@ function StoreOrderDetailContent({
               {c.prepareHint}
             </Text>
           )}
+          {preview?.rows.some(
+            ({ line, quantity }) =>
+              line.ordered_quota_quantity > 0 && quantity > line.ordered_quantity,
+          ) && (
+            <Text size="sm" c="dimmed">
+              {c.prepareRaisedQuotaNote}
+            </Text>
+          )}
           {action === "cancel" && ["pending_delivery", "shipping"].includes(order.status) && (
             <Text size="sm" c="dimmed">
               {c.cancelRestocks}

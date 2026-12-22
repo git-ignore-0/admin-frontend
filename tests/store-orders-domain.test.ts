@@ -190,19 +190,48 @@ describe("Store order admin domain", () => {
       ]);
     });
 
-    it.each(["0", "4", "", "1.5", "abc", "-1"])("rejects the prepared quantity %j", (quantity) => {
+    it("lets the Admin prepare more than ordered while the Farm holds it", () => {
       const item = preparing();
-      const draft = new Map(reconcileStorePrepareDraft(item, "vi")).set(item.lines[0].id, {
-        farmId: "a",
-        quantity,
-        locale: "vi",
+      const [first] = item.lines;
+      const plenty = { ...farm, available_quantity: 5 };
+      const raised = order({
+        ...item,
+        source_inventory: {
+          ...item.source_inventory!,
+          lines: [
+            sourceLineFixture(first, [plenty, small], "a", "b"),
+            sourceLineFixture(item.lines[1], [farm], null),
+          ],
+        },
       });
-      const result = inspectStorePrepareDraft(item, draft, "vi");
-      expect(result.selections.get(item.lines[0].id)?.quantityError).toBe("outOfRange");
-      expect(result.lines).toBeNull();
+      const draft = new Map(reconcileStorePrepareDraft(raised, "vi"))
+        .set(first.id, { farmId: "a", quantity: "5", locale: "vi" })
+        .set("second", { farmId: "a", quantity: "3", locale: "vi" });
+      expect(inspectStorePrepareDraft(raised, draft, "vi").lines).toEqual([
+        { line_id: first.id, quantity: 5, farm_id: "a" },
+        { line_id: "second", quantity: 3, farm_id: "a" },
+      ]);
+      // The quantity is fine; Farm A simply holds only 3 in the plain fixture.
+      const short = inspectStorePrepareDraft(item, draft, "vi").selections.get(first.id);
+      expect([short?.quantityError, short?.error]).toEqual([undefined, "farmIneligible"]);
     });
 
-    it("parses weights in grams, between 1 g and the ordered weight", () => {
+    it.each(["0", "1000", "", "1.5", "abc", "-1"])(
+      "rejects the prepared quantity %j",
+      (quantity) => {
+        const item = preparing();
+        const draft = new Map(reconcileStorePrepareDraft(item, "vi")).set(item.lines[0].id, {
+          farmId: "a",
+          quantity,
+          locale: "vi",
+        });
+        const result = inspectStorePrepareDraft(item, draft, "vi");
+        expect(result.selections.get(item.lines[0].id)?.quantityError).toBe("outOfRange");
+        expect(result.lines).toBeNull();
+      },
+    );
+
+    it("parses weights in grams from 1 g, above the ordered weight too", () => {
       const base = order({ status: "preparing" });
       const line = { ...base.lines[0], sale_mode: "weight" as const, quantity: 1500 };
       const item = order({
@@ -212,7 +241,7 @@ describe("Store order admin domain", () => {
           refresh_required_before_prepare: true,
           candidates: [],
           product_reservations: [],
-          lines: [sourceLineFixture(line, [{ ...farm, available_quantity: 1500 }], "a")],
+          lines: [sourceLineFixture(line, [{ ...farm, available_quantity: 2000 }], "a")],
         },
       });
       const prepared = (quantity: string, locale: "vi" | "en" = "vi") =>
@@ -224,7 +253,8 @@ describe("Store order admin domain", () => {
       expect(prepared("0,535")?.[0].quantity).toBe(535);
       expect(prepared("0.535", "en")?.[0].quantity).toBe(535);
       expect(prepared("1,5")?.[0].quantity).toBe(1500);
-      expect(prepared("1,501")).toBeNull();
+      expect(prepared("1,501")?.[0].quantity).toBe(1501);
+      expect(prepared("1,5011")).toBeNull();
       expect(prepared("0")).toBeNull();
       expect(prepared("0,0001")).toBeNull();
     });
