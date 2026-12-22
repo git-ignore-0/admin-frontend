@@ -10,3 +10,10 @@ When checked out inside the Natural Farming Vietnam workspace, also follow `../A
 - Run affected tests with `pnpm exec vitest run` and the relevant test paths. Pushing to `dev` starts the [GitHub Actions test deployment](.github/workflows/deploy-test.yml).
 
 [Source and UI Foundation guide](docs/admin-frontend.md) · [Development and deployment](docs/development.md)
+
+## Before commit and push
+
+- Install the [pre-commit hook](docs/development.md#local-development) once per clone. Before committing, inspect staged and unstaged changes, run `pnpm format:staged`, review the staged result and run both `git diff --check` and `git diff --cached --check`.
+- Run focused Vitest tests for affected behavior and callers. Update fixtures and expectations with feature changes. Run `pnpm typecheck` for TypeScript changes and the relevant deployment tests for script or workflow changes.
+- Before pushing, inspect every outgoing change against the target branch, including earlier unpushed commits. Run `git diff --check <target>...HEAD`, `pnpm exec prettier --check` on changed supported files and `pnpm exec eslint` on changed JS and TS files. Recheck affected tests across the full outgoing diff.
+- Fix known failures before pushing. Do not bypass hooks or weaken CI checks. Leave the full suite to CI unless requested or required by the release procedure. Report checks run and anything pending in CI.

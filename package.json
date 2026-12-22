@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@9.15.9",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.17"
   },
   "pnpm": {
     "overrides": {
@@ -20,7 +20,12 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "prepare:cpanel": "./prepare-cpanel-deploy.sh"
+    "prepare:cpanel": "./prepare-cpanel-deploy.sh",
+    "format:check:code": "prettier --check . \"!**/*.md\"",
+    "format:check:docs": "prettier --check \"**/*.md\"",
+    "format:docs": "prettier --write \"**/*.md\"",
+    "format:staged": "lint-staged",
+    "hooks:install": "git config --local core.hooksPath .githooks"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5",
@@ -49,9 +54,17 @@
     "eslint": "^8.57.1",
     "eslint-config-next": "15.5.20",
     "jsdom": "^26.0.0",
+    "lint-staged": "16.2.7",
     "prettier": "^3.5.3",
     "typescript": "^5.8.2",
     "vite": "^6.4.3",
     "vitest": "^3.2.7"
+  },
+  "lint-staged": {
+    "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}": [
+      "prettier --write",
+      "eslint"
+    ],
+    "*.{css,scss,html,json,jsonc,md,mdx,yaml,yml}": "prettier --write"
   }
 }
