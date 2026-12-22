@@ -1,4 +1,36 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
+
+if git diff --cached --quiet --diff-filter=ACMRT; then
+  git diff --cached --check
+  exit 0
+fi
+
+# lint-staged reads configuration before hiding partially staged edits.
+configs=(package.json package.yaml package.yml .npmrc .gitignore .editorconfig
+  .prettierignore '.prettierrc*' 'prettier.config.*' '.lintstagedrc*'
+  'lint-staged.config.*' .eslintignore '.eslintrc*' 'eslint.config.*' tsconfig.json)
+for i in "${!configs[@]}"; do
+  configs[i]=":(glob)**/${configs[i]}"
+done
+
+# Git may omit local edits on these paths from both status and diff.
+{
+  git ls-files -v -z -- "${configs[@]}"
+  git diff --cached --name-only --diff-filter=ACMRT -z |
+    xargs -0 git --literal-pathspecs ls-files -v -z --
+} | while IFS= read -r -d '' entry; do
+  if [[ "$entry" != "H "* ]]; then
+    echo "Cannot check ${entry:2} safely. Check assume-unchanged or skip-worktree." >&2
+    exit 1
+  fi
+done
+
+git ls-files --modified --others --exclude-standard -z -- "${configs[@]}" |
+  while IFS= read -r -d '' path; do
+    echo "Unstaged configuration: $path. Review it before committing." >&2
+    exit 1
+  done
+
 pnpm run format:staged
 git diff --cached --check

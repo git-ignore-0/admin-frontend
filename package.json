@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@9.15.9",
   "engines": {
-    "node": ">=20.17"
+    "node": "^20.19.0 || ^22.13.0 || >=24"
   },
   "pnpm": {
     "overrides": {
@@ -24,7 +24,8 @@
     "format:check:code": "prettier --check . \"!**/*.md\"",
     "format:check:docs": "prettier --check \"**/*.md\"",
     "format:docs": "prettier --write \"**/*.md\"",
-    "format:staged": "lint-staged",
+    "format:staged": "GIT_NOGLOB_PATHSPECS=1 lint-staged",
+    "check:commit": "script=$(git show HEAD:scripts/check-commit.sh) && test -n \"$script\" && bash -c \"$script\" check:commit",
     "hooks:install": "git config --local core.hooksPath .githooks"
   },
   "dependencies": {

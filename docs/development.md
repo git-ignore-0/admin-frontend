@@ -1,16 +1,15 @@
 # CMS Admin Development and Deployment
 
-Run commands from the root of the `admin-frontend` repository. Use the Node 22 version in `.nvmrc` and pnpm 9.15.9 for development and CI checks. The Passenger build and cPanel use Node 20.
+Run commands from the root of the `admin-frontend` repository. Use the Node 22 version in `.nvmrc` and pnpm 9.15.9 for development and CI checks. Passenger and its build use Node 20. Use Node 20.19 or later within that major for packaging to satisfy the locked tools. Both jobs use the pnpm version in `package.json`.
 
 ## Local Development
 
 ```bash
 test -f .env.local || cp .env.example .env.local
 pnpm install --frozen-lockfile
-pnpm hooks:install
 ```
 
-Run the hook installer once per clone. It sets the repository’s local `core.hooksPath` to `.githooks`. If you already use custom hooks, integrate `.githooks/pre-commit` with them instead. The hook formats staged files, lints staged JS and TS, and checks the staged diff for whitespace errors. Review any automatic changes before pushing.
+Follow [Git checks](#git-checks) to enable the hook before your first commit.
 
 Fill in `.env.local` using the [example configuration](../.env.example). Set `AUTH_ORIGIN=http://127.0.0.1:8000` and `ADMIN_ORIGIN=http://localhost:3001`. Set `ADMIN_OAUTH_CLIENT_ID`, `ADMIN_OAUTH_CLIENT_SECRET`, and `ADMIN_SESSION_SECRET`, using at least 32 random characters for the session secret. Use HTTPS origins when deploying. Set `PUBLIC_FE_ORIGIN` to the storefront origin if you use order sharing.
 
@@ -19,6 +18,45 @@ Create a confidential OAuth client in [Django Core](https://github.com/git-ignor
 ```bash
 pnpm dev -p 3001
 ```
+
+## Git checks
+
+Run `git status -sb -uall`, `git diff` and `git diff --cached` before editing. Check `git config --show-origin --get core.hooksPath` and inspect the active hooks directory (default `.git/hooks`). With no custom hooks, run `pnpm run hooks:install` once per clone and verify the path is `.githooks`. Otherwise integrate [pre-commit](../.githooks/pre-commit) into the existing hook.
+
+After review and authorization, stage only the intended files. Run the following checks and inspect the formatted result before committing.
+
+```bash
+git hook run pre-commit
+git status --short
+git diff
+git diff --cached
+git diff --check
+git diff --cached --check
+```
+
+The hook stops if a staged path or tool configuration has `assume-unchanged` or `skip-worktree` set. Inspect those flags with `git ls-files -v`. Review unstaged or untracked configuration before continuing, including nested lint and formatting rules. Keep unrelated edits separate.
+
+The hook uses lint-staged to format eligible staged files and lint JS and TS. It hides unstaged hunks in partially staged files and treats bracketed paths literally. Avoid editing files while it runs. If restoring local changes conflicts, inspect the diffs and lint-staged backup before retrying. Run `bash tests/git-checks.test.sh` for Git tooling changes. The test uses a disposable clone.
+
+Before a separately authorized push to dev, review all outgoing commits and rerun focused tests for the entire range. Substitute the actual remote and target for other branches.
+
+```bash
+git fetch origin
+git status -sb
+git log --oneline origin/dev..HEAD
+git diff origin/dev...HEAD
+if git show HEAD:package.json | cmp -s - package.json; then
+  pnpm run check:commit origin/dev
+else
+  script=$(git show HEAD:scripts/check-commit.sh) && test -n "$script" && bash -c "$script" check:commit origin/dev
+fi
+```
+
+npm and pnpm read the local manifest to choose a command. The fallback above also works when a local edit changes that command. Both paths load the script from HEAD. A missing or empty committed script is an error.
+
+[check:commit](../scripts/check-commit.sh) defaults to the upstream branch. It checks whitespace from the merge base to HEAD, then checks tracked HEAD files, including those marked `export-ignore`, using a temporary Git index outside the checkout. Local Git line-ending settings do not change the snapshot. First compare the installed pnpm lock in `node_modules/.pnpm/lock.yaml` with the committed lock. If they differ, check for local dependency changes before reinstalling with `pnpm install --frozen-lockfile`. The snapshot uses a fresh locked install without lifecycle scripts. It may need registry access on a cache miss. Local environment files and working-tree dependencies are not copied. Code formatting and lint errors block the check. Markdown differences warn, while tool failures block it.
+
+For dependency reviews run `pnpm audit` and `pnpm audit --prod`. Compare production and development paths, affected versions and exposure before proposing targeted fixes. These reviews do not gate deployment.
 
 ## Checks and Build
 

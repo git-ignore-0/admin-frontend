@@ -43,6 +43,8 @@ jobs:
         run: pnpm typecheck
       - name: Run Vitest
         run: pnpm test
+      - name: Test Git checks
+        run: bash tests/git-checks.test.sh
       - name: Test packaging and deployment
         run: |
           bash tests/prepare-cpanel-deploy.test.sh
