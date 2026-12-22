@@ -322,13 +322,13 @@ export function AdminShell({ user, sessionBinding, orderRecoveryScope, children 
       data-sidebar={collapsed ? "collapsed" : "expanded"}
       data-active-section={activeSection?.key}
       layout="alt"
-      header={{ height: { base: 59, sm: 67 } }}
+      header={{ height: { base: 52, sm: 56 } }}
       navbar={{
         width: collapsed ? 64 : 244,
         breakpoint: "sm",
         collapsed: { mobile: true, desktop: stale },
       }}
-      padding={{ base: "md", sm: "lg" }}
+      padding="md"
       transitionDuration={150}
       classNames={{ main: classes.main }}
     >
@@ -446,7 +446,7 @@ export function AdminShell({ user, sessionBinding, orderRecoveryScope, children 
               inert={mobile || undefined}
               className={classes.navbar}
             >
-              <AppShell.Section h={67} px={collapsed ? 15 : 17} className={classes.brandSection}>
+              <AppShell.Section h={56} px={collapsed ? 15 : 17} className={classes.brandSection}>
                 <Brand compact={collapsed} />
               </AppShell.Section>
               <AppShell.Section component={ScrollArea} grow scrollbarSize={4}>

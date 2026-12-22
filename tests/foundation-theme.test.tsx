@@ -224,6 +224,31 @@ describe("admin color foundation", () => {
     },
   );
 
+  it("keeps default controls compact without shrinking explicitly sized ones", () => {
+    renderTheme(
+      <>
+        <Button>Default button</Button>
+        <Button size="xs">Small button</Button>
+        <TextInput label="Default field" />
+        <TextInput label="Large field" size="md" />
+      </>,
+    );
+    const compactHeight = "calc(2rem * var(--mantine-scale))";
+    expect(screen.getByRole("button", { name: "Default button" })).toHaveStyle({
+      "--button-height": compactHeight,
+    });
+    expect(screen.getByRole("button", { name: "Small button" })).toHaveStyle({
+      "--button-height": "var(--button-height-xs)",
+    });
+    expect(screen.getByLabelText("Default field").parentElement).toHaveStyle({
+      "--input-height": compactHeight,
+      "--input-fz": "var(--mantine-font-size-sm)",
+    });
+    expect(screen.getByLabelText("Large field").parentElement).toHaveStyle({
+      "--input-height": "var(--input-height-md)",
+    });
+  });
+
   it("shares the control border only on default Button and ActionIcon variants", () => {
     const variants = ["default", "filled", "light", "subtle", "transparent", "outline"] as const;
     renderTheme(
@@ -258,7 +283,7 @@ describe("admin color foundation", () => {
     }
     const implicitIcon = screen.getByRole("button", { name: "Implicit icon" });
     expect(implicitIcon).toHaveAttribute("data-variant", "subtle");
-    expect(implicitIcon).toHaveStyle({ "--ai-size": "calc(2.25rem * var(--mantine-scale))" });
+    expect(implicitIcon).toHaveStyle({ "--ai-size": "calc(2rem * var(--mantine-scale))" });
     expect(implicitIcon).not.toHaveClass(classes.defaultControl);
   });
 
@@ -674,8 +699,8 @@ describe("admin color foundation", () => {
     );
     expect(screen.getByRole("table", { name: "Records" })).toHaveStyle({
       fontSize: "var(--mantine-font-size-md)",
-      "--table-horizontal-spacing": "var(--mantine-spacing-md)",
-      "--table-vertical-spacing": "var(--mantine-spacing-sm)",
+      "--table-horizontal-spacing": "var(--mantine-spacing-sm)",
+      "--table-vertical-spacing": "var(--mantine-spacing-xs)",
       "--table-border-color": "var(--border)",
       "--table-highlight-on-hover-color": "var(--surface-hover)",
     });

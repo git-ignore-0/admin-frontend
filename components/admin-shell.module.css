@@ -13,7 +13,7 @@
 }
 .headerRow {
   height: 100%;
-  min-height: 59px;
+  min-height: 52px;
   border-bottom: 1px solid var(--border);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -115,7 +115,7 @@
 @media (min-width: 48em) {
   @container admin-header (width >= 26rem) {
     .headerRow {
-      min-height: 67px;
+      min-height: 56px;
     }
     .breadcrumbs .breadcrumbRoot {
       font-size: var(--mantine-font-size-lg);

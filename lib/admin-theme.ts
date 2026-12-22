@@ -124,6 +124,9 @@ const semanticVariantVariables = Object.fromEntries(
 const fontFamily =
   '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const sizeSm = { size: "sm" } as const;
+// Compact density: sm controls keep the sm font size but are 32px tall instead of Mantine's 36px.
+const compactControlHeight = "calc(2rem * var(--mantine-scale))";
+const isDefaultSize = (size: unknown) => size === undefined || size === "sm";
 const floatingSurface = {
   backgroundColor: "var(--surface)",
   color: "var(--text)",
@@ -171,7 +174,7 @@ export const adminTheme = createTheme({
     fontWeight: "700",
     sizes: { h1: { fontSize: "1.625rem" }, h2: { fontSize: "1.125rem" }, h3: { fontSize: "1rem" } },
   },
-  spacing: { xs: "0.5rem", sm: "0.75rem", md: "1rem", lg: "1.5rem", xl: "2rem" },
+  spacing: { xs: "0.5rem", sm: "0.625rem", md: "0.875rem", lg: "1.25rem", xl: "1.75rem" },
   radius: { xs: "0.25rem", sm: "0.375rem", md: "0.5rem", lg: "0.625rem", xl: "1rem" },
   defaultRadius: "md",
   respectReducedMotion: true,
@@ -179,17 +182,25 @@ export const adminTheme = createTheme({
   shadows: { xs: "0 1px 2px rgb(22 40 30 / 4%)", sm: "0 4px 16px rgb(22 40 30 / 8%)" },
   components: {
     ComboboxTarget: ComboboxTarget.extend({ defaultProps: { withExpandedAttribute: true } }),
-    // Normal controls: Mantine sm (36px); compact row/editor actions: xs (30px).
+    // Normal controls: sm at the compact height (32px); compact row/editor actions: xs (30px).
     Button: {
       defaultProps: { ...sizeSm, fw: 600 },
       classNames: defaultControlClassNames,
       styles: { label: { gap: 7 } },
+      vars: (_theme: MantineTheme, { size }: { size?: unknown }) => ({
+        root: isDefaultSize(size) ? { "--button-height": compactControlHeight } : {},
+      }),
     },
     ActionIcon: {
-      defaultProps: { size: 36, variant: "subtle" },
+      defaultProps: { size: 32, variant: "subtle" },
       classNames: defaultControlClassNames,
     },
-    Input: { classNames: { wrapper: classes.inputWrapper, input: classes.input } },
+    Input: {
+      classNames: { wrapper: classes.inputWrapper, input: classes.input },
+      vars: (_theme: MantineTheme, { size }: { size?: unknown }) => ({
+        wrapper: isDefaultSize(size) ? { "--input-height": compactControlHeight } : {},
+      }),
+    },
     InputPlaceholder: { classNames: { placeholder: classes.inputPlaceholder } },
     TextInput: { defaultProps: sizeSm },
     PasswordInput: { defaultProps: sizeSm },
@@ -247,7 +258,7 @@ export const adminTheme = createTheme({
             },
     },
     Paper: {
-      defaultProps: { withBorder: true, radius: "lg", shadow: "none" },
+      defaultProps: { withBorder: true, radius: "md", shadow: "none" },
       styles: { root: { backgroundColor: "var(--surface)", borderColor: "var(--border)" } },
     },
     Card: { styles: { root: { backgroundColor: "var(--surface)", borderColor: "var(--border)" } } },
@@ -307,8 +318,8 @@ export const adminTheme = createTheme({
     Pagination: { classNames: { control: classes.paginationControl } },
     Table: {
       defaultProps: {
-        horizontalSpacing: "md",
-        verticalSpacing: "sm",
+        horizontalSpacing: "sm",
+        verticalSpacing: "xs",
         highlightOnHover: true,
         withTableBorder: false,
         borderColor: "var(--border)",
@@ -348,7 +359,7 @@ export const adminTheme = createTheme({
     NavLink: {
       defaultProps: { variant: "light" },
       styles: {
-        root: { borderRadius: 7, minHeight: 35, padding: "8px 10px" },
+        root: { borderRadius: 7, minHeight: 32, padding: "6px 10px" },
         label: { fontSize: "var(--mantine-font-size-sm)" },
         section: { marginInlineEnd: 10 },
       },
