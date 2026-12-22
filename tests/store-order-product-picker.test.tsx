@@ -53,6 +53,32 @@ beforeEach(() => {
   vi.mocked(listStoreCategories).mockResolvedValue([]);
 });
 
+it("keeps the rows on screen while a refresh loads, as other lists do", async () => {
+  const list = vi.mocked(listStoreProducts);
+  const page = { data: [active], meta: { page: 1, page_size: 30, total: 1 } };
+  list.mockResolvedValueOnce(page);
+  render(
+    <StoreOrderProductPicker
+      opened
+      status="preparing"
+      selected={[]}
+      onClose={vi.fn()}
+      onAdd={vi.fn()}
+    />,
+    { wrapper },
+  );
+  await screen.findByRole("checkbox", { name: /Select Basil/ });
+  let finish!: () => void;
+  list.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve(page))));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  // The refresh button alone shows the request: no loading line under the rows.
+  expect(screen.getByRole("checkbox", { name: /Select Basil/ })).toBeVisible();
+  expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+  act(finish);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+});
+
 it("refreshes the applied catalog while preserving page, status, selection and the search draft", async () => {
   const list = vi.mocked(listStoreProducts);
   list.mockResolvedValue({ data: [active], meta: { page: 1, page_size: 1, total: 2 } });
@@ -735,7 +761,7 @@ function chooseStock(filterButton: string, option: string) {
 }
 
 it.each(["preparing", "delivered"] as const)(
-  "starts a %s order on products in stock and counts that filter",
+  "starts a %s order on products in stock and clears that filter to every status",
   async (status) => {
     const list = vi.mocked(listStoreProducts);
     list.mockResolvedValue({ data: [], meta: { page: 1, page_size: 30, total: 0 } });
@@ -753,6 +779,15 @@ it.each(["preparing", "delivered"] as const)(
     expect(list.mock.calls[0]?.[0]).toMatchObject({ stock_status: "in_stock" });
     fireEvent.click(screen.getByRole("button", { name: "Filter (1)" }));
     expect(screen.getByRole("combobox", { name: "Stock" })).toHaveValue("In stock");
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, stock_status: "all" }),
+        expect.any(AbortSignal),
+      ),
+    );
+    // Every status counts as no filter, so there is nothing left to clear.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Filter" })).toBeVisible());
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeDisabled();
   },
 );
@@ -798,7 +833,7 @@ it("keeps selections across stock filters and verifies them without the stock st
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   await waitFor(() =>
     expect(list).toHaveBeenLastCalledWith(
-      { ...catalogQuery, page: 1, stock_status: "in_stock" },
+      { ...catalogQuery, page: 1, stock_status: "all" },
       expect.any(AbortSignal),
     ),
   );

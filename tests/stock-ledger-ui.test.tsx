@@ -146,7 +146,7 @@ it("opens the product overview for all Farms while keeping Farm-specific stock l
   fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
   expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
-  expect(push).toHaveBeenLastCalledWith("/stock?search=xanh", { scroll: false });
+  expect(push).toHaveBeenLastCalledWith("/stock?search=xanh&stock_status=all", { scroll: false });
   fireEvent.click(screen.getByRole("radio", { name: "Tháng trước" }));
   expect(push).toHaveBeenLastCalledWith(
     `/stock?search=xanh&farm=${farmId}&from=2026-11-01&to=2026-11-30`,
@@ -388,7 +388,10 @@ it.each([
     await waitFor(() => expect(screen.getByRole("button", { name: filter })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: filter }));
     expect(screen.queryByRole("combobox", { name: "Sắp xếp" })).not.toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Xóa bộ lọc" })).toBeDisabled();
+    // Only a counted filter can be cleared: the default In stock counts, every status does not.
+    const clear = await screen.findByRole("button", { name: "Xóa bộ lọc" });
+    if (filter === "Bộ lọc") expect(clear).toBeDisabled();
+    else expect(clear).toBeEnabled();
   },
 );
 
@@ -415,9 +418,12 @@ it("keeps filters on sort and keeps the sort on clear", async () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (3)" }));
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
-  expect(push).toHaveBeenLastCalledWith(`/stock?search=xanh&${monthPeriod}&sort=name_desc`, {
-    scroll: false,
-  });
+  expect(push).toHaveBeenLastCalledWith(
+    `/stock?search=xanh&${monthPeriod}&sort=name_desc&stock_status=all`,
+    {
+      scroll: false,
+    },
+  );
 });
 
 it.each([
@@ -794,6 +800,23 @@ it("reuses the selected Farm option without an extra draft label request", async
   ]);
 });
 
+it("keeps the rows without a loading line while the ledger refreshes", async () => {
+  respond({
+    "admin/store-categories": { data: [] },
+    "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
+  });
+  view(<StockList />);
+  const table = await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
+  const pending = deferred<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Tải lại" }));
+  await waitFor(() => expect(table).toHaveAttribute("aria-busy", "true"));
+  // The refresh button alone shows the request, as on the other lists.
+  expect(table).toBeVisible();
+  expect(screen.queryByText("Đang tải sổ kho…")).not.toBeInTheDocument();
+  await act(async () => pending.resolve(Response.json({ data: [ledgerRow], meta: ledgerMeta })));
+});
+
 it("cannot change a draft through an already-open Farm menu during background refresh", async () => {
   respond({
     "admin/store-categories": { data: [] },
@@ -1007,7 +1030,7 @@ it("explains an empty ledger when a saved category no longer exists and lets use
   fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
   expect(await screen.findByText("Danh mục đã chọn không còn trong danh sách.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
-  expect(push).toHaveBeenLastCalledWith("/stock?search=rau", { scroll: false });
+  expect(push).toHaveBeenLastCalledWith("/stock?search=rau&stock_status=all", { scroll: false });
 });
 
 it.each([
@@ -1184,7 +1207,7 @@ it("lists products in stock by default and applies another stock status from pag
   expect(push).toHaveBeenLastCalledWith("/stock?stock_status=out_of_stock", { scroll: false });
 });
 
-it("counts no filter for every status and clears back to in stock", async () => {
+it("counts no filter for every status and clears from in stock to every status", async () => {
   respond({
     "admin/store-categories": { data: [] },
     "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
@@ -1199,8 +1222,14 @@ it("counts no filter for every status and clears back to in stock", async () => 
   await waitFor(() => expect(screen.getByRole("button", { name: "Bộ lọc" })).toBeEnabled());
 
   fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
-  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
-  expect(push).toHaveBeenLastCalledWith("/stock", { scroll: false });
+  expect(screen.getByRole("button", { name: "Xóa bộ lọc" })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+  // The default In stock counts as one filter, which the toolbar shortcut clears.
+  navigate("");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Bộ lọc (1)" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc (1)" }));
+  expect(push).toHaveBeenLastCalledWith("/stock?stock_status=all", { scroll: false });
 });
 
 it.each([

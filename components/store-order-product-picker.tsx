@@ -27,7 +27,7 @@ import { formatDecimalInput } from "@/lib/numeric-input";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { MAX_ORDER_LINES, storeOrderProductName } from "@/lib/store-order-draft";
 import { formatCommercePrice } from "@/lib/commerce-quantity";
-import { DEFAULT_STOCK_STATUS, narrowsByStock } from "@/lib/stock-status";
+import { CLEARED_STOCK_STATUS, DEFAULT_STOCK_STATUS, narrowsByStock } from "@/lib/stock-status";
 import type { StoreProduct } from "@/lib/types";
 
 const pickerCopy = {
@@ -109,9 +109,10 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
     status: productStatus,
     stockStatus,
   });
-  // Clearing returns to the defaults, which for the stock status still narrows the list.
-  const atDefaults =
-    !categoryId && productStatus === defaultProductStatus && stockStatus === DEFAULT_STOCK_STATUS;
+  const filterCount =
+    Number(Boolean(categoryId)) +
+    Number(productStatus !== defaultProductStatus) +
+    Number(narrowsByStock(stockStatus));
   const [selection, setSelection] = useState(() => new Map<string, Selection>());
   const [reviewing, setReviewing] = useState(false);
   const [filterOpened, setFilterOpened] = useState(false);
@@ -172,7 +173,8 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
   const unavailable = [...selection.values()].some((item) => item.unavailable);
   const canAdd =
     !denied && !checking && selection.size > 0 && selection.size <= remaining && !unavailable;
-  const showLoading = query.isFetching || page > lastPage;
+  // A refresh keeps the rows on screen; only a new filter or page waits on the skeleton.
+  const showLoading = (!data && query.isFetching) || page > lastPage;
   const error = query.error
     ? requestErrorMessage(query.error, t)
     : query.isPaused
@@ -416,10 +418,7 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
             }}
             filterPopover={{
               label: t.users.filter,
-              activeCount:
-                (categoryId ? 1 : 0) +
-                (productStatus !== defaultProductStatus ? 1 : 0) +
-                Number(narrowsByStock(stockStatus)),
+              activeCount: filterCount,
               clearLabel: t.common.clearFilters,
               onOpen: () => {
                 filters.reset();
@@ -429,15 +428,15 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
                 filters.reset();
                 setFilterOpened(false);
               },
-              clearDisabled: atDefaults && !filters.changed,
+              clearDisabled: !filterCount && !filters.changed,
               onClear: () => {
                 const next = {
                   category: "",
                   status: defaultProductStatus,
-                  stockStatus: DEFAULT_STOCK_STATUS,
+                  stockStatus: CLEARED_STOCK_STATUS,
                 } as const;
                 filters.setDraft(next);
-                if (!atDefaults) applyFilter(next);
+                if (filterCount) applyFilter(next);
               },
               apply: {
                 label: t.users.applyFilters,

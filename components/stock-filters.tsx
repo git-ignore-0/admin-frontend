@@ -12,7 +12,7 @@ import { requestErrorMessage } from "@/lib/client-error";
 import { listStoreCategories } from "@/lib/commerce-api";
 import { stockHistoryTypes, type StockHistoryType } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
-import { DEFAULT_STOCK_STATUS, narrowsByStock, type StockStatus } from "@/lib/stock-status";
+import { CLEARED_STOCK_STATUS, narrowsByStock, type StockStatus } from "@/lib/stock-status";
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 
 function StockCategoryFilter({
@@ -95,11 +95,11 @@ export function useStockFilters({
     types: types ?? [],
     stockStatus: stockStatus ?? null,
   });
-  const narrowed =
-    Number(Boolean(farmId)) + Number(Boolean(categoryId)) + Number(Boolean(types?.length));
-  const applied = narrowed + Number(narrowsByStock(stockStatus));
-  // Clearing returns to the defaults, which for the stock status still narrows the list.
-  const atDefaults = !narrowed && (!stockStatus || stockStatus === DEFAULT_STOCK_STATUS);
+  const applied =
+    Number(Boolean(farmId)) +
+    Number(Boolean(categoryId)) +
+    Number(Boolean(types?.length)) +
+    Number(narrowsByStock(stockStatus));
   const apply = () =>
     onChange({
       farmId: filters.draft.farmId,
@@ -113,11 +113,11 @@ export function useStockFilters({
     clearLabel: t.common.clearFilters,
     onOpen: filters.reset,
     onDismiss: filters.reset,
-    clearDisabled: atDefaults && !filters.changed,
+    clearDisabled: !applied && !filters.changed,
     onClear: () => {
-      const cleared = stockStatus ? DEFAULT_STOCK_STATUS : null;
+      const cleared = stockStatus ? CLEARED_STOCK_STATUS : null;
       filters.setDraft({ farmId: null, categoryId: null, types: [], stockStatus: cleared });
-      if (!atDefaults)
+      if (applied)
         onChange({
           farmId: null,
           categoryId: null,

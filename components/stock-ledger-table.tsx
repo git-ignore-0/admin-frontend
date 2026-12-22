@@ -426,10 +426,11 @@ export function StockLedgerPanel({
         ) : initialLoading ? (
           <VisuallyHidden role="status">{s.loadingLedger}</VisuallyHidden>
         ) : (
-          <Box p={showingError || (data && result.isFetching) ? "md" : undefined}>
+          <Box p={showingError ? "md" : undefined}>
+            {/* A refresh keeps the rows; only the refresh button shows it is loading. */}
             <ListState
               embedded
-              loading={result.isFetching}
+              loading={initialLoading}
               loadingLabel={s.loadingLedger}
               hasData={Boolean(data)}
               isEmpty={data?.data.length === 0}
