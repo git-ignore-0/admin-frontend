@@ -11,6 +11,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { FormSelect, Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -33,7 +34,7 @@ export function RedemptionList() {
   const status = statuses.find((value) => value === params.get("status")) ?? "";
   const page = readAdminListPage(params);
   const [query, setQuery] = useState(search);
-  const [draftStatus, setDraftStatus] = useState<RedemptionStatus | "">(status);
+  const filter = useStatusFilter(status, (value) => navigate({ status: value, page: "" }));
   useEffect(() => setQuery(search), [search]);
 
   function navigate(patch: Record<string, string>) {
@@ -167,28 +168,14 @@ export function RedemptionList() {
           },
         }}
         filterPopover={{
-          label: t.users.filter,
-          activeCount: Number(Boolean(status)),
-          onOpen: () => setDraftStatus(status),
-          onDismiss: () => setDraftStatus(status),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !status && !draftStatus,
-          onClear: () => {
-            setDraftStatus("");
-            navigate({ status: "", page: "" });
-          },
-          apply: {
-            label: t.users.applyFilters,
-            disabled: draftStatus === status,
-            onApply: () => navigate({ status: draftStatus, page: "" }),
-          },
+          ...filter.popover,
           children: (
             <FormSelect
               {...listFilterSelectProps}
               label={t.redemptions.filterStatus}
-              value={draftStatus}
+              value={filter.value}
               onChange={(value) =>
-                setDraftStatus(statuses.find((status) => status === value) ?? "")
+                filter.setValue(statuses.find((status) => status === value) ?? "")
               }
               data={[
                 { value: "", label: t.redemptions.allStatuses },

@@ -737,6 +737,23 @@ describe("CSA purchase request admin", () => {
     expect(navigation.push.mock.lastCall?.[0]).toBe(`/csa-purchase-requests/${request.id}`);
   });
 
+  it("clears only the draft without navigating or reloading purchase requests", async () => {
+    window.history.replaceState(null, "", "/csa-purchase-requests?search=Lan&page=2");
+    vi.mocked(apiEnvelope).mockResolvedValue({
+      data: [request],
+      meta: { page: 2, page_size: 30, total: 31 },
+    });
+    renderWithProviders(<CSAPurchaseRequestList />);
+    await screen.findByText(request.request_code);
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    const filters = within(screen.getByRole("dialog"));
+    selectOption(filters.getByRole("textbox", { name: "Trạng thái" }), "approved");
+    fireEvent.click(filters.getByRole("button", { name: "Xóa bộ lọc" }));
+    expect(window.location.search).toBe("?search=Lan&page=2");
+    expect(apiEnvelope).toHaveBeenCalledTimes(1);
+    expect(filters.getByRole("button", { name: "Áp dụng" })).toBeDisabled();
+  });
+
   it("hides purchase requests from the previous filter until matching results arrive", async () => {
     const meta = { page: 1, page_size: 30, total: 1 };
     let finish!: (result: { data: CSAPurchaseRequest[]; meta: PaginationMeta }) => void;

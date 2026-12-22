@@ -22,6 +22,7 @@ import {
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { api } from "@/lib/client-api";
 import {
+  COUPON_CODE_MAX_LENGTH,
   couponDateTimeToApi,
   applicationScopes,
   couponErrorMessage,
@@ -373,7 +374,7 @@ function CouponRecord({ couponId }: { couponId?: string }) {
                 <FormInput
                   id="coupon-code"
                   disabled={settingsDisabled}
-                  maxLength={64}
+                  maxLength={COUPON_CODE_MAX_LENGTH}
                   title={draft.code || undefined}
                   type="text"
                   value={draft.code}

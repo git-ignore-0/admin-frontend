@@ -28,6 +28,7 @@ const vi = {
     storeCatalog: "Cửa hàng",
     dashboard: "Tổng quan",
     storeOrders: "Đơn hàng",
+    guestCustomers: "Khách vãng lai",
     shippingSettings: "Cấu hình giao hàng",
     farms: "Trang trại",
     farmList: "Danh sách trang trại",
@@ -413,7 +414,6 @@ const vi = {
     invitedAt: "Ngày giới thiệu",
     invitedLoading: "Đang tải người được giới thiệu…",
     invitedEmpty: "Người dùng này chưa giới thiệu ai.",
-    backLabel: "Người dùng",
     detailTitle: "Chi tiết người dùng",
     statuses: {
       active: "Đang hoạt động",
@@ -790,6 +790,8 @@ const vi = {
     productCategory: "Danh mục sản phẩm",
     categoryHelp: "Chọn cấp cụ thể nhất để khách hàng tìm đúng nhóm sản phẩm.",
     noCategories: "Chưa có danh mục nào.",
+    clearCategory: "Bỏ lọc danh mục",
+    missingCategory: "Danh mục đã chọn không còn trong danh sách.",
     noMatchingCategories: "Không có danh mục khớp bộ lọc.",
     noProducts: "Chưa có sản phẩm nào.",
     loading: "Đang tải dữ liệu…",
@@ -1009,6 +1011,10 @@ const vi = {
     deleteBody: "Xóa “{name}”? Backend sẽ từ chối nếu mục đang được sử dụng.",
     confirmDelete: "Xóa",
     deleting: "Đang xóa…",
+  },
+  stockStatus: {
+    label: "Tình trạng hàng",
+    options: { in_stock: "Còn hàng", out_of_stock: "Hết hàng", all: "Tất cả" },
   },
   phoneInput: {
     label: "Số điện thoại",
@@ -1454,6 +1460,7 @@ const en: AdminDictionary = {
     storeCatalog: "Store",
     dashboard: "Overview",
     storeOrders: "Orders",
+    guestCustomers: "Guest customers",
     shippingSettings: "Delivery settings",
     farms: "Farms",
     farmList: "Farm list",
@@ -1842,7 +1849,6 @@ const en: AdminDictionary = {
     invitedAt: "Referral date",
     invitedLoading: "Loading invited users…",
     invitedEmpty: "This user has not invited anyone yet.",
-    backLabel: "Users",
     detailTitle: "User details",
     statuses: {
       active: "Active",
@@ -2219,6 +2225,8 @@ const en: AdminDictionary = {
     productCategory: "Product category",
     categoryHelp: "Choose the most specific level so customers can find the correct product group.",
     noCategories: "No categories yet.",
+    clearCategory: "Clear category filter",
+    missingCategory: "The selected category is no longer listed.",
     noMatchingCategories: "No categories match these filters.",
     noProducts: "No products yet.",
     loading: "Loading…",
@@ -2439,6 +2447,10 @@ const en: AdminDictionary = {
     deleteBody: "Delete “{name}”? The backend will reject this if the item is in use.",
     confirmDelete: "Delete",
     deleting: "Deleting…",
+  },
+  stockStatus: {
+    label: "Stock",
+    options: { in_stock: "In stock", out_of_stock: "Out of stock", all: "All" },
   },
   phoneInput: {
     label: "Phone number",

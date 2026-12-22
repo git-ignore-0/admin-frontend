@@ -1,21 +1,19 @@
 "use client";
 
 import {
-  ActionIcon,
   Anchor,
   Box,
   Divider,
   Group,
   Stack,
   Table,
-  Select,
   Text,
   Tooltip,
   VisuallyHidden,
 } from "@mantine/core";
-import { IconAlertTriangle, IconInfoCircle, IconRefresh } from "@tabler/icons-react";
+import { IconAlertTriangle, IconInfoCircle } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
@@ -23,17 +21,17 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { DataState } from "@/components/nfv-controls";
-import { listFilterSelectProps, ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
+import { SortableTh } from "@/components/sortable-th";
+import { useStockFilters, type StockFarmFilter } from "@/components/stock-filters";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
-import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
 import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import {
   sameUnit,
   stockLedgerQuery,
-  stockLedgerSorts,
   currentUnit,
   unitKey,
   type StockFarmSummary,
@@ -43,34 +41,36 @@ import {
   type StockLedgerRow,
   type StockLedgerSort,
   type StockUnit,
-  type StockPeriod,
-  type StockProductSummary,
 } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import type { StockLedgerView } from "@/lib/stock-ledger-navigation";
+import { narrowsByStock, type StockStatus } from "@/lib/stock-status";
 
-export type StockLedgerChange = Partial<{
-  period: StockPeriod;
+type StockLedgerChange = Partial<{
   search: string;
   sort: StockLedgerSort;
   page: number;
   farmId: string | null;
+  categoryId: string | null;
+  stockStatus: StockStatus;
 }>;
 
 type Props = {
   group: StockLedgerGroup;
   farmId?: string;
+  categoryId?: string;
   productId?: string;
+  /** Filters the product rows; Core rejects it for the Farm rows of one product. */
+  stockStatus?: StockStatus;
   view: StockLedgerView;
   searchable?: boolean;
   onChange: (change: StockLedgerChange) => void;
   /** Farm picker for the filter popover; the screen chooses which Farms it offers. */
-  farmFilter?: (value: string | null, onChange: (value: string | null) => void) => ReactNode;
+  farmFilter: StockFarmFilter;
   primaryAction?: ReactNode;
   /** History of some movement types, for one row or (without a row) for the whole table. */
-  historyHref?: (types: readonly StockHistoryType[], row?: StockLedgerRow) => string;
-  rowHref?: (row: StockLedgerRow) => string;
-  onAccessLost?: (cause: unknown) => void;
+  historyHref: (types: readonly StockHistoryType[], row?: StockLedgerRow) => string;
+  rowHref: (row: StockLedgerRow) => string;
 };
 
 /**
@@ -97,22 +97,6 @@ function columnValue(numbers: StockLedgerNumbers, key: LedgerColumn["key"]) {
   return key === "damaged" ? numbers.damaged + numbers.lost : numbers[key];
 }
 
-/** Same rule as Core: expired, damaged and lost units over received units. */
-function wasteRate(numbers: StockLedgerNumbers) {
-  return numbers.received
-    ? (numbers.expired + numbers.damaged + numbers.lost) / numbers.received
-    : null;
-}
-
-/** Rounded down, so a rate under the high-waste threshold never shows as reaching it. */
-function percent(value: number, locale: string) {
-  // The epsilon keeps binary fractions such as 0.29 × 1000 from dropping a tenth.
-  const shown = Math.floor(value * 1000 + 1e-9) / 1000;
-  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(
-    shown,
-  );
-}
-
 const numberCell = { textAlign: "right", fontVariantNumeric: "tabular-nums" } as const;
 const closingStyle = {
   ...numberCell,
@@ -123,7 +107,9 @@ const closingStyle = {
 export function StockLedgerPanel({
   group,
   farmId,
+  categoryId,
   productId,
+  stockStatus,
   view,
   searchable = false,
   farmFilter,
@@ -131,26 +117,32 @@ export function StockLedgerPanel({
   onChange,
   historyHref,
   rowHref,
-  onAccessLost,
 }: Props) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
-  const filters = useListFilterDraft({ farmId: farmId ?? null, sort: view.sort });
-  const [searchDraft, setSearchDraft] = useState(view.search);
-  const result = useQuery({
-    ...stockLedgerQuery({ ...view, group, farmId, productId }),
+  const rowStatus = group === "product" ? stockStatus : undefined;
+  const filterPopover = useStockFilters({
+    farmId,
+    categoryId,
+    productId,
+    stockStatus: rowStatus,
+    farmFilter,
+    onChange,
   });
+  const sortFocus = useRef<string | null>(null);
+  const [searchDraft, setSearchDraft] = useState(view.search);
+  const result = useQuery(
+    stockLedgerQuery({ ...view, group, farmId, categoryId, productId, stockStatus: rowStatus }),
+  );
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
   const data = denied || result.isPlaceholderData ? undefined : result.data;
   const initialLoading = result.isFetching && !data;
+  const waitingForNetwork = result.isPaused && !data;
   const showingError = Boolean(result.error && !result.isFetching);
   const lastPage = data ? Math.max(1, Math.ceil(data.meta.total / data.meta.page_size)) : view.page;
 
   useEffect(() => setSearchDraft(view.search), [view.search]);
-  useEffect(() => {
-    if (denied) onAccessLost?.(result.error);
-  }, [denied, onAccessLost, result.error]);
   const settled = Boolean(data);
   useEffect(() => {
     if (settled && lastPage < view.page) onChange({ page: lastPage });
@@ -160,11 +152,6 @@ export function StockLedgerPanel({
   if (denied) return <DataState kind="error" title={requestErrorMessage(result.error, t)} />;
   const meta = data?.meta;
   const totals = group === "farm" ? (meta?.summary as StockFarmSummary | undefined) : undefined;
-  const highWasteRate = meta?.high_waste_rate ?? 0.15;
-  const highWasteCount =
-    group === "product" ? ((meta?.summary as StockProductSummary | undefined)?.high_waste ?? 0) : 0;
-  // A Farm-grouped ledger has no search or sort, so its refresh joins the period row.
-  const hasToolbar = searchable || group === "product" || Boolean(farmFilter);
   const unitLabel = (unit: StockUnit) =>
     locale === "vi" ? unit.unit_label_vi : unit.unit_label_en;
   // Two pack sizes can share a label; then the size tells their rows and totals apart.
@@ -225,7 +212,7 @@ export function StockLedgerPanel({
       const value = columnValue(numbers, column.key);
       const lossShown = "loss" in column && value > 0;
       let content = quantity(value, mode);
-      if (lossShown && historyHref)
+      if (lossShown)
         content = (
           <Anchor
             component={AdminNavigationLink}
@@ -240,12 +227,6 @@ export function StockLedgerPanel({
           >
             {content}
           </Anchor>
-        );
-      else if (lossShown)
-        content = (
-          <Text span c="red" inherit>
-            {content}
-          </Text>
         );
       return (
         <Table.Td key={column.key} style={numberCell}>
@@ -290,20 +271,13 @@ export function StockLedgerPanel({
     );
   }
 
-  function rateCell(rate: number | null) {
-    if (rate === null) return <Table.Td style={numberCell}>—</Table.Td>;
-    const high = rate >= highWasteRate;
-    return (
-      <Table.Td style={numberCell}>
-        <Group gap={4} wrap="nowrap" justify="flex-end" c={high ? "red" : undefined}>
-          {high && <IconAlertTriangle size={14} aria-label={s.highWaste} />}
-          <span>{percent(rate, locale)}</span>
-        </Group>
-      </Table.Td>
-    );
-  }
-
-  const columnCount = ledgerColumns.length + 3;
+  const sortProps = {
+    sort: view.sort,
+    disabled: initialLoading,
+    focusRef: sortFocus,
+    onSort: (sort: StockLedgerSort) => onChange({ sort, page: 1 }),
+  };
+  const columnCount = ledgerColumns.length + 2;
   const table = (
     <Table.ScrollContainer
       type="native"
@@ -316,9 +290,9 @@ export function StockLedgerPanel({
       <Table aria-label={s.ledgerTable} aria-busy={result.isFetching || undefined}>
         <Table.Thead>
           <Table.Tr>
-            <Table.Th scope="col">
+            <SortableTh {...sortProps} column="name" firstDirection="asc">
               {group === "product" ? s.columns.product : s.columns.farm}
-            </Table.Th>
+            </SortableTh>
             {ledgerColumns.map((column) => (
               <Table.Th key={column.key} scope="col" style={numberCell}>
                 <Group gap={4} wrap="nowrap" justify="flex-end">
@@ -351,9 +325,6 @@ export function StockLedgerPanel({
               <span aria-hidden>= </span>
               {s.columns.closing}
             </Table.Th>
-            <Table.Th scope="col" style={numberCell}>
-              {s.columns.wasteRate}
-            </Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -375,7 +346,7 @@ export function StockLedgerPanel({
                   <Table.Td>
                     <DataListRecordLink
                       component={AdminNavigationLink}
-                      href={rowHref?.(row) ?? ""}
+                      href={rowHref(row)}
                       data-record-link
                     >
                       {name}
@@ -388,7 +359,6 @@ export function StockLedgerPanel({
                   </Table.Td>
                   {numberCells(row, mode, name, row)}
                   {closingCell(row, mode, true)}
-                  {rateCell(row.waste_rate)}
                 </Table.Tr>
               );
             })
@@ -407,7 +377,6 @@ export function StockLedgerPanel({
                   <Table.Th scope="row">{label}</Table.Th>
                   {numberCells(total, total.unit.sale_mode, label)}
                   {closingCell(total, total.unit.sale_mode)}
-                  {rateCell(wasteRate(total))}
                 </Table.Tr>
               );
             })}
@@ -419,141 +388,63 @@ export function StockLedgerPanel({
 
   return (
     <Stack gap="sm" miw={0}>
-      {hasToolbar && (
-        <ListToolbar
-          busy={result.isFetching}
-          growSearch
-          search={
-            searchable
-              ? {
-                  label: s.ledgerSearch,
-                  placeholder: s.ledgerSearchPlaceholder,
-                  value: searchDraft,
-                  onChange: setSearchDraft,
-                  onSubmit: (value) => onChange({ search: value, page: 1 }),
-                  submitLabel: s.ledgerSearchSubmit,
-                  clearLabel: s.ledgerSearchClear,
-                  onClear: () => {
-                    setSearchDraft("");
-                    onChange({ search: "", page: 1 });
-                  },
-                }
-              : undefined
-          }
-          filterPopover={
-            hasToolbar
-              ? {
-                  label: t.users.filter,
-                  activeCount:
-                    Number(Boolean(farmFilter && farmId)) + Number(view.sort !== "waste"),
-                  clearLabel: t.common.clearFilters,
-                  onOpen: filters.reset,
-                  onDismiss: filters.reset,
-                  clearDisabled:
-                    !filters.changed && !(farmFilter && farmId) && view.sort === "waste",
-                  onClear: () => {
-                    filters.setDraft({
-                      farmId: farmFilter ? null : (farmId ?? null),
-                      sort: "waste",
-                    });
-                    if (view.sort !== "waste" || (farmFilter && farmId))
-                      onChange({
-                        sort: "waste",
-                        page: 1,
-                        ...(farmFilter && farmId ? { farmId: null } : {}),
-                      });
-                  },
-                  apply: {
-                    label: t.users.applyFilters,
-                    disabled: !filters.changed,
-                    onApply: () =>
-                      onChange({
-                        sort: filters.draft.sort,
-                        page: 1,
-                        ...(farmFilter && filters.draft.farmId !== (farmId ?? null)
-                          ? { farmId: filters.draft.farmId }
-                          : {}),
-                      }),
-                  },
-                  children: (
-                    <>
-                      {farmFilter?.(filters.draft.farmId, (value) =>
-                        filters.setDraft((current) => ({ ...current, farmId: value })),
-                      )}
-                      <Select
-                        {...listFilterSelectProps}
-                        role="combobox"
-                        label={s.sort}
-                        allowDeselect={false}
-                        value={filters.draft.sort}
-                        data={stockLedgerSorts.map((value) => ({ value, label: s.sorts[value] }))}
-                        onChange={(value) => {
-                          if (value)
-                            filters.setDraft((current) => ({
-                              ...current,
-                              sort: value as StockLedgerSort,
-                            }));
-                        }}
-                      />
-                    </>
-                  ),
-                }
-              : undefined
-          }
-          refresh={{
-            label: s.refresh,
-            onRefresh: () => result.refetch({ cancelRefetch: false }).then(() => undefined),
-            loading: result.isFetching,
-          }}
-          primaryAction={primaryAction}
-        />
-      )}
-      {(highWasteCount > 0 || !hasToolbar) && (
-        <Group justify="space-between" gap="sm" wrap="wrap">
-          {highWasteCount > 0 && (
-            <Group gap={4} c="red" wrap="nowrap">
-              <IconAlertTriangle size={16} aria-hidden />
-              <Text size="sm" inherit>
-                {s.highWasteCount
-                  .replace("{count}", String(highWasteCount))
-                  .replace("{rate}", percent(highWasteRate, locale))}
-              </Text>
-            </Group>
-          )}
-          {!hasToolbar && (
-            <Tooltip label={s.refresh}>
-              <ActionIcon
-                aria-label={s.refresh}
-                aria-busy={result.isFetching}
-                loading={result.isFetching}
-                disabled={result.isFetching}
-                onClick={() => void result.refetch({ cancelRefetch: false })}
-                type="button"
-                variant="default"
-                ml="auto"
-              >
-                <IconRefresh size={17} aria-hidden />
-              </ActionIcon>
-            </Tooltip>
-          )}
-        </Group>
-      )}
+      <ListToolbar
+        busy={result.isFetching}
+        growSearch
+        search={
+          searchable
+            ? {
+                label: s.ledgerSearch,
+                placeholder: s.ledgerSearchPlaceholder,
+                value: searchDraft,
+                onChange: setSearchDraft,
+                onSubmit: (value) => onChange({ search: value, page: 1 }),
+                submitLabel: s.ledgerSearchSubmit,
+                clearLabel: s.ledgerSearchClear,
+                onClear: () => {
+                  setSearchDraft("");
+                  onChange({ search: "", page: 1 });
+                },
+              }
+            : undefined
+        }
+        filterPopover={filterPopover}
+        refresh={{
+          label: s.refresh,
+          onRefresh: () => result.refetch({ cancelRefetch: false }).then(() => undefined),
+          loading: result.isFetching,
+        }}
+        primaryAction={primaryAction}
+      />
       <DataListPaper>
-        {Boolean(data?.data.length) && table}
-        <Box p={showingError || (data && result.isFetching) ? "md" : undefined}>
-          <ListState
-            embedded
-            loadingPlaceholder={table}
-            loading={result.isFetching}
-            loadingLabel={s.loadingLedger}
-            hasData={Boolean(data)}
-            isEmpty={data?.data.length === 0}
-            empty={s.ledgerEmpty}
-            error={showingError ? requestErrorMessage(result.error, t) : ""}
-            onRetry={() => void result.refetch({ cancelRefetch: false })}
-            retryLabel={t.common.retry}
-          />
-        </Box>
+        {/* Keep the same scroll container while the list loads. */}
+        {(initialLoading || Boolean(data?.data.length)) && table}
+        {waitingForNetwork ? (
+          <Text role="status" p="md" size="sm">
+            {t.users.offline}
+          </Text>
+        ) : initialLoading ? (
+          <VisuallyHidden role="status">{s.loadingLedger}</VisuallyHidden>
+        ) : (
+          <Box p={showingError ? "md" : undefined}>
+            {/* A refresh keeps the rows; only the refresh button shows it is loading. */}
+            <ListState
+              embedded
+              loading={false}
+              loadingLabel={s.loadingLedger}
+              hasData={Boolean(data)}
+              isEmpty={data?.data.length === 0}
+              empty={
+                categoryId || farmId || view.search || narrowsByStock(rowStatus)
+                  ? s.stockFilteredEmpty
+                  : s.ledgerEmpty
+              }
+              error={showingError ? requestErrorMessage(result.error, t) : ""}
+              onRetry={() => void result.refetch({ cancelRefetch: false })}
+              retryLabel={t.common.retry}
+            />
+          </Box>
+        )}
         {data && (
           <>
             <Divider />

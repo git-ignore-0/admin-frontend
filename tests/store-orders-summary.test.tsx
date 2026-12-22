@@ -467,3 +467,30 @@ describe("Store order summary discount", () => {
     expect(screen.getByText(`Discount (${money("9000")})`, { selector: "dt" })).toBeVisible();
   });
 });
+
+it.each([
+  ["vi", "Ghi chú đơn hàng", "Ghi chú nội bộ"],
+  ["en", "Order note", "Internal note"],
+] as const)(
+  "shows the buyer's order note apart from the internal note in %s",
+  (locale, label, internal) => {
+    const order = storeOrderFixture({
+      customer_note: "Giao sau 17h.\nChia 2 túi.",
+      admin_note: "Đã gọi",
+    });
+    render(
+      <AdminI18nProvider initialLocale={locale}>
+        <StoreOrderSummary order={order} />
+      </AdminI18nProvider>,
+    );
+    const note = screen.getByText(label).parentElement!;
+    expect(note).toHaveTextContent("Giao sau 17h. Chia 2 túi.");
+    expect(note).not.toHaveTextContent("Đã gọi");
+    expect(screen.getByText(internal).parentElement).toHaveTextContent("Đã gọi");
+  },
+);
+
+it("shows no order note block when the buyer left none", () => {
+  renderSummary("en");
+  expect(screen.queryByText("Order note")).not.toBeInTheDocument();
+});

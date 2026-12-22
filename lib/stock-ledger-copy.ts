@@ -1,5 +1,5 @@
 import type { AdminLocale } from "@/lib/admin-i18n";
-import type { StockHistoryType, StockLedgerSort } from "@/lib/stock-ledger-api";
+import type { StockHistoryType } from "@/lib/stock-ledger-api";
 import type { StockPeriodPreset } from "@/lib/stock-ledger-navigation";
 import type { StockBatchStatus, StockWriteOffKind } from "@/lib/types";
 
@@ -34,6 +34,7 @@ const copy = {
       lost: "Thất thoát",
     } satisfies Record<StockHistoryType, string>,
     returnDeleted: "Hoàn do xóa đơn",
+    returnByCustomer: "Khách trả hàng",
     deletedOrder: "{code} (đã xóa)",
     tabStock: "Tồn kho",
     tabHistory: "Lịch sử kho",
@@ -53,7 +54,6 @@ const copy = {
     openEndPicker: "Chọn ngày kết thúc",
     applyPeriod: "Xem kỳ này",
     periodInvalid: "Chọn ngày hợp lệ, ngày kết thúc không trước ngày bắt đầu, tối đa 366 ngày.",
-    highWasteCount: "{count} sản phẩm bỏ đi từ {rate}",
     openHistory: "{amount}, xem lịch sử {type}: {name}",
     total: "Tổng",
     totalInUnit: "Tổng ({unit})",
@@ -61,6 +61,7 @@ const copy = {
     unitWithSize: "{unit}, cỡ {size}",
     farm: "Trang trại",
     allFarms: "Tất cả trang trại",
+    allTypes: "Tất cả loại",
     unresolvedFarm: "Trang trại đã chọn (chưa rõ tên)",
     chooseFarm: "Chọn trang trại",
     loadingFarms: "Đang tải trang trại…",
@@ -101,11 +102,6 @@ const copy = {
     ledgerSearchSubmit: "Tìm",
     ledgerSearchClear: "Xóa tìm kiếm",
     refresh: "Tải lại",
-    sort: "Sắp xếp",
-    sorts: {
-      waste: "Bỏ đi nhiều nhất",
-      name: "Tên",
-    } satisfies Record<StockLedgerSort, string>,
     columns: {
       product: "Sản phẩm",
       farm: "Trang trại",
@@ -117,9 +113,7 @@ const copy = {
       damaged: "Hỏng, mất",
       cancelled: "Hủy lô",
       closing: "Cuối kỳ",
-      wasteRate: "% bỏ đi",
     },
-    highWaste: "Bỏ đi nhiều",
     receivedNote: "Số nhập tính theo ngày bắt đầu bán của lô và số lượng hiện hành của lô.",
     unclosed:
       "{quantity} còn trong lô đã đóng, chưa được ghi giảm. Lệnh đóng lô hằng đêm sẽ chốt số này.",
@@ -136,10 +130,8 @@ const copy = {
       actor: "Người làm",
     },
     historyEmpty: "Chưa có biến động kho.",
-    historyFilteredEmpty: "Không có biến động khớp bộ lọc.",
+    stockFilteredEmpty: "Không có biến động khớp bộ lọc.",
     loadingHistory: "Đang tải lịch sử kho…",
-    activeFilters: "Đang lọc",
-    removeFilter: "Bỏ lọc {label}",
     filterPeriod: "{start} – {end}",
     system: "Hệ thống",
   },
@@ -175,6 +167,7 @@ const copy = {
       lost: "Lost",
     } satisfies Record<StockHistoryType, string>,
     returnDeleted: "Returned (order deleted)",
+    returnByCustomer: "Customer return",
     deletedOrder: "{code} (deleted)",
     tabStock: "Stock",
     tabHistory: "Stock history",
@@ -194,7 +187,6 @@ const copy = {
     openEndPicker: "Choose end date",
     applyPeriod: "Show period",
     periodInvalid: "Choose valid dates, an end on or after the start, and at most 366 days.",
-    highWasteCount: "{count} products wasting {rate} or more",
     openHistory: "{amount}, open {type} history: {name}",
     total: "Total",
     totalInUnit: "Total ({unit})",
@@ -202,6 +194,7 @@ const copy = {
     unitWithSize: "{unit}, size {size}",
     farm: "Farm",
     allFarms: "All Farms",
+    allTypes: "All types",
     unresolvedFarm: "Selected Farm (name unavailable)",
     chooseFarm: "Choose a Farm",
     loadingFarms: "Loading Farms…",
@@ -242,11 +235,6 @@ const copy = {
     ledgerSearchSubmit: "Search",
     ledgerSearchClear: "Clear search",
     refresh: "Refresh",
-    sort: "Sort by",
-    sorts: {
-      waste: "Most wasted",
-      name: "Name",
-    } satisfies Record<StockLedgerSort, string>,
     columns: {
       product: "Product",
       farm: "Farm",
@@ -258,9 +246,7 @@ const copy = {
       damaged: "Damaged, lost",
       cancelled: "Cancelled",
       closing: "Closing",
-      wasteRate: "Waste",
     },
-    highWaste: "High waste",
     receivedNote: "Received units use each batch's selling start date and its current quantity.",
     unclosed:
       "{quantity} still in closed batches, not yet written off. The nightly closing settles it.",
@@ -277,10 +263,8 @@ const copy = {
       actor: "By",
     },
     historyEmpty: "No stock movement yet.",
-    historyFilteredEmpty: "No stock movement matches these filters.",
+    stockFilteredEmpty: "No stock movement matches these filters.",
     loadingHistory: "Loading stock history…",
-    activeFilters: "Filters",
-    removeFilter: "Remove filter {label}",
     filterPeriod: "{start} – {end}",
     system: "System",
   },

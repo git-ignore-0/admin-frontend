@@ -1,13 +1,16 @@
 # CMS Admin Development and Deployment
 
-Run commands from the root of the `admin-frontend` repository. Use Node 22 with pnpm 9.15.9 for development. GitHub Actions and cPanel use Node 20.
+Run commands from the root of the `admin-frontend` repository. Use the Node 22 version in `.nvmrc` and pnpm 9.15.9 for development and CI checks. The Passenger build and cPanel use Node 20.
 
 ## Local Development
 
 ```bash
 test -f .env.local || cp .env.example .env.local
 pnpm install --frozen-lockfile
+pnpm hooks:install
 ```
+
+Run the hook installer once per clone. It sets the repository’s local `core.hooksPath` to `.githooks`. If you already use custom hooks, integrate `.githooks/pre-commit` with them instead. The hook formats staged files, lints staged JS and TS, and checks the staged diff for whitespace errors. Review any automatic changes before pushing.
 
 Fill in `.env.local` using the [example configuration](../.env.example). Set `AUTH_ORIGIN=http://127.0.0.1:8000` and `ADMIN_ORIGIN=http://localhost:3001`. Set `ADMIN_OAUTH_CLIENT_ID`, `ADMIN_OAUTH_CLIENT_SECRET`, and `ADMIN_SESSION_SECRET`, using at least 32 random characters for the session secret. Use HTTPS origins when deploying. Set `PUBLIC_FE_ORIGIN` to the storefront origin if you use order sharing.
 
@@ -18,6 +21,10 @@ pnpm dev -p 3001
 ```
 
 ## Checks and Build
+
+CI requires `pnpm format:check:code`, lint, typecheck, Vitest and deployment script tests before the Passenger job can build and deploy. Markdown differences from `pnpm format:check:docs` produce a warning. Run `pnpm format:docs` to fix them. The combined `pnpm format:check` includes Markdown.
+
+For local changes, run the [focused checks](../AGENTS.md#before-commit-and-push). The full check and build commands are listed below.
 
 ```bash
 pnpm format:check

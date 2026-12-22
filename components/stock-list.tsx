@@ -15,9 +15,11 @@ import { StockPeriodFilter } from "@/components/stock-period-filter";
 import { StockLedgerPanel } from "@/components/stock-ledger-table";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import {
+  readStockCategory,
   readStockFarm,
   readStockHistoryView,
   readStockLedgerView,
+  readStockStatusParam,
   readStockTab,
   stockListHref,
   stockProductHref,
@@ -34,6 +36,7 @@ export function StockList() {
   const router = useRouter();
   const search = useSearchParams();
   const tab = readStockTab(search);
+  const categoryId = readStockCategory(search);
   const farmId = readStockFarm(search);
   const view = readStockLedgerView(search);
   const period = { start: view.start, end: view.end };
@@ -44,7 +47,15 @@ export function StockList() {
   );
   const onStockChange = useCallback(
     (change: StockParams) =>
-      go({ ...change, ...(change.farmId !== undefined ? { page: 1, historyPage: 1 } : {}) }),
+      go({
+        ...change,
+        ...(change.farmId !== undefined ||
+        change.categoryId !== undefined ||
+        change.types !== undefined ||
+        change.stockStatus !== undefined
+          ? { page: 1, historyPage: 1 }
+          : {}),
+      }),
     [go],
   );
   const farm = useQuery({ ...stockFarmQuery(farmId ?? ""), enabled: Boolean(farmId) });
@@ -72,7 +83,7 @@ export function StockList() {
         value={tab}
         onChange={(value) => {
           if (value === "stock" || value === "history")
-            // The period and Farm belong to the page; the type filter to the history tab.
+            // The period, category and Farm belong to the page; the type filter to the history tab.
             go({ tab: value as StockTab, types: null, historyPage: 1 });
         }}
       >
@@ -88,7 +99,9 @@ export function StockList() {
           {tab === "stock" && (
             <StockLedgerPanel
               group="product"
+              categoryId={categoryId}
               farmId={farmId}
+              stockStatus={readStockStatusParam(search)}
               view={view}
               searchable
               farmFilter={farmFilter}
@@ -112,6 +125,7 @@ export function StockList() {
         <Tabs.Panel value="history">
           {tab === "history" && (
             <StockHistoryPanel
+              categoryId={categoryId}
               farmId={farmId}
               view={readStockHistoryView(search)}
               farmFilter={farmFilter}

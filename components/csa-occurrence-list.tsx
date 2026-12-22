@@ -24,6 +24,7 @@ import {
   useCSARoundPage,
 } from "@/components/csa-round-list-results";
 import { ListToolbar } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { DataState, Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
@@ -54,7 +55,9 @@ function CSAOccurrenceListContent({ configurationId }: { configurationId: string
   const toast = useToast();
   const context = readRoundNavigationContext(useSearchParams());
   const { page, status, type, occurrencePage, occurrenceStatus, occurrenceSearch } = context;
-  const [draftStatus, setDraftStatus] = useState(occurrenceStatus);
+  const filter = useStatusFilter(occurrenceStatus, (value) =>
+    window.history.pushState(null, "", occurrenceHref(1, value)),
+  );
   const [draftSearch, setDraftSearch] = useState(occurrenceSearch);
   const client = useQueryClient();
   const isQueryScopeCurrent = useIsAdminQueryScopeCurrent();
@@ -210,11 +213,6 @@ function CSAOccurrenceListContent({ configurationId }: { configurationId: string
     }
   }
 
-  function applyStatus(next: typeof occurrenceStatus) {
-    setDraftStatus(next);
-    if (next !== occurrenceStatus) window.history.pushState(null, "", occurrenceHref(1, next));
-  }
-
   function applySearch(value: string) {
     const next = normalizeOccurrenceSearch(value);
     setDraftSearch(next);
@@ -346,19 +344,10 @@ function CSAOccurrenceListContent({ configurationId }: { configurationId: string
                   onClear: () => applySearch(""),
                 }}
                 filterPopover={{
-                  label: t.users.filter,
-                  activeCount: Number(Boolean(occurrenceStatus)),
-                  onOpen: () => setDraftStatus(occurrenceStatus),
-                  onDismiss: () => setDraftStatus(occurrenceStatus),
-                  clearLabel: t.common.clearFilters,
-                  clearDisabled: !draftStatus && !occurrenceStatus,
-                  onClear: () => applyStatus(""),
-                  apply: {
-                    label: t.users.applyFilters,
-                    disabled: draftStatus === occurrenceStatus,
-                    onApply: () => applyStatus(draftStatus),
-                  },
-                  children: <CSARoundStatusSelect value={draftStatus} onChange={setDraftStatus} />,
+                  ...filter.popover,
+                  children: (
+                    <CSARoundStatusSelect value={filter.value} onChange={filter.setValue} />
+                  ),
                 }}
                 refresh={{
                   label: c.refresh,

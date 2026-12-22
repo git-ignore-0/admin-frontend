@@ -5,6 +5,7 @@ import {
   Button,
   Fieldset,
   Flex,
+  FocusTrap,
   Group,
   Popover,
   Stack,
@@ -14,15 +15,15 @@ import {
 } from "@mantine/core";
 import { IconAdjustments, IconSearch, IconX } from "@tabler/icons-react";
 import { RefreshButton, type RefreshButtonProps } from "@/components/refresh-button";
-import { useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent, ReactNode } from "react";
-import { ListResultSummary } from "./pagination";
+import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import styles from "./list-toolbar.module.css";
 
 export { ListResultSummary } from "./pagination";
 
 // Keep option clicks inside the filter popover and constrain the dropdown to the viewport.
 export const listFilterSelectProps = {
+  openOnFocus: false,
   withScrollArea: false,
   comboboxProps: {
     withinPortal: false,
@@ -46,9 +47,7 @@ type SearchOptions = {
   | { appliedValue: string; formatAppliedValue: (value: string) => string }
 );
 
-export type ListFilterOptions = FilterOptions;
-
-export type FilterOptions = {
+export type ListFilterOptions = {
   label: string;
   title?: string;
   activeCount?: number;
@@ -68,34 +67,13 @@ type ToolbarProps = {
   busy?: boolean;
   search?: SearchOptions;
   growSearch?: boolean;
-  filterPopover?: FilterOptions;
+  filterPopover?: ListFilterOptions;
   refresh?: RefreshButtonProps;
   primaryAction?: ReactNode;
   wrapPrimaryAction?: boolean;
 };
 
-type LegacyToolbarProps = {
-  busy: boolean;
-  clearLabel: string;
-  filter?: ReactNode;
-  hasFilters: boolean;
-  onClear: () => void;
-  onQueryChange: (value: string) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  placeholder: string;
-  query: string;
-  resultCount?: number;
-  resultCountLabel: string;
-  resultCountSingularLabel: string;
-  searchLabel: string;
-  searchSubmitLabel: string;
-  controls?: "default" | "nfv";
-  actions?: ReactNode;
-};
-
-export function ListToolbar(props: ToolbarProps | LegacyToolbarProps) {
-  if ("query" in props) return <LegacyToolbar {...props} />;
-
+export function ListToolbar(props: ToolbarProps) {
   const {
     busy = false,
     search,
@@ -222,7 +200,7 @@ function ToolbarSearch({ search, busy }: { search: SearchOptions; busy: boolean 
   );
 }
 
-function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean }) {
+function ToolbarFilter({ filter, busy }: { filter: ListFilterOptions; busy: boolean }) {
   const {
     label,
     title,
@@ -237,9 +215,24 @@ function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean 
   } = filter;
   const [opened, setOpened] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef(false);
+
+  useEffect(() => {
+    if (busy || !pendingFocus.current) return;
+    pendingFocus.current = false;
+    if (document.activeElement === document.body) trigger.current?.focus();
+  }, [busy]);
+
   const hasActiveFilters = (activeCount ?? 0) > 0;
   const triggerLabel = hasActiveFilters ? `${label} (${activeCount})` : label;
   const clear = clearLabel && onClear;
+  const clearBlocked = busy || (clearDisabled ?? (activeCount !== undefined && !hasActiveFilters));
+
+  function clearFromTrigger() {
+    onClear?.();
+    // The shortcut unmounts with the last filter.
+    trigger.current?.focus();
+  }
 
   function changeOpened(next: boolean) {
     if (next === opened || (next && busy)) return;
@@ -259,7 +252,9 @@ function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean 
     }
     event.stopPropagation();
     changeOpened(false);
-    trigger.current?.focus();
+    // A disabled trigger cannot receive focus until the refresh finishes.
+    if (busy) pendingFocus.current = true;
+    else trigger.current?.focus();
   }
 
   return (
@@ -273,25 +268,45 @@ function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean 
       shadow="sm"
       middlewares={{ size: { padding: 8 } }}
     >
-      <Tooltip label={triggerLabel}>
-        <Popover.Target>
-          <Button
-            aria-label={triggerLabel}
-            className={styles.filterTrigger}
-            disabled={busy}
-            onClick={() => changeOpened(!opened)}
-            onKeyDown={dismissOnEscape}
-            ref={trigger}
-            type="button"
-            variant={hasActiveFilters ? "light" : "default"}
-          >
-            <IconAdjustments size={17} aria-hidden />
-            <span className={styles.filterLabel}>{label}</span>
-            {hasActiveFilters && <span>({activeCount})</span>}
-          </Button>
-        </Popover.Target>
-      </Tooltip>
+      <Button.Group>
+        <Tooltip label={triggerLabel}>
+          <Popover.Target>
+            <Button
+              aria-label={triggerLabel}
+              className={styles.filterTrigger}
+              disabled={busy}
+              onClick={() => changeOpened(!opened)}
+              onKeyDown={dismissOnEscape}
+              ref={trigger}
+              type="button"
+              variant={hasActiveFilters ? "light" : "default"}
+            >
+              <IconAdjustments size={17} aria-hidden />
+              <span className={styles.filterLabel}>{label}</span>
+              {hasActiveFilters && <span>({activeCount})</span>}
+            </Button>
+          </Popover.Target>
+        </Tooltip>
+        {clear && hasActiveFilters && (
+          <Tooltip label={clearLabel}>
+            <Button
+              aria-label={`${clearLabel} (${activeCount})`}
+              disabled={clearBlocked}
+              onClick={clearFromTrigger}
+              px="xs"
+              type="button"
+              variant="light"
+            >
+              <IconX size={16} aria-hidden />
+            </Button>
+          </Tooltip>
+        )}
+      </Button.Group>
       <Popover.Dropdown className={styles.filterPanel} onKeyDownCapture={dismissOnEscape}>
+        {/* Mantine wraps Tab in both directions from the dialog itself. */}
+        <FocusTrap.InitialFocus
+          onFocus={(event) => event.currentTarget.parentElement?.focus({ preventScroll: true })}
+        />
         {title && <Text fw={600}>{title}</Text>}
         <Fieldset
           unstyled
@@ -315,12 +330,7 @@ function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean 
         </Fieldset>
         <Group gap="xs" justify="flex-end">
           {clear && (
-            <Button
-              disabled={busy || (clearDisabled ?? (activeCount !== undefined && !hasActiveFilters))}
-              onClick={onClear}
-              type="button"
-              variant="default"
-            >
+            <Button disabled={clearBlocked} onClick={onClear} type="button" variant="default">
               {clearLabel}
             </Button>
           )}
@@ -338,59 +348,5 @@ function ToolbarFilter({ filter, busy }: { filter: FilterOptions; busy: boolean 
         </Group>
       </Popover.Dropdown>
     </Popover>
-  );
-}
-
-function LegacyToolbar({
-  busy,
-  clearLabel,
-  filter,
-  hasFilters,
-  onClear,
-  onQueryChange,
-  onSubmit,
-  placeholder,
-  query,
-  resultCount,
-  resultCountLabel,
-  resultCountSingularLabel,
-  searchLabel,
-  searchSubmitLabel,
-  actions,
-}: LegacyToolbarProps) {
-  return (
-    <Stack gap="xs" className={styles.container}>
-      <form role="search" aria-busy={busy} onSubmit={onSubmit}>
-        <Flex gap="sm" wrap="wrap" align="flex-end">
-          <TextInput
-            className={styles.legacySearch}
-            label={searchLabel}
-            disabled={busy}
-            leftSection={<IconSearch size={17} aria-hidden />}
-            onChange={(event) => onQueryChange(event.currentTarget.value)}
-            placeholder={placeholder}
-            type="search"
-            value={query}
-          />
-          {filter}
-          <Group gap="sm">
-            <Button disabled={busy} type="submit">
-              {searchSubmitLabel}
-            </Button>
-            {actions}
-            {hasFilters && (
-              <Button variant="default" disabled={busy} onClick={onClear} type="button">
-                {clearLabel}
-              </Button>
-            )}
-          </Group>
-        </Flex>
-      </form>
-      <ListResultSummary
-        count={resultCount}
-        label={resultCountLabel}
-        singularLabel={resultCountSingularLabel}
-      />
-    </Stack>
   );
 }

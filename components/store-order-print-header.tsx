@@ -1,6 +1,8 @@
+import type { ReactNode } from "react";
+
 import styles from "./store-order-invoice.module.css";
 
-export function StoreOrderPrintHeader({ title }: { title: string }) {
+export function StoreOrderPrintHeader({ title }: { title: ReactNode }) {
   return (
     <header className={styles.header}>
       <h2 className={styles.title}>{title}</h2>

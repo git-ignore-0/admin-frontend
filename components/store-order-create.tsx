@@ -62,20 +62,23 @@ import {
   supportedShippingAreasOptions,
 } from "@/lib/shipping-areas";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
+import { splitOrderFieldErrors } from "@/lib/store-order-field-errors";
 import { keepUnchangedOrderErrors, storeOrderCreateErrors } from "@/lib/store-order-create-errors";
 import {
   blankStoreOrderDraft,
+  changeStoreOrderBuyer,
   changeStoreOrderStatus,
   MAX_ORDER_LINES,
   newStoreOrderProductLine,
   storeOrderDeliveryMinimum,
   storeOrderPointsBuyer,
+  storeOrderTakesCoupon,
   validateStoreOrderDraft,
-  withoutStoreOrderPoints,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreProduct } from "@/lib/types";
+import { currentRejection, useOrderRejection } from "@/lib/use-order-rejection";
 import { useStoreOrderCreation } from "@/lib/use-store-order-creation";
 
 import styles from "./store-order-create.module.css";
@@ -166,11 +169,8 @@ export function StoreOrderCreate({
   const [showErrors, setShowErrors] = useState(false);
   const [picker, setPicker] = useState(false);
   const [quoting, setQuoting] = useState(false);
-  const [quoteError, setQuoteError] = useState<unknown>();
-  const [previousError, setPreviousError] = useState<{
-    error: ClientApiError;
-    draft: OrderDraft;
-  }>();
+  const rejection = useOrderRejection();
+  const { quoteError, report: reportQuoteError, forgetKept } = rejection;
   const [review, setReview] = useState<OrderReview | null>(null);
   const [deliveryChange, setDeliveryChange] = useState<DeliveryChange | null>(null);
   const [rejectedGuestArea, setRejectedGuestArea] = useState<string>();
@@ -196,16 +196,16 @@ export function StoreOrderCreate({
     setDeliveryChange(null);
     setShowErrors(false);
     setPicker(false);
-    setPreviousError(undefined);
+    forgetKept();
     setRejectedGuestArea(undefined);
     setEligibility(new Map());
-  }, [scope]);
+  }, [forgetKept, scope]);
   const denyAccess = useCallback(
     (error: unknown) => {
       resetDraft();
-      setQuoteError(error);
+      reportQuoteError(error);
     },
-    [resetDraft],
+    [reportQuoteError, resetDraft],
   );
 
   const creation = useStoreOrderCreation({
@@ -397,7 +397,7 @@ export function StoreOrderCreate({
       !onlineManager.isOnline() ||
       queryClient.getQueryState(options.queryKey)?.fetchStatus === "paused"
     ) {
-      setQuoteError(new Error("network_error"));
+      reportQuoteError(new Error("network_error"));
       return false;
     }
     try {
@@ -426,10 +426,15 @@ export function StoreOrderCreate({
     quotingRef.current = false;
     setQuoting(false);
     setReview(null);
-    if (problem) setPreviousError({ error: problem, draft });
-    setQuoteError(undefined);
+    rejection.keep(problem, draft);
     creation.clearIssue();
     setDraft(change);
+  }
+
+  /** The tick is no part of the order, so a review or an earlier answer stays as it is. */
+  function setSaveGuestContact(saveGuestContact: boolean) {
+    if (!creation.canEdit() || protectedError) return;
+    setDraft((previous) => ({ ...previous, saveGuestContact }));
   }
 
   function changeStatus(status: StoreOrderInitialStatus) {
@@ -439,7 +444,7 @@ export function StoreOrderCreate({
 
   function showQuoteError(error: unknown) {
     if (isProtectedDataError(error)) return denyAccess(error);
-    setQuoteError(error);
+    reportQuoteError(error);
     setValidationAttempt((version) => version + 1);
     if (isUnsupportedAreaRejection(error)) refreshRejectedArea(draft);
     refreshRejectedFarmOptions(error);
@@ -450,8 +455,7 @@ export function StoreOrderCreate({
     if (!creation.canSubmit() || quotingRef.current || protectedError || farmSelectionBlocked)
       return;
     setShowErrors(true);
-    setQuoteError(undefined);
-    setPreviousError(undefined);
+    rejection.clear();
     creation.clearIssue();
     setReview(null);
     const { input } = validateStoreOrderDraft(draft, locale);
@@ -542,7 +546,12 @@ export function StoreOrderCreate({
       setReview(null);
       // The original confirmation still protects all the other details the Admin reviewed.
       void creation.create(
-        { ...input, confirmation: quote.confirmation, idempotency_key: crypto.randomUUID() },
+        {
+          ...input,
+          confirmation: quote.confirmation,
+          idempotency_key: crypto.randomUUID(),
+          ...(input.guest && draft.saveGuestContact && { save_guest_contact: true as const }),
+        },
         draft,
       );
     } catch (error) {
@@ -578,10 +587,12 @@ export function StoreOrderCreate({
     }
   }
 
-  const issue = creation.issue ?? quoteError;
-  const problem: ClientApiError | undefined = issue instanceof Error ? issue : undefined;
-  const issueCode = problem?.message ?? "";
-  const validationError = problem ? { error: problem, draft } : previousError;
+  const {
+    issue,
+    problem,
+    issueCode,
+    refused: validationError,
+  } = currentRejection(creation.issue, rejection, draft);
   function readOrderErrors(error: ClientApiError | undefined, source: OrderDraft | undefined) {
     return storeOrderCreateErrors(
       error,
@@ -600,26 +611,9 @@ export function StoreOrderCreate({
     draft,
   );
   const suggestionLineErrors = suggestionIssue ? readOrderErrors(suggestionIssue, draft).lines : {};
-  const lineErrors = { ...backendErrors.lines };
-  for (const [id, error] of Object.entries(suggestionLineErrors)) {
-    lineErrors[id] = { ...lineErrors[id], ...error };
-  }
-  const feedbackStage =
-    intent?.phase ?? (recovery ? "unknown" : issue != null ? issueCode || "failed" : "");
-  useLayoutEffect(() => {
-    if (intent || recovery || protectedError) {
-      feedback.current?.focus();
-      return;
-    }
-    const attempted = validationAttempt !== lastFocusedAttempt.current;
-    lastFocusedAttempt.current = validationAttempt;
-    if (!attempted && !issue) return;
-    const firstInvalid = form.current?.querySelector<HTMLElement>(
-      '[aria-invalid="true"]:not([disabled]), [data-order-field-error]',
-    );
-    (firstInvalid ?? feedback.current)?.focus();
-  }, [feedbackStage, intent, issue, protectedError, recovery, validationAttempt]);
   const businessErrors: Record<string, string> = {
+    // A refused code reads as it does in the coupon screens.
+    ...t.csaCoupons.errors,
     commerce_weight_disabled: commerceWeightCopy(locale).featureDisabled,
     store_requote_required: copy.requote,
     store_creation_closed: copy.creationClosed,
@@ -647,39 +641,81 @@ export function StoreOrderCreate({
     suggestionIssue && Object.keys(suggestionLineErrors).length === 0
       ? (businessErrors[suggestionIssue.message] ?? requestErrorMessage(suggestionIssue, t))
       : undefined;
-  const guestErrors = { ...backendErrors.buyer };
-  if (guestAreaRejected && guestAddress.ward) {
-    guestErrors.ward_code ??= t.csaCustomers.shippingAreaUnsupported;
-  }
-  if (issueCode === "store_buyer_not_found" || issueCode === "store_buyer_ineligible") {
-    guestErrors.user ??= copy.buyerInvalid;
-  }
-  if (showErrors) {
-    for (const field of ["recipient_name", "province_code", "ward_code", "address"] as const) {
-      const fieldIssue = preview.errors.guest[field];
-      if (fieldIssue && !guestErrors[field])
-        guestErrors[field] = fieldIssue === "required" ? copy.guestRequired : copy.guestInvalid;
+  const fieldErrors = splitOrderFieldErrors({
+    refused: backendErrors,
+    mistakes: preview.errors,
+    showMistakes: showErrors,
+    suggestionLines: suggestionLineErrors,
+    areaRejected: guestAreaRejected && Boolean(guestAddress.ward),
+    buyerRefused: issueCode === "store_buyer_not_found" || issueCode === "store_buyer_ineligible",
+    copy: {
+      guestRequired: copy.guestRequired,
+      guestInvalid: copy.guestInvalid,
+      phoneRequired: t.phoneInput.required,
+      buyerRequired: copy.buyerRequired,
+      shippingAreaUnsupported: t.csaCustomers.shippingAreaUnsupported,
+      date: copy.dateInvalid.replace("{date}", formatAdminDate(deliveryMinimum)),
+      placedAt: copy.placedAtInvalid,
+      deliveredAt: copy.deliveredAtInvalid,
+      adminNote: copy.adminNoteInvalid,
+      customerNote: copy.customerNoteInvalid,
+      coupon:
+        businessErrors[validationError?.error.message ?? ""] ?? t.csaCoupons.errors.coupon_invalid,
+      products: copy.productsRequired,
+    },
+  });
+  const fieldLabels = {
+    initial_status: copy.startingStatus,
+    placed_at: copy.placedAt,
+    delivered_at: copy.deliveredAt,
+    admin_note: copy.adminNote,
+    customer_note: c.customerNote,
+    coupon_code: copy.couponField,
+    farm_id: copy.farm,
+    delivery_date: c.deliveryDate,
+    buyer_user_id: c.recipient,
+    recipient_name: c.recipientName,
+    phone_number: c.phone,
+    province_code: t.addressFields.province,
+    ward_code: t.addressFields.ward,
+    address: t.addressFields.address,
+    lines: c.productsTitle,
+    quantity: c.quantity,
+    unit_price_vnd: copy.unitPrice,
+    shipping_fee_vnd: c.shippingFee,
+  };
+  const refusedMessages = fieldErrors.messages;
+  const businessWarning = issue != null ? businessErrors[issueCode] : undefined;
+  const warning =
+    businessWarning ??
+    (refusedMessages.length > 0 ? (
+      <Stack gap={2}>
+        {refusedMessages.map((message) => (
+          <Text key={message} size="sm">
+            {message}
+          </Text>
+        ))}
+      </Stack>
+    ) : issue != null ? (
+      requestErrorMessage(issue, t, fieldLabels)
+    ) : null);
+  const feedbackStage =
+    intent?.phase ??
+    (recovery ? "unknown" : issue != null || refusedMessages.length ? issueCode || "failed" : "");
+  useLayoutEffect(() => {
+    if (intent || recovery || protectedError) {
+      feedback.current?.focus();
+      return;
     }
-    if (preview.errors.guest.phone_number === "required")
-      guestErrors.phone_number ??= t.phoneInput.required;
-    if (preview.errors.user) guestErrors.user ??= copy.buyerRequired;
-  }
-  const dateError =
-    showErrors && (preview.errors.deliveryDate || backendErrors.date)
-      ? copy.dateInvalid.replace("{date}", formatAdminDate(deliveryMinimum))
-      : undefined;
-  const placedAtError =
-    showErrors && (preview.errors.placedAt || backendErrors.placedAt)
-      ? copy.placedAtInvalid
-      : undefined;
-  const deliveredAtError =
-    showErrors && (preview.errors.deliveredAt || backendErrors.deliveredAt)
-      ? copy.deliveredAtInvalid
-      : undefined;
-  const noteError =
-    (showErrors && preview.errors.adminNote) || backendErrors.note
-      ? copy.adminNoteInvalid
-      : undefined;
+    const attempted = validationAttempt !== lastFocusedAttempt.current;
+    lastFocusedAttempt.current = validationAttempt;
+    if (!attempted && !issue) return;
+    const firstInvalid = form.current?.querySelector<HTMLElement>(
+      '[aria-invalid="true"]:not([disabled]), [data-order-field-error]',
+    );
+    // Core's refusal is told in the warning, so that is where the Admin lands first.
+    (issue != null ? feedback.current : (firstInvalid ?? feedback.current))?.focus();
+  }, [feedbackStage, intent, issue, protectedError, recovery, validationAttempt]);
   const detailPath =
     intent?.phase === "confirmed" && "id" in intent.receipt
       ? `${listPath}/${intent.receipt.id}`
@@ -799,27 +835,9 @@ export function StoreOrderCreate({
                         : copy.creating}
                   </Alert>
                 )}
-                {!intent && issue != null && (
+                {!intent && warning && (
                   <Alert color="warning" role="alert">
-                    {businessErrors[issueCode] ??
-                      requestErrorMessage(issue, t, {
-                        initial_status: copy.startingStatus,
-                        placed_at: copy.placedAt,
-                        delivered_at: copy.deliveredAt,
-                        admin_note: copy.adminNote,
-                        farm_id: copy.farm,
-                        delivery_date: c.deliveryDate,
-                        buyer_user_id: c.recipient,
-                        recipient_name: c.recipientName,
-                        phone_number: c.phone,
-                        province_code: t.addressFields.province,
-                        ward_code: t.addressFields.ward,
-                        address: t.addressFields.address,
-                        lines: c.productsTitle,
-                        quantity: c.quantity,
-                        unit_price_vnd: copy.unitPrice,
-                        shipping_fee_vnd: c.shippingFee,
-                      })}
+                    {warning}
                   </Alert>
                 )}
               </Stack>
@@ -834,11 +852,7 @@ export function StoreOrderCreate({
                     status={draft.status}
                     userId={draft.userId}
                     onUserChange={(userId) =>
-                      update((previous) => ({
-                        ...previous,
-                        userId,
-                        lines: withoutStoreOrderPoints(previous.lines),
-                      }))
+                      update((previous) => changeStoreOrderBuyer(previous, { userId }))
                     }
                     guest={draft.guest}
                     guestAddress={guestAddress}
@@ -858,15 +872,13 @@ export function StoreOrderCreate({
                     }
                     buyerType={draft.buyerType}
                     onBuyerTypeChange={(buyerType) =>
-                      update((previous) => ({
-                        ...previous,
-                        buyerType,
-                        lines: withoutStoreOrderPoints(previous.lines),
-                      }))
+                      update((previous) => changeStoreOrderBuyer(previous, { buyerType }))
                     }
+                    saveGuest={draft.saveGuestContact}
+                    onSaveGuestChange={setSaveGuestContact}
                     lookup={buyer}
                     disabled={locked}
-                    errors={guestErrors}
+                    errors={fieldErrors.buyer}
                   />
                 </Stack>
               </Paper>
@@ -877,11 +889,12 @@ export function StoreOrderCreate({
                   today={today}
                   deliveryMinimum={deliveryMinimum}
                   errors={{
-                    status: backendErrors.status ? copy.guestInvalid : undefined,
-                    placedAt: placedAtError,
-                    deliveredAt: deliveredAtError,
-                    deliveryDate: dateError,
-                    note: noteError,
+                    status: fieldErrors.status,
+                    placedAt: fieldErrors.placedAt,
+                    deliveredAt: fieldErrors.deliveredAt,
+                    deliveryDate: fieldErrors.deliveryDate,
+                    note: fieldErrors.adminNote,
+                    customerNote: fieldErrors.customerNote,
                   }}
                   onStatusChange={changeStatus}
                   onChange={(change) => update((previous) => ({ ...previous, ...change }))}
@@ -904,8 +917,8 @@ export function StoreOrderCreate({
                     )
                   }
                   showErrors={showErrors}
-                  lineErrors={lineErrors}
-                  productsError={backendErrors.products ? copy.productsRequired : undefined}
+                  lineErrors={fieldErrors.lines}
+                  productsError={fieldErrors.products}
                   disabled={locked}
                   onPicker={() => setPicker(true)}
                   onEdit={(id, values) =>
@@ -929,11 +942,18 @@ export function StoreOrderCreate({
                   status={draft.status}
                   rawShipping={draft.shippingFee}
                   shippingRejected={draft.shippingFeeRejected}
-                  shippingError={backendErrors.shipping}
+                  shippingError={fieldErrors.shipping}
                   disabled={locked}
                   showErrors={showErrors}
                   preview={amounts}
                   quote={activeReview?.quote}
+                  couponCode={draft.couponCode}
+                  couponInvalid={fieldErrors.coupon}
+                  onCouponChange={
+                    storeOrderTakesCoupon(draft)
+                      ? (couponCode) => update((previous) => ({ ...previous, couponCode }))
+                      : undefined
+                  }
                   onShippingChange={(shippingFee, shippingFeeRejected = false) =>
                     update((previous) => ({
                       ...previous,

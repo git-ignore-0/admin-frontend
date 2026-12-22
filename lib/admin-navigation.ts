@@ -117,6 +117,7 @@ export function adminNavigation(t: AdminDictionary): readonly AdminNavigationSec
           icon: "orders",
           childScreens: { new: t.breadcrumb.createStoreOrder, record: t.breadcrumb.orderDetails },
         },
+        { href: "/guest-customers", label: t.common.guestCustomers, icon: "users" },
         {
           href: "/store-catalog/products",
           label: t.storeCatalog.products,

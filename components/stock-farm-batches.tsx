@@ -197,7 +197,6 @@ function Batches({ farmId, productId, period, toolbarStart, primaryAction }: Pro
     if (blocked) return;
     return write.submit(
       next,
-      filter,
       () => {
         toast(messages[next.kind]);
         close();
@@ -216,12 +215,7 @@ function Batches({ farmId, productId, period, toolbarStart, primaryAction }: Pro
   }
 
   const feedback = (
-    <FarmSupplyWriteFeedback
-      write={write}
-      saleMode={source.sale_mode}
-      filter={filter}
-      onClose={close}
-    >
+    <FarmSupplyWriteFeedback write={write} saleMode={source.sale_mode} onClose={close}>
       {action && write.reviewingBatchId && (
         <Button variant="default" onClick={dismiss}>
           {c.browseBatches}

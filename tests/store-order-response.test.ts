@@ -64,6 +64,28 @@ it("rejects v2 order lines without a sale mode and still recognizes the write re
   await expect(mutateStoreOrder(order.id, "cancel", cancelPayload)).resolves.toBeNull();
 });
 
+it("accepts a line prepared above the ordered quantity", async () => {
+  const data = {
+    ...order,
+    lines: [
+      {
+        ...order.lines[0],
+        quantity: 4,
+        cash_quantity: 4,
+        cash_subtotal_vnd: "120000",
+      },
+    ],
+    subtotal_vnd: "120000",
+    total_vnd: "135000",
+    source_inventory: {
+      ...order.source_inventory!,
+      lines: order.source_inventory!.lines.map((line) => ({ ...line, required_quantity: 4 })),
+    },
+  };
+  vi.mocked(api).mockResolvedValueOnce(data);
+  await expect(getStoreOrder(order.id)).resolves.toBe(data);
+});
+
 it("accepts partial invoice translations on a detail response", async () => {
   const data = {
     ...order,

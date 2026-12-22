@@ -3,7 +3,7 @@
 import { Button, Select, Stack, Table } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 
 import {
   csaRoundListPath,
@@ -15,7 +15,8 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { CSARoundBreadcrumbs } from "@/components/csa-round-breadcrumbs";
 import { CSARoundListResults, useCSARoundPage } from "@/components/csa-round-list-results";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
@@ -30,8 +31,7 @@ export function CSARoundList() {
   const navigation = readRoundNavigationContext(useSearchParams());
   const { page, status, type } = navigation;
   const context = { page, status, type };
-  const [draftStatus, setDraftStatus] = useState(status);
-  const [draftType, setDraftType] = useState(type);
+  const filters = useListFilterDraft({ status, type });
   const fetchPage = useCallback(
     (requestedPage: number, signal: AbortSignal) =>
       getRoundConfigurations(requestedPage, 20, type || undefined, status || undefined, signal),
@@ -52,11 +52,7 @@ export function CSARoundList() {
     replacePage,
   );
 
-  const filters = Number(Boolean(status)) + Number(Boolean(type));
-  function resetDraftFilters() {
-    setDraftStatus(status);
-    setDraftType(type);
-  }
+  const filterCount = Number(Boolean(status)) + Number(Boolean(type));
   function applyFilters(nextType: typeof type, nextStatus: typeof status) {
     if (nextType === type && nextStatus === status) return;
     window.history.pushState(
@@ -113,49 +109,54 @@ export function CSARoundList() {
         busy={loading}
         filterPopover={{
           label: t.users.filter,
-          activeCount: filters,
-          onOpen: resetDraftFilters,
-          onDismiss: resetDraftFilters,
+          activeCount: filterCount,
+          onOpen: filters.reset,
+          onDismiss: filters.reset,
           clearLabel: t.common.clearFilters,
-          clearDisabled: !draftStatus && !draftType && !filters,
+          clearDisabled: !filters.changed && !filterCount,
           onClear: () => {
-            setDraftStatus("");
-            setDraftType("");
+            filters.setDraft({ status: "", type: "" });
             applyFilters("", "");
           },
           apply: {
             label: t.users.applyFilters,
-            disabled: draftStatus === status && draftType === type,
-            onApply: () => applyFilters(draftType, draftStatus),
+            disabled: !filters.changed,
+            onApply: () => applyFilters(filters.draft.type, filters.draft.status),
           },
           children: (
             <Stack gap="sm">
               <Select
                 label={c.configurationType}
                 placeholder={c.recurrence.allTypes}
-                value={draftType || null}
+                value={filters.draft.type || null}
                 onChange={(value) =>
-                  setDraftType(value === "standalone" || value === "weekly" ? value : "")
+                  filters.setDraft((current) => ({
+                    ...current,
+                    type: value === "standalone" || value === "weekly" ? value : "",
+                  }))
                 }
                 data={[
                   { value: "standalone", label: c.standalone },
                   { value: "weekly", label: c.recurrence.weekly },
                 ]}
-                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                {...listFilterSelectProps}
                 clearable
               />
               <Select
                 label={c.configurationStatus}
                 placeholder={c.allStatuses}
-                value={draftStatus || null}
+                value={filters.draft.status || null}
                 onChange={(value) =>
-                  setDraftStatus(csaConfigurationStatuses.find((status) => status === value) ?? "")
+                  filters.setDraft((current) => ({
+                    ...current,
+                    status: csaConfigurationStatuses.find((status) => status === value) ?? "",
+                  }))
                 }
                 data={csaConfigurationStatuses.map((value) => ({
                   value,
                   label: c.configurationStatuses[value],
                 }))}
-                comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+                {...listFilterSelectProps}
                 clearable
               />
             </Stack>
@@ -182,7 +183,7 @@ export function CSARoundList() {
         columns={columns}
         rows={rows ?? null}
         minWidth={520}
-        filtered={filters > 0}
+        filtered={filterCount > 0}
         empty={c.emptyConfigurations}
         error={error}
         loading={loading}

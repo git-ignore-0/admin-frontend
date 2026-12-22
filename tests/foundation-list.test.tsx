@@ -1,10 +1,10 @@
-import { Button, Checkbox, Paper, Table } from "@mantine/core";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { Button, Checkbox, Paper, Select, Table } from "@mantine/core";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { RefreshButton } from "@/components/refresh-button";
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { Pagination } from "@/components/pagination";
@@ -160,6 +160,90 @@ describe("shared list toolbar", () => {
     expect(input).toHaveFocus();
   });
 
+  it("keeps searchable filters closed until the user opens them", async () => {
+    const onChange = vi.fn();
+    render(
+      <ListToolbar
+        filterPopover={{
+          label: "Filters",
+          apply: { label: "Apply", onApply: vi.fn() },
+          children: (
+            <Select
+              {...listFilterSelectProps}
+              label="Farm"
+              searchable
+              data={["Farm A", "Farm B"]}
+              onChange={onChange}
+            />
+          ),
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const panel = screen.getByRole("dialog", { name: "Filters" });
+    const farm = within(panel).getByLabelText("Farm", { selector: "input" });
+    await waitFor(() => expect(panel).toHaveFocus());
+    expect(farm).not.toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    fireEvent.keyDown(panel, { key: "Tab" });
+    expect(farm).toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    act(() => panel.focus());
+    fireEvent.keyDown(panel, { key: "Tab", shiftKey: true });
+    const apply = within(panel).getByRole("button", { name: "Apply" });
+    expect(apply).toHaveFocus();
+    fireEvent.keyDown(apply, { key: "Tab" });
+    expect(farm).toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(farm, { key: "ArrowDown", code: "ArrowDown" });
+    expect(screen.getByRole("option", { name: "Farm A" })).toBeVisible();
+    fireEvent.keyDown(farm, { key: "Escape" });
+    expect(panel).toBeVisible();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    fireEvent.click(farm);
+    expect(screen.getByRole("option", { name: "Farm B" })).toBeVisible();
+    fireEvent.change(farm, { target: { value: "Farm B" } });
+    expect(screen.queryByRole("option", { name: "Farm A" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Farm B" })).toBeVisible();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(farm, { key: "Escape" });
+    fireEvent.keyDown(farm, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+  });
+
+  it.each([false, true])(
+    "returns focus after a busy Escape unless focus moved (%s)",
+    async (moveFocus) => {
+      const toolbar = (busy: boolean) => (
+        <ListToolbar
+          busy={busy}
+          filterPopover={{
+            label: "Filters",
+            apply: { label: "Apply", onApply: vi.fn() },
+            children: "Filter fields",
+          }}
+          primaryAction={<Button>New</Button>}
+        />
+      );
+      const view = render(toolbar(false));
+      const trigger = screen.getByRole("button", { name: "Filters" });
+      fireEvent.click(trigger);
+      const panel = screen.getByRole("dialog");
+      await waitFor(() => expect(panel).toHaveFocus());
+      view.rerender(toolbar(true));
+      expect(trigger).toBeDisabled();
+      fireEvent.keyDown(panel, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const action = screen.getByRole("button", { name: "New" });
+      if (moveFocus) action.focus();
+      view.rerender(toolbar(false));
+      expect(moveFocus ? action : trigger).toHaveFocus();
+    },
+  );
+
   it("exposes the active filter count and resets caller-owned controls", () => {
     function FilterExample() {
       const [active, setActive] = useState(true);
@@ -200,6 +284,81 @@ describe("shared list toolbar", () => {
     expect(screen.getByRole("button", { name: "Bộ lọc" })).toHaveAttribute("aria-expanded", "true");
     expect(within(filter).getByRole("checkbox", { name: "Đang hoạt động" })).not.toBeChecked();
     expect(within(filter).getByRole("button", { name: "Xóa bộ lọc" })).toBeDisabled();
+  });
+
+  it("clears active filters from beside the trigger without opening the popover", () => {
+    function ShortcutExample() {
+      const [count, setCount] = useState(2);
+      return (
+        <ListToolbar
+          filterPopover={{
+            label: "Bộ lọc",
+            activeCount: count,
+            clearLabel: "Xóa bộ lọc",
+            onClear: () => setCount(0),
+            apply: { label: "Áp dụng", onApply: vi.fn() },
+            children: <Checkbox label="Đang hoạt động" />,
+          }}
+        />
+      );
+    }
+
+    render(<ShortcutExample />);
+    fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc (2)" }));
+
+    const trigger = screen.getByRole("button", { name: "Bộ lọc" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("button", { name: /Xóa bộ lọc/ })).not.toBeInTheDocument();
+  });
+
+  it("does not pull focus back on a later reload after the clear shortcut", () => {
+    function ShortcutExample({ busy }: { busy: boolean }) {
+      const [count, setCount] = useState(1);
+      return (
+        <ListToolbar
+          busy={busy}
+          filterPopover={{
+            label: "Filters",
+            activeCount: count,
+            clearLabel: "Clear filters",
+            onClear: () => setCount(0),
+            apply: { label: "Apply", onApply: vi.fn() },
+            children: "Filter fields",
+          }}
+        />
+      );
+    }
+
+    const { rerender } = render(<ShortcutExample busy={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters (1)" }));
+    const trigger = screen.getByRole("button", { name: "Filters" });
+    act(() => trigger.blur());
+
+    rerender(<ShortcutExample busy />);
+    rerender(<ShortcutExample busy={false} />);
+    expect(trigger).not.toHaveFocus();
+  });
+
+  it("disables the clear shortcut while the list is busy", () => {
+    const onClear = vi.fn();
+    render(
+      <ListToolbar
+        busy
+        filterPopover={{
+          label: "Filters",
+          activeCount: 1,
+          clearLabel: "Clear filters",
+          onClear,
+          apply: { label: "Apply", onApply: vi.fn() },
+          children: "Filter fields",
+        }}
+      />,
+    );
+    const shortcut = screen.getByRole("button", { name: "Clear filters (1)" });
+    expect(shortcut).toBeDisabled();
+    fireEvent.click(shortcut);
+    expect(onClear).not.toHaveBeenCalled();
   });
 
   it("starts a fresh deferred draft after toggle dismissal and conditional unmount", () => {

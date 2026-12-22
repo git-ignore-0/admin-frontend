@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
+import { listFilterSelectProps } from "@/components/list-toolbar";
 import { Pagination } from "@/components/pagination";
 import { requestErrorMessage } from "@/lib/client-error";
 import { csaRoundStatuses, type CSARoundStatus, type RoundPage } from "@/lib/csa-rounds";
@@ -68,7 +69,7 @@ export function CSARoundStatusSelect({
       value={value || null}
       onChange={(value) => onChange(csaRoundStatuses.find((option) => option === value) ?? "")}
       data={csaRoundStatuses.map((value) => ({ value, label: c.statuses[value] }))}
-      comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+      {...listFilterSelectProps}
       clearable
     />
   );

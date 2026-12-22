@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
+import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { ListState } from "@/components/list-state";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
 import { DataListRecordLink } from "@/components/data-list-record-link";
@@ -62,7 +63,8 @@ export function StoreProductList() {
   const filters = useListFilterDraft({ categoryId, status, csa });
   const [categoryRows, setCategories] = useState<StoreCategory[] | null>(null);
   const [categoryError, setCategoryError] = useState<unknown>(null);
-  const [categoryRetry, setCategoryRetry] = useState(0);
+  const [categoryRevision, setCategoryRevision] = useState(0);
+  const [categoriesFetching, setCategoriesFetching] = useState(true);
   const categoryRequest = useRef<AbortController | null>(null);
 
   useEffect(() => setQuery(search), [search]);
@@ -85,18 +87,20 @@ export function StoreProductList() {
     listStoreCategories(undefined, controller.signal)
       .then((items) => {
         if (!controller.signal.aborted) {
+          setCategoriesFetching(false);
           setCategories(items);
           setCategoryError(null);
         }
       })
       .catch((caught) => {
         if (!controller.signal.aborted) {
+          setCategoriesFetching(false);
           setCategories(null);
           setCategoryError(caught);
         }
       });
     return () => controller.abort();
-  }, [categoryRetry]);
+  }, [categoryRevision]);
 
   const fetchPage = useCallback(
     (page: number, signal: AbortSignal) =>
@@ -118,6 +122,7 @@ export function StoreProductList() {
     (caught: unknown) => {
       if (isProtectedDataError(caught)) {
         categoryRequest.current?.abort();
+        setCategoriesFetching(false);
         setCategories(null);
       }
       return requestErrorMessage(caught, t);
@@ -141,10 +146,14 @@ export function StoreProductList() {
     router.replace(storeProductHref(params), { scroll: false });
   }, [lastPage, loading, page, router, searchParams]);
 
+  function reloadCategories() {
+    categoryRequest.current?.abort();
+    setCategoriesFetching(true);
+    setCategoryRevision((value) => value + 1);
+  }
+
   function reloadProducts() {
-    if (categoryRows === null && categoryRequest.current?.signal.aborted) {
-      setCategoryRetry((value) => value + 1);
-    }
+    reloadCategories();
     reload();
   }
 
@@ -162,10 +171,10 @@ export function StoreProductList() {
   const { categoryOptions, labels } = useMemo(() => {
     const options = buildCategoryOptions(categoryRows ?? [], locale);
     return {
-      categoryOptions: [{ value: "", label: copy.all }, ...options],
+      categoryOptions: options,
       labels: new Map(options.map(({ value, label }) => [value, label])),
     };
-  }, [categoryRows, locale, copy.all]);
+  }, [categoryRows, locale]);
   const initialLoading = items === null && loading;
   const columns: {
     label: string;
@@ -339,16 +348,17 @@ export function StoreProductList() {
           },
           children: (
             <>
-              <Select
-                {...listFilterSelectProps}
-                role="combobox"
-                label={copy.category}
-                disabled={loading}
+              <FarmProductCategoryFilter
+                allowDeselect
+                searchable={false}
+                categoryOptions={categoryOptions}
+                pending={categoryRows === null && categoriesFetching}
+                fetching={categoriesFetching}
+                disabled={loading || categoriesFetching || categoryRows === null}
                 value={filters.draft.categoryId}
                 onChange={(value) =>
                   filters.setDraft((current) => ({ ...current, categoryId: value ?? "" }))
                 }
-                data={categoryOptions}
               />
               <Select
                 {...listFilterSelectProps}
@@ -400,7 +410,7 @@ export function StoreProductList() {
             <RecoveryAlert
               message={requestErrorMessage(categoryError, t)}
               retryLabel={t.common.retry}
-              onRetry={() => setCategoryRetry((value) => value + 1)}
+              onRetry={reloadCategories}
             />
           </Box>
         )}

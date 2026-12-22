@@ -1,6 +1,6 @@
 "use client";
 
-import { Input, Paper, Stack, Title } from "@mantine/core";
+import { Input, Paper, Stack, Text, Title } from "@mantine/core";
 import { useId } from "react";
 
 import { AdminDateInput } from "@/components/admin-date-input";
@@ -13,14 +13,20 @@ import {
 } from "@/lib/admin-store-order-api";
 import { storeOrderStatusLabel } from "@/components/store-order-create-review";
 import { adminDateInputToIso } from "@/lib/admin-date";
+import { STORE_ADMIN_NOTE_MAX_LENGTH } from "@/lib/store-order-action";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
-import { MAX_ADMIN_NOTE_LENGTH, type StoreOrderDraft } from "@/lib/store-order-draft";
+import {
+  MAX_CUSTOMER_NOTE_LENGTH,
+  storeOrderNoteLength,
+  type StoreOrderDraft,
+} from "@/lib/store-order-draft";
+import type { FieldError } from "@/lib/store-order-field-errors";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 
 import styles from "./store-order-create.module.css";
 
 type OrderFieldChange = Partial<
-  Pick<StoreOrderDraft, "placedAt" | "deliveryDate" | "deliveredAt" | "adminNote">
+  Pick<StoreOrderDraft, "placedAt" | "deliveryDate" | "deliveredAt" | "adminNote" | "customerNote">
 >;
 
 /** The "Order" block: starting status, dates, payment method for a delivered order, and the note. */
@@ -35,19 +41,21 @@ export function StoreOrderCreateOrderFields({
 }: {
   draft: Pick<
     StoreOrderDraft,
-    "status" | "placedAt" | "deliveryDate" | "deliveredAt" | "adminNote"
+    "status" | "placedAt" | "deliveryDate" | "deliveredAt" | "adminNote" | "customerNote"
   >;
   disabled: boolean;
   /** Latest selectable day (`YYYY-MM-DD`) for the order and delivery times. */
   today: string;
   /** Earliest delivery day of a waiting order (`YYYY-MM-DD`). */
   deliveryMinimum: string;
+  /** Words under the field, or `true` to only colour it. */
   errors: {
-    status?: string;
-    placedAt?: string;
-    deliveredAt?: string;
-    deliveryDate?: string;
-    note?: string;
+    status?: FieldError;
+    placedAt?: FieldError;
+    deliveredAt?: FieldError;
+    deliveryDate?: FieldError;
+    note?: FieldError;
+    customerNote?: FieldError;
   };
   onStatusChange: (status: StoreOrderInitialStatus) => void;
   onChange: (change: OrderFieldChange) => void;
@@ -60,6 +68,9 @@ export function StoreOrderCreateOrderFields({
   const placedId = useId();
   const deliveredId = useId();
   const noteId = useId();
+  const customerNoteId = useId();
+  const customerNoteCountId = useId();
+  const adminNoteCountId = useId();
   // A delivered order was placed no later than it was delivered, and neither is in the future.
   const deliveredDay = adminDateInputToIso(draft.deliveredAt.date);
   const placedMaximum =
@@ -141,20 +152,51 @@ export function StoreOrderCreateOrderFields({
             </Input.Wrapper>
           )}
         </div>
-        <FormField label={copy.adminNote} error={errors.note}>
-          <FormTextarea
-            id={noteId}
-            rows={3}
-            maxLength={MAX_ADMIN_NOTE_LENGTH}
-            disabled={disabled}
-            value={draft.adminNote}
-            onChange={(event) => {
-              const adminNote = event.currentTarget.value;
-              onChange({ adminNote });
-            }}
+        <Stack gap={4}>
+          <FormField label={copy.customerNoteField} error={errors.customerNote}>
+            <FormTextarea
+              id={customerNoteId}
+              rows={3}
+              disabled={disabled}
+              value={draft.customerNote}
+              aria-describedby={customerNoteCountId}
+              onChange={(event) => onChange({ customerNote: event.currentTarget.value })}
+            />
+          </FormField>
+          <NoteCount
+            id={customerNoteCountId}
+            note={draft.customerNote}
+            max={MAX_CUSTOMER_NOTE_LENGTH}
           />
-        </FormField>
+        </Stack>
+        <Stack gap={4}>
+          <FormField label={copy.adminNote} error={errors.note}>
+            <FormTextarea
+              id={noteId}
+              rows={3}
+              maxLength={STORE_ADMIN_NOTE_MAX_LENGTH}
+              disabled={disabled}
+              value={draft.adminNote}
+              aria-describedby={adminNoteCountId}
+              onChange={(event) => onChange({ adminNote: event.currentTarget.value })}
+            />
+          </FormField>
+          <NoteCount
+            id={adminNoteCountId}
+            note={draft.adminNote}
+            max={STORE_ADMIN_NOTE_MAX_LENGTH}
+          />
+        </Stack>
       </Stack>
     </Paper>
+  );
+}
+
+/** How much of a note's limit is used, as the server counts it. */
+function NoteCount({ id, note, max }: { id: string; note: string; max: number }) {
+  return (
+    <Text id={id} size="xs" c="dimmed" ta="end">
+      {storeOrderNoteLength(note.trim())}/{max}
+    </Text>
   );
 }

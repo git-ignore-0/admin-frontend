@@ -17,6 +17,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -52,7 +53,13 @@ export function AdminSupplyRequestList() {
   const client = useQueryClient();
   const current = useIsAdminQueryScopeCurrent();
   const access = useFarmAccess();
-  const [filters, setFilters] = useState({ farm: farm_id, status });
+  const {
+    draft: filters,
+    setDraft: setFilters,
+    reset,
+    changed,
+  } = useListFilterDraft({ farm: farm_id, status });
+  const filterCount = Number(Boolean(status)) + Number(Boolean(farm_id)) + Number(Boolean(search));
   const [filterOpen, setFilterOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const opener = useRef<HTMLAnchorElement | null>(null);
@@ -78,7 +85,7 @@ export function AdminSupplyRequestList() {
       setFilters({ farm: undefined, status: undefined });
       setFilterOpen(false);
     }
-  }, [access.error]);
+  }, [access.error, setFilters]);
   useEffect(() => {
     if (!query.isFetching && page > lastPage && current()) {
       router.replace(supplyRequestHref({ page: lastPage, search, status, farm_id }), {
@@ -225,25 +232,25 @@ export function AdminSupplyRequestList() {
           busy={Boolean(access.error)}
           filterPopover={{
             label: t.users.filter,
-            activeCount:
-              Number(Boolean(status)) + Number(Boolean(farm_id)) + Number(Boolean(search)),
+            activeCount: filterCount,
             onOpen: () => {
-              setFilters({ farm: farm_id, status });
+              reset();
               setFilterOpen(true);
             },
             onDismiss: () => {
-              setFilters({ farm: farm_id, status });
+              reset();
               setFilterOpen(false);
             },
             clearLabel: t.common.clearFilters,
-            clearDisabled: !filters.status && !filters.farm && !status && !farm_id && !search,
+            clearDisabled: !changed && !filterCount,
             onClear: () => {
               setFilters({ farm: undefined, status: undefined });
-              update({ farm_id: undefined, status: undefined, search: "", page: 1 });
+              if (filterCount)
+                update({ farm_id: undefined, status: undefined, search: "", page: 1 });
             },
             apply: {
               label: t.users.applyFilters,
-              disabled: filters.status === status && filters.farm === farm_id,
+              disabled: !changed,
               onApply: () => {
                 setFilterOpen(false);
                 update({ status: filters.status, farm_id: filters.farm, page: 1 });
@@ -400,7 +407,6 @@ function SupplyRequestFarmFilter({
       filter={({ options }) => options}
       searchable
       clearable
-      maxDropdownHeight={240}
       nothingFoundMessage={results.isFetching ? copy.loading : copy.noFarms}
       error={results.error ? requestErrorMessage(results.error, t) : undefined}
     />

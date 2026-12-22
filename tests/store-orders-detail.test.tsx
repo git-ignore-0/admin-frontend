@@ -221,7 +221,7 @@ describe("Store order detail", () => {
     opener.focus();
     fireEvent.click(opener);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
+    expect(within(dialog).getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
     expect(print).toHaveBeenCalledOnce();
     const closeButton = within(dialog).getByRole("button", { name: "Close" });

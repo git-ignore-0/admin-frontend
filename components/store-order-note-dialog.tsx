@@ -14,7 +14,11 @@ import {
 import { useToast } from "@/components/toast-provider";
 import { useStoreOrderMutation } from "@/lib/use-store-order-mutation";
 import { requestErrorMessage } from "@/lib/client-error";
-import { actionTextError, trimActionText, STORE_NOTE_MAX_LENGTH } from "@/lib/store-order-action";
+import {
+  actionTextError,
+  trimActionText,
+  STORE_ADMIN_NOTE_MAX_LENGTH,
+} from "@/lib/store-order-action";
 import { formatStoreMoney } from "@/lib/store-orders";
 import { storeOrderConflictMessage, storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
@@ -89,7 +93,7 @@ export function StoreOrderNoteDialog({
     if (intent?.phase === "retired") return c.mutationRetired;
     if (pending) return c.mutationUncertain;
   }
-  const validation = actionTextError(note, STORE_NOTE_MAX_LENGTH, c);
+  const validation = actionTextError(note, STORE_ADMIN_NOTE_MAX_LENGTH, c);
   const value = trimActionText(note);
   const cannotSave = locked || (!replay && (Boolean(validation) || value === original.admin_note));
 

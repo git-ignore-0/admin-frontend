@@ -44,7 +44,8 @@ export function PhoneInput({
   disabled?: boolean;
   name?: string;
   autoComplete?: string;
-  error?: string;
+  /** A boolean only colours the field; the words are told elsewhere. */
+  error?: string | boolean;
   onEnter?: () => void;
   ref?: Ref<HTMLInputElement>;
   id?: string;

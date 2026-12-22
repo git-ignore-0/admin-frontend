@@ -617,6 +617,7 @@ describe("admin sidebar navigation", () => {
     expect(routes).toEqual([
       "/dashboard",
       "/store-orders",
+      "/guest-customers",
       "/store-catalog/products",
       "/store-catalog/categories",
       "/farms",

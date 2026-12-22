@@ -1,24 +1,38 @@
 "use client";
 
-import { useState, type SetStateAction } from "react";
+import { useState } from "react";
 
-type FilterValues = Record<string, string | boolean | null | undefined>;
+type FilterValue = string | boolean | null | undefined | readonly string[];
+type FilterValues = Record<string, FilterValue>;
+
+function sameValue(a: FilterValue, b: FilterValue) {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    // The same items in another order are the same filter.
+    return (
+      new Set(a).size === new Set(b).size &&
+      [...a].every((item) => b.includes(item)) &&
+      [...b].every((item) => a.includes(item))
+    );
+  }
+  return a === b;
+}
 
 /** Applied values stay with the list; the popover owns only edits awaiting Apply. */
 export function useListFilterDraft<T extends FilterValues>(applied: T) {
-  const [state, setState] = useState({ applied, draft: applied });
+  const [previous, setPrevious] = useState(applied);
+  const [draft, setDraft] = useState(applied);
+  const keys = Object.keys(applied);
+
   // Back/forward navigation or a status tab can change the applied values while open.
-  if (Object.keys(applied).some((key) => state.applied[key] !== applied[key])) {
-    setState({ applied, draft: applied });
+  if (keys.some((key) => !sameValue(previous[key], applied[key]))) {
+    setPrevious(applied);
+    setDraft(applied);
   }
+
   return {
-    draft: state.draft,
-    setDraft: (update: SetStateAction<T>) =>
-      setState((current) => ({
-        ...current,
-        draft: typeof update === "function" ? update(current.draft) : update,
-      })),
-    reset: () => setState({ applied, draft: applied }),
-    changed: Object.keys(applied).some((key) => state.draft[key] !== applied[key]),
+    draft,
+    setDraft,
+    reset: () => setDraft(applied),
+    changed: keys.some((key) => !sameValue(draft[key], applied[key])),
   };
 }

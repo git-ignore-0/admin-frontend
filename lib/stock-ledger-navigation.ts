@@ -2,12 +2,14 @@ import { adminTodayIso } from "@/lib/admin-date";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { isStockDay, stockBatchRangeForPreset } from "@/lib/farm-stock";
 import {
+  DEFAULT_STOCK_LEDGER_SORT,
   stockHistoryTypes,
   stockLedgerSorts,
   type StockHistoryType,
   type StockLedgerSort,
   type StockPeriod,
 } from "@/lib/stock-ledger-api";
+import { DEFAULT_STOCK_STATUS, readStockStatus, type StockStatus } from "@/lib/stock-status";
 
 type SearchReader = Pick<URLSearchParams, "get">;
 
@@ -22,7 +24,9 @@ const names = {
   sort: "sort",
   page: "page",
   farm: "farm",
+  category: "category_id",
   types: "type",
+  stockStatus: "stock_status",
   historyPage: "history_page",
   tab: "tab",
 } as const;
@@ -131,6 +135,15 @@ export function readStockFarm(search: SearchReader | null) {
   return farm && UUID_PATH_SEGMENT.test(farm) ? farm.toLowerCase() : undefined;
 }
 
+export function readStockCategory(search: SearchReader | null) {
+  const category = search?.get(names.category);
+  return category && UUID_PATH_SEGMENT.test(category) ? category.toLowerCase() : undefined;
+}
+
+export function readStockStatusParam(search: SearchReader | null): StockStatus {
+  return readStockStatus(search?.get(names.stockStatus));
+}
+
 export function readStockLedgerView(
   search: SearchReader | null,
   today = adminTodayIso(),
@@ -141,7 +154,11 @@ export function readStockLedgerView(
     search: Array.from(search?.get(names.search)?.trim() ?? "")
       .slice(0, 200)
       .join(""),
-    sort: stockLedgerSorts.includes(sort as StockLedgerSort) ? (sort as StockLedgerSort) : "waste",
+    // Old bookmarks used bare column names; any value no longer offered falls back.
+    sort:
+      sort === "name"
+        ? "name_asc"
+        : (stockLedgerSorts.find((value) => value === sort) ?? DEFAULT_STOCK_LEDGER_SORT),
     page: readPage(search?.get(names.page)),
   };
 }
@@ -169,7 +186,9 @@ export type StockParams = {
   sort?: StockLedgerSort;
   page?: number;
   farmId?: string | null;
+  categoryId?: string | null;
   types?: readonly StockHistoryType[] | null;
+  stockStatus?: StockStatus;
   historyPage?: number;
   tab?: StockTab | StockProductTab;
 };
@@ -186,10 +205,14 @@ export function withStockParams(href: string, values: StockParams) {
     set(names.end, values.period?.end);
   }
   if (values.search !== undefined) set(names.search, values.search.trim());
-  if (values.sort !== undefined) set(names.sort, values.sort === "waste" ? "" : values.sort);
+  if (values.sort !== undefined)
+    set(names.sort, values.sort === DEFAULT_STOCK_LEDGER_SORT ? "" : values.sort);
   if (values.page !== undefined) set(names.page, values.page > 1 ? String(values.page) : "");
   if (values.farmId !== undefined) set(names.farm, values.farmId ?? "");
+  if (values.categoryId !== undefined) set(names.category, values.categoryId ?? "");
   if (values.types !== undefined) set(names.types, values.types?.join(",") ?? "");
+  if (values.stockStatus !== undefined)
+    set(names.stockStatus, values.stockStatus === DEFAULT_STOCK_STATUS ? "" : values.stockStatus);
   if (values.historyPage !== undefined)
     set(names.historyPage, values.historyPage > 1 ? String(values.historyPage) : "");
   return `${url.pathname}${url.search}`;

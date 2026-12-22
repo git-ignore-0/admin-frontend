@@ -49,7 +49,7 @@ export function createStoreOrderApiMock() {
   const api = vi.fn<(...args: Parameters<typeof clientApi>) => Promise<unknown>>();
   const apiEnvelope = async (...args: Parameters<typeof clientApi>) => {
     const [path, init] = args;
-    const match = /^admin\/store-orders\/([^/]+)\/([^/]+)$/.exec(path);
+    const match = /^admin\/store-orders\/([^/]+)\/(return\/[^/]+|[^/]+)$/.exec(path);
     if (!match || init?.method !== "POST") throw new Error(`Unexpected request: ${path}`);
     const [, order_id, action] = match;
     const { idempotency_key } = JSON.parse(String(init.body));
@@ -58,7 +58,12 @@ export function createStoreOrderApiMock() {
       meta: {
         action_receipt: {
           order_id,
-          action: action === "delivery-date" ? "change_delivery_date" : action.replaceAll("-", "_"),
+          action:
+            action === "delivery-date"
+              ? "change_delivery_date"
+              : action.startsWith("return/")
+                ? `${action.slice("return/".length)}_return`
+                : action.replaceAll("-", "_"),
           idempotency_key,
         },
       },

@@ -11,6 +11,8 @@ import { MAX_ORDER_LINES, PROVINCE_CODE, UUID_PATH_SEGMENT } from "@/lib/backend
 import { api, apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import { requireCreationReceipt } from "@/lib/creation-receipt";
+import { isStoreOrderCoupon } from "@/lib/store-orders";
+import type { StoreOrderCoupon } from "@/lib/types";
 import { parseNonNegativeBigInteger } from "@/lib/numeric-input";
 import { normalizeVietnamPhone } from "@/lib/phone-number";
 
@@ -67,6 +69,10 @@ export type StoreOrderQuoteInput = {
   /** Waiting orders only; a delivered order uses the day of `delivered_at`. */
   delivery_date?: string;
   admin_note?: string;
+  /** What the buyer asked for; Core keeps it unchanged and the buyer can read it. */
+  customer_note?: string;
+  /** Waiting orders of a system user only; Core checks it as it does at the website checkout. */
+  coupon_code?: string;
   shipping_fee_vnd?: StoreOrderMoneyInput;
   locale?: AdminLocale;
   include_line_snapshot: true;
@@ -76,6 +82,8 @@ export type StoreOrderQuoteInput = {
 export type StoreOrderCreateInput = StoreOrderQuoteInput & {
   confirmation: string;
   idempotency_key: string;
+  /** Guest orders only; Core saves the guest in the same transaction. */
+  save_guest_contact?: true;
 };
 
 type StoreOrderQuoteFarm = {
@@ -111,6 +119,8 @@ export type StoreOrderQuote = {
   shipping_address_version: string | null;
   shipping_discount_reason: null;
   subtotal_vnd: string | null;
+  coupon: StoreOrderCoupon | null;
+  discount_amount_vnd: string;
   shipping_fee_vnd: string | null;
   suggested_shipping_fee_vnd: string | null;
   total_vnd: string | null;
@@ -318,8 +328,15 @@ function requireQuoteLine(
   };
 }
 
+/** A quote carries the terms of the requested code, or none when no code was sent. */
+function matchesRequestedCoupon(coupon: unknown, code: string | undefined) {
+  return code === undefined
+    ? coupon === null
+    : isStoreOrderCoupon(coupon) && coupon.code.toUpperCase() === code.toUpperCase();
+}
+
 function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrderQuote {
-  if (!isApiObject(value) || Object.keys(value).length !== 13) throw invalidApiResponse();
+  if (!isApiObject(value) || Object.keys(value).length !== 15) throw invalidApiResponse();
   const {
     delivery_date,
     shipping_address,
@@ -344,6 +361,7 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
     (shipping_address_version !== null && !isHexDigest(shipping_address_version)) ||
     (shipping_address_version !== null) !== hasBuyerAccount ||
     shipping_discount_reason !== null ||
+    !matchesRequestedCoupon(value.coupon, requested.coupon_code) ||
     !isHexDigest(confirmation) ||
     !Array.isArray(value.lines) ||
     value.lines.length !== requested.lines.length ||
@@ -356,6 +374,7 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
   const shipping_fee_vnd = requireOptionalQuoteAmount(value.shipping_fee_vnd);
   const suggested_shipping_fee_vnd = requireOptionalQuoteAmount(value.suggested_shipping_fee_vnd);
   const total_vnd = requireOptionalQuoteAmount(value.total_vnd);
+  const discount_amount_vnd = requireQuoteAmount(value.discount_amount_vnd);
   const fee = requested.shipping_fee_vnd;
   if (
     fee === undefined
@@ -377,7 +396,11 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
     (subtotal === null) !== (subtotal_vnd === null) ||
     (subtotal !== null && BigInt(subtotal_vnd!) !== subtotal) ||
     (subtotal_vnd === null || shipping_fee_vnd === null) !== (total_vnd === null) ||
-    (total_vnd !== null && BigInt(total_vnd) !== BigInt(subtotal_vnd!) + BigInt(shipping_fee_vnd!))
+    (value.coupon === null && BigInt(discount_amount_vnd) !== 0n) ||
+    (subtotal_vnd !== null && BigInt(discount_amount_vnd) > BigInt(subtotal_vnd)) ||
+    (total_vnd !== null &&
+      BigInt(total_vnd) !==
+        BigInt(subtotal_vnd!) - BigInt(discount_amount_vnd) + BigInt(shipping_fee_vnd!))
   ) {
     throw invalidApiResponse();
   }
@@ -390,6 +413,8 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
     shipping_address_version,
     shipping_discount_reason: null,
     subtotal_vnd,
+    coupon: value.coupon as StoreOrderCoupon | null,
+    discount_amount_vnd,
     shipping_fee_vnd,
     suggested_shipping_fee_vnd,
     total_vnd,

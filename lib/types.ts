@@ -840,7 +840,8 @@ export type StoreOrderStatus =
   | "shipping"
   | "delivered"
   | "completed"
-  | "cancelled";
+  | "cancelled"
+  | "returned";
 
 /** Where an order came from; set when it is created and never changed. */
 export type StoreOrderSource = "customer" | "admin" | "csa_round";
@@ -853,6 +854,8 @@ export type SortDirection = "asc" | "desc";
 export type ListSort<C extends string = string> = `${C}_${SortDirection}`;
 // The orders Core accepts per list. The BFF and each list's URL reader share these.
 export const storeOrderSorts = [
+  "recipient_asc",
+  "recipient_desc",
   "created_desc",
   "created_asc",
   "delivery_date_desc",
@@ -972,7 +975,39 @@ export type StoreOrderCoupon = Pick<
   "code" | "discount_type" | "discount_value" | "maximum_discount_amount"
 >;
 
+export type StoreReturnDisposition = "restock" | "discard";
+
+export type StoreReturnAllocationChoice = {
+  allocation_id: string;
+  disposition: StoreReturnDisposition;
+};
+
+/** The buyer's (or the Admin's, for a guest) one request to return an order. */
+export type StoreReturnRequest = {
+  status: "pending" | "approved" | "rejected";
+  reason: string;
+  rejection_reason: string | null;
+  created_at: string;
+  decided_at: string | null;
+  refund_vnd: string;
+  images: Array<{ url: string }>;
+};
+
+/** What approving would do; Core sends it only while approval is possible. */
+export type StoreReturnPreview = {
+  refund_vnd: string;
+  quota_units: string;
+  referral_points: number;
+  allocations: Array<{
+    allocation_id: string;
+    can_restock: boolean;
+    blocked_reason: "expired" | "cancelled" | null;
+  }>;
+};
+
 export type StoreOrder = {
+  return_request?: StoreReturnRequest | null;
+  return_preview?: StoreReturnPreview | null;
   buyer_user_id?: string | null;
   /** Present on Admin-created orders only. */
   creation?: { actor_id: string | null };
@@ -987,6 +1022,8 @@ export type StoreOrder = {
   /** Where to pay while money is due; Core omits it once paid or without an account. */
   payment_qr?: StoreOrderPaymentQr | null;
   admin_note?: string;
+  /** The buyer's own note. Absent from lists and from Core before the field existed. */
+  customer_note?: string;
   csa?: {
     round: import("@/lib/csa-rounds").CSARound;
     selection: import("@/lib/csa-rounds").CSASelection;
@@ -1065,7 +1102,9 @@ export type StoreOrderAction =
   | "record_payment"
   | "cancel"
   | "edit_note"
-  | "change_delivery_date";
+  | "change_delivery_date"
+  | "approve_return"
+  | "reject_return";
 
 export type MediaAsset = {
   id: string;

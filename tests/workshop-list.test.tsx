@@ -143,6 +143,13 @@ describe("workshop list", () => {
     renderList();
     expect(await screen.findByText("Workshop 21")).toBeVisible();
     expect(screen.queryByText("Workshop 1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    selectOption(screen.getByRole("combobox", { name: "Trạng thái" }), "completed");
+    fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+    expect(window.location.search).toBe("?page=2");
+    expect(screen.getByText("Workshop 21")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Áp dụng" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Trước" }));
     expect(await screen.findByText("Workshop 1")).toBeVisible();
     expect(window.location.search).toBe("");
@@ -164,6 +171,21 @@ describe("workshop list", () => {
     expect(await screen.findByText("Chưa có workshop nào.")).toBeVisible();
     expect(screen.getAllByRole("link", { name: "Tạo workshop" })).toHaveLength(1);
     expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it("restores the applied status on history navigation while filters are open", async () => {
+    vi.mocked(api).mockResolvedValue([ongoingWorkshop]);
+    renderList();
+    await screen.findByText("Workshop đang diễn ra");
+    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    const field = screen.getByRole("combobox", { name: "Trạng thái" });
+    selectOption(field, "completed");
+    act(() => {
+      window.history.replaceState(null, "", "/workshops?status=ongoing");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(field).toHaveValue("Đang diễn ra");
+    expect(screen.getByRole("button", { name: "Áp dụng" })).toBeDisabled();
   });
 
   it("discards a dismissed filter draft and aborts its read on unmount", async () => {

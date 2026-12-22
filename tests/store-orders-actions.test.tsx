@@ -175,12 +175,81 @@ describe("Store order actions", () => {
     expect(body(1).lines).toEqual([{ line_id: item.lines[0].id, quantity: 2, farm_id: farmA }]);
   });
 
-  it.each(["0", "4", ""])("blocks preparing a line with the quantity %j", async (raw) => {
+  it("lets the Admin prepare more than ordered while the Farm holds it", async () => {
+    const base = preparing();
+    const item = {
+      ...base,
+      source_inventory: {
+        ...base.source_inventory,
+        lines: base.source_inventory.lines.map((line) => ({
+          ...line,
+          farms: line.farms.map((farm) => ({ ...farm, available_quantity: 5 })),
+        })),
+      },
+    };
+    view(item);
+    const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
+    fireEvent.change(quantity, { target: { value: "5" } });
+    expect(quantity).not.toHaveAccessibleDescription();
+    vi.mocked(api).mockResolvedValueOnce({
+      ...item,
+      status: "pending_delivery",
+      prepared_at: "2026-10-31T10:00:00Z",
+    });
+    const dialog = await open("Chuẩn bị hàng");
+    expect(within(dialog).getByText("Rau muống · Đặt 3 → thực tế 5")).toBeVisible();
+    expect(within(dialog).getByText(/105\.000.*→.*165\.000/)).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Chuẩn bị hàng" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(body(1).lines).toEqual([{ line_id: item.lines[0].id, quantity: 5, farm_id: farmA }]);
+    expect(within(dialog).queryByText(/trừ điểm trước nếu khách còn điểm/)).toBeNull();
+  });
+
+  it("notes that a raised points line spends points first", async () => {
+    const row = storeOrderFixture({ status: "preparing" });
+    const pointsLine = {
+      ...row.lines[0],
+      quota_group_id: "77777777-7777-4777-8777-777777777777",
+      quota_cost: 1,
+      quota_quantity: 3,
+      quota_units: 3,
+      cash_quantity: 0,
+      cash_subtotal_vnd: "0",
+      ordered_quota_quantity: 3,
+      ordered_cash_quantity: 0,
+      ordered_cash_subtotal_vnd: "0",
+    };
+    const base = preparing({
+      lines: [pointsLine],
+      subtotal_vnd: "0",
+      ordered_subtotal_vnd: "0",
+      total_vnd: "15000",
+      ordered_total_vnd: "15000",
+    });
+    const item = {
+      ...base,
+      source_inventory: {
+        ...base.source_inventory,
+        lines: base.source_inventory.lines.map((line) => ({
+          ...line,
+          farms: line.farms.map((farm) => ({ ...farm, available_quantity: 5 })),
+        })),
+      },
+    };
+    view(item);
+    const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
+    fireEvent.change(quantity, { target: { value: "4" } });
+    const dialog = await open("Chuẩn bị hàng");
+    expect(within(dialog).getByText(/trừ điểm trước nếu khách còn điểm/)).toBeVisible();
+    expect(within(dialog).getByText(/15\.000.*→.*45\.000/)).toBeVisible();
+  });
+
+  it.each(["0", "1000", ""])("blocks preparing a line with the quantity %j", async (raw) => {
     view(preparing());
     const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
     fireEvent.change(quantity, { target: { value: raw } });
     expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
-    expect(quantity).toHaveAccessibleDescription("Nhập số nguyên từ 1 đến 3.");
+    expect(quantity).toHaveAccessibleDescription("Nhập số nguyên từ 1 đến 999.");
     expect(api).toHaveBeenCalledTimes(1);
   });
 

@@ -108,7 +108,7 @@ type FieldControl = FieldAria &
   };
 type FieldContextValue = {
   id: string;
-  error?: string;
+  error?: string | boolean;
   hint?: string;
   feedbackInWrapper: boolean;
 };
@@ -286,7 +286,8 @@ type FormFieldProps = {
   id?: string;
   label: string;
   children: ReactNode;
-  error?: string;
+  /** A boolean only colours the field; the words are told elsewhere. */
+  error?: string | boolean;
   hint?: string;
   className?: string;
 };
@@ -416,6 +417,7 @@ const statusColors: Record<StatusDomain, Record<string, LegacyStatusColor>> = {
     delivered: "yellow",
     completed: "green",
     cancelled: "gray",
+    returned: "gray",
   },
   "csa-round": {
     draft: "gray",

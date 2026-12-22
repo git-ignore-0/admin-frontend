@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   blankStoreOrderDraft,
+  changeStoreOrderBuyer,
   changeStoreOrderStatus,
   defaultStoreOrderPlacedAt,
   storeOrderDeliveryMinimum,
+  storeOrderTakesCoupon,
   validateStoreOrderDraft,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
@@ -63,6 +65,7 @@ describe("default order date", () => {
       placedAt: { date: "01/01/2027", time: "00:00" },
       deliveredAt: { date: "01/01/2027", time: "00:00" },
       adminNote: "",
+      customerNote: "",
     });
   });
 });
@@ -236,12 +239,85 @@ describe("order and delivered times", () => {
     }
   });
 
+  it("sends the trimmed order note only when it has text", () => {
+    const note = (customerNote: string) =>
+      validateStoreOrderDraft(draft({ customerNote }), "vi", now).input;
+    expect(note(" Giao sau 17h.\nChia 2 túi. ")).toMatchObject({
+      customer_note: "Giao sau 17h.\nChia 2 túi.",
+    });
+    expect(note(" \n ")).not.toHaveProperty("customer_note");
+    expect(note("")).not.toHaveProperty("customer_note");
+  });
+
+  it("limits the order note to 120 characters, counting an emoji once", () => {
+    const check = (customerNote: string) =>
+      validateStoreOrderDraft(draft({ customerNote }), "vi", now);
+    expect(check("😀".repeat(120)).input).not.toBeNull();
+    expect(check("😀".repeat(121)).errors.customerNote).toBe(true);
+    expect(check("😀".repeat(121)).input).toBeNull();
+  });
+
+  it("keeps the order note when the starting status changes", () => {
+    const typed = draft({ customerNote: "Giao sau 17h" });
+    expect(changeStoreOrderStatus(typed, "delivered").customerNote).toBe("Giao sau 17h");
+  });
+
+  it("drops the order note and points when another buyer is chosen, and keeps the internal note", () => {
+    const typed = draft({
+      customerNote: "Giao sau 17h",
+      adminNote: "Đã gọi",
+      userId,
+      buyerType: "user",
+      lines: [{ ...line, useQuota: true }],
+    });
+    const other = changeStoreOrderBuyer(typed, { userId: null });
+    expect(other).toMatchObject({ customerNote: "", adminNote: "Đã gọi", userId: null });
+    expect(other.lines[0].useQuota).toBeUndefined();
+    expect(changeStoreOrderBuyer(typed, { buyerType: "guest" }).customerNote).toBe("");
+  });
+
+  describe("discount code", () => {
+    const member = { buyerType: "user", userId, couponCode: " sale10 " } as const;
+    const code = (overrides: Partial<StoreOrderDraft>) =>
+      validateStoreOrderDraft(draft({ ...member, ...overrides }), "vi", now).input;
+
+    it("is sent trimmed for a waiting order of a system user", () => {
+      expect(code({})).toMatchObject({ coupon_code: "sale10" });
+      expect(code({ couponCode: "  " })).not.toHaveProperty("coupon_code");
+    });
+
+    it("is never sent for a guest or a delivered order", () => {
+      expect(code({ buyerType: "guest", userId: null })).not.toHaveProperty("coupon_code");
+      expect(code({ status: "delivered", lines: [{ ...line, farmId: "" }] })).not.toHaveProperty(
+        "coupon_code",
+      );
+    });
+
+    it("goes when the order is delivered or has another buyer", () => {
+      const typed = draft({ ...member, couponCode: "SALE10" });
+      expect(changeStoreOrderStatus(typed, "delivered").couponCode).toBe("");
+      expect(changeStoreOrderBuyer(typed, { userId: null }).couponCode).toBe("");
+      expect(changeStoreOrderBuyer(typed, { buyerType: "guest" }).couponCode).toBe("");
+    });
+
+    it("takes a code for waiting orders of a system user only", () => {
+      expect(storeOrderTakesCoupon({ ...member, status: "preparing" })).toBe(true);
+      expect(storeOrderTakesCoupon({ ...member, status: "delivered" })).toBe(false);
+      expect(storeOrderTakesCoupon({ status: "preparing", buyerType: "user", userId: null })).toBe(
+        false,
+      );
+      expect(storeOrderTakesCoupon({ status: "preparing", buyerType: "guest", userId })).toBe(
+        false,
+      );
+    });
+  });
+
   it("limits the internal note", () => {
     expect(
-      validateStoreOrderDraft(draft({ adminNote: "a".repeat(2001) }), "vi", now).errors.adminNote,
+      validateStoreOrderDraft(draft({ adminNote: "a".repeat(501) }), "vi", now).errors.adminNote,
     ).toBe(true);
     expect(
-      validateStoreOrderDraft(draft({ adminNote: "a".repeat(2000) }), "vi", now).input,
+      validateStoreOrderDraft(draft({ adminNote: "a".repeat(500) }), "vi", now).input,
     ).not.toBeNull();
   });
 });
@@ -321,4 +397,9 @@ describe("buyer, prices and totals", () => {
     }
     expect(validateStoreOrderDraft(valid, "vi", now).total).toBe(75000n);
   });
+});
+
+it("forgets the save-to-list tick when the buyer changes", () => {
+  const draft = { ...blankStoreOrderDraft(), saveGuestContact: true };
+  expect(changeStoreOrderBuyer(draft, { buyerType: "user" }).saveGuestContact).toBe(false);
 });

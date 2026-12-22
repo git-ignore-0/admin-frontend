@@ -10,7 +10,8 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
-import { ListResultSummary, ListToolbar } from "@/components/list-toolbar";
+import { ListResultSummary, ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -26,8 +27,8 @@ export function CSATermsList() {
   const copy = t.csaTerms;
   const [draftSearch, setDraftSearch] = useState("");
   const [search, setSearch] = useState("");
-  const [draftStatus, setDraftStatus] = useState<CSATermsStatus | "">("");
   const [status, setStatus] = useState<CSATermsStatus | "">("");
+  const filter = useStatusFilter(status, setStatus);
   const list = useQuery({
     queryKey: ["csa-terms", "list"],
     queryFn: async ({ signal }) =>
@@ -140,29 +141,15 @@ export function CSATermsList() {
           },
         }}
         filterPopover={{
-          label: t.users.filter,
-          activeCount: Number(Boolean(status)),
-          onOpen: () => setDraftStatus(status),
-          onDismiss: () => setDraftStatus(status),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !status && !draftStatus,
-          onClear: () => {
-            setStatus("");
-            setDraftStatus("");
-          },
-          apply: {
-            label: t.users.applyFilters,
-            disabled: draftStatus === status,
-            onApply: () => setStatus(draftStatus),
-          },
+          ...filter.popover,
           children: (
             <Select
               label={copy.status}
               placeholder={copy.allStatuses}
-              value={draftStatus || null}
-              onChange={(value) => setDraftStatus(statuses.find((entry) => entry === value) ?? "")}
+              value={filter.value || null}
+              onChange={(value) => filter.setValue(statuses.find((entry) => entry === value) ?? "")}
               data={statuses.map((value) => ({ value, label: copy.statuses[value] }))}
-              comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+              {...listFilterSelectProps}
               clearable
             />
           ),

@@ -3,7 +3,7 @@ import { Box, Button, Divider, Stack, Table } from "@mantine/core";
 
 import { IconPlus } from "@tabler/icons-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { adminListHref, readAdminListPage } from "@/lib/admin-list-navigation";
@@ -12,6 +12,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { openRecordFromRow } from "@/components/record-row-navigation";
 import { FormSelect, Status } from "@/components/nfv-controls";
@@ -25,7 +26,6 @@ import {
   couponScopeSummary,
   requireAdminCoupon,
   type AdminCoupon,
-  type CouponApplicationScope,
   type CouponDiscountType,
   type CouponStatus,
 } from "@/lib/csa-coupons";
@@ -46,14 +46,11 @@ export function CSACouponList() {
   const applicationScope =
     applicationScopes.find((value) => value === params.get("application_scope")) ?? "";
   const page = readAdminListPage(params);
-  const [draft, setDraft] = useState<{
-    status: CouponStatus | "";
-    discountType: CouponDiscountType | "";
-    applicationScope: CouponApplicationScope | "";
-  }>({ status, discountType, applicationScope });
-  function resetDraft() {
-    setDraft({ status, discountType, applicationScope });
-  }
+  const { draft, setDraft, reset, changed } = useListFilterDraft({
+    status,
+    discountType,
+    applicationScope,
+  });
   function navigate(patch: Record<string, string>) {
     router.push(adminListHref("/csa-coupons", params, patch), { scroll: false });
   }
@@ -92,7 +89,7 @@ export function CSACouponList() {
     Number(Boolean(status)) + Number(Boolean(discountType)) + Number(Boolean(applicationScope));
   function clearFilters() {
     setDraft({ status: "", discountType: "", applicationScope: "" });
-    navigate({ status: "", discount_type: "", application_scope: "", page: "" });
+    if (filterCount) navigate({ status: "", discount_type: "", application_scope: "", page: "" });
   }
 
   const table = (
@@ -190,18 +187,14 @@ export function CSACouponList() {
         filterPopover={{
           label: t.users.filter,
           activeCount: filterCount,
-          onOpen: resetDraft,
-          onDismiss: resetDraft,
-          clearDisabled:
-            !filterCount && !draft.status && !draft.discountType && !draft.applicationScope,
+          onOpen: reset,
+          onDismiss: reset,
+          clearDisabled: !filterCount && !changed,
           clearLabel: t.common.clearFilters,
           onClear: clearFilters,
           apply: {
             label: t.users.applyFilters,
-            disabled:
-              draft.status === status &&
-              draft.discountType === discountType &&
-              draft.applicationScope === applicationScope,
+            disabled: !changed,
             onApply: () =>
               navigate({
                 status: draft.status,

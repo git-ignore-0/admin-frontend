@@ -3,9 +3,9 @@
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 
 import {
+  commerceOrderLimit,
   formatCommercePrice,
   formatCommerceQuantity,
-  formatWeightKg,
   weightDraftText,
 } from "@/lib/commerce-quantity";
 import { Box, CheckIcon, Divider, Group, Skeleton, Stack, Text, Title } from "@mantine/core";
@@ -172,7 +172,6 @@ function PrepareQuantity({
   const { locale } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const weighted = line.sale_mode === "weight";
-  const max = formatCommerceQuantity(line.quantity, line.sale_mode, locale);
   return (
     <AdminQuantityInput
       label={`${c.prepareQuantity.replace("{product}", line.name)}${weighted ? " (kg)" : ""}`}
@@ -182,11 +181,8 @@ function PrepareQuantity({
       error={
         error
           ? weighted
-            ? commerceWeightCopy(locale).prepareRange.replace(
-                "{max}",
-                formatWeightKg(line.quantity, locale, false),
-              )
-            : c.prepareQuantityRange.replace("{max}", max)
+            ? commerceWeightCopy(locale).prepareRange
+            : c.prepareQuantityRange.replace("{max}", String(commerceOrderLimit()))
           : undefined
       }
       value={weighted ? weightDraftText(entry.quantity, entry.locale, locale) : entry.quantity}

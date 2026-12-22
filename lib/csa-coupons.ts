@@ -68,6 +68,9 @@ export function requireAdminCoupon(row: AdminCoupon, id?: string) {
   return row;
 }
 
+/** Core refuses a longer code. */
+export const COUPON_CODE_MAX_LENGTH = 64;
+
 export function couponOffer(
   coupon: Pick<AdminCoupon, "discount_type" | "discount_value">,
   locale: AdminLocale,

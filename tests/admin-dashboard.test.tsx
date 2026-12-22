@@ -107,7 +107,7 @@ it("loads a single bound snapshot and links each workflow", async () => {
       "/csa-rounds/" + snapshot().csa.rounds[0].id,
       "/farm-supply-requests?status=pending",
       "/stock/products/" + snapshot().stock.out_of_stock_products[0].product_id,
-      "/stock",
+      "/stock?stock_status=all",
     ].sort(),
   );
 });
@@ -417,13 +417,24 @@ it.each([
   }
 });
 
+it("shows a week where refunds exceed receipts as a negative net", async () => {
+  const d = zeroWeek();
+  d.receipts.days[0].store_vnd = "100";
+  d.receipts.days[6].store_refund_vnd = "250";
+  fetcher.mockResolvedValueOnce(ok(d));
+  open();
+  expect(await screen.findByText("Received ₫100 · Refunded ₫250 · Net −₫150")).toBeVisible();
+  expect(screen.getByText("Refunded: ₫250")).toBeVisible();
+});
+
 function zeroWeek() {
   const d = snapshot();
   d.receipts.today_total_vnd = "0";
-  for (const day of d.receipts.days) Object.assign(day, { store_vnd: "0", csa_vnd: "0" });
+  for (const day of d.receipts.days)
+    Object.assign(day, { store_vnd: "0", csa_vnd: "0", store_refund_vnd: "0" });
   return d;
 }
-it.each(["store_vnd", "csa_vnd"] as const)(
+it.each(["store_vnd", "csa_vnd", "store_refund_vnd"] as const)(
   "shows a previous %s receipt between zero weeks",
   async (series) => {
     const d = zeroWeek();
@@ -434,9 +445,9 @@ it.each(["store_vnd", "csa_vnd"] as const)(
       .mockResolvedValueOnce(ok(zeroWeek()));
     open();
     for (let i = 0; i < 2; i++) {
-      await screen.findByText("No receipts in the last 7 days.");
+      await screen.findByText("No receipts or refunds in the last 7 days.");
       expect(screen.getAllByText("₫0")).toHaveLength(2);
-      expect(screen.getByText("Receipts before refunds.")).toBeVisible();
+      expect(screen.getByText("Shipping fees excluded. Net = received − refunded.")).toBeVisible();
       expect(screen.queryByRole("button", { name: /Store.*CSA/ })).toBeNull();
       if (i === 0) {
         refreshDashboard();
@@ -455,7 +466,7 @@ it("recovers from unavailable receipts to zero then to a populated chart", async
   open();
   await screen.findByText("—");
   refreshDashboard();
-  await screen.findByText("No receipts in the last 7 days.");
+  await screen.findByText("No receipts or refunds in the last 7 days.");
   refreshDashboard();
   await screen.findByText(/9,007,199,254,740,993/);
   expect(screen.getAllByRole("button", { name: /Store.*CSA/ })).toHaveLength(7);
@@ -603,7 +614,7 @@ it.each([
     open();
     const day = await screen.findByRole("button", { name: /01\/01\/2026.*Store/ });
     const bars = day.firstElementChild!.children;
-    expect(bars).toHaveLength(2);
+    expect(bars).toHaveLength(3);
     for (const [i, expected] of [storePercent, csaPercent].entries()) {
       const style = getComputedStyle(bars[i]);
       expect(style.height).toMatch(/%$/);
@@ -717,7 +728,7 @@ it.each([true, false])(
   },
 );
 it.each(["en", "vi"])(
-  "shows %s limits only at capacity and explains gross receipts",
+  "shows %s limits only at capacity and shows today's refunds",
   async (locale) => {
     const full = snapshot();
     full.csa.rounds = Array.from({ length: 3 }, (_, i) => ({
@@ -736,7 +747,7 @@ it.each(["en", "vi"])(
     const stock = locale === "vi" ? "Hiển thị tối đa 5 sản phẩm." : "Showing up to 5 products.";
     expect(await screen.findByText(rounds)).toBeVisible();
     expect(screen.getByText(stock)).toBeVisible();
-    expect(screen.getByText(locale === "vi" ? "Trước hoàn tiền" : "Before refunds")).toBeVisible();
+    expect(screen.getByText(locale === "vi" ? /^Đã hoàn: 0/ : "Refunded: ₫0")).toBeVisible();
     fetcher.mockResolvedValueOnce(ok());
     fireEvent.click(screen.getByRole("button", { name: locale === "vi" ? "Làm mới" : "Refresh" }));
     await waitFor(() => expect(screen.queryByText(rounds)).toBeNull());

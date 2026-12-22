@@ -228,6 +228,16 @@ export function StoreOrderSummary({ order }: { order: StoreOrder }) {
           </Title>
           <StoreRecipientSummary order={order} />
         </Stack>
+        {order.customer_note && (
+          <Paper withBorder p="sm">
+            <Text size="sm" fw={600} mb={4}>
+              {c.customerNote}
+            </Text>
+            <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+              {order.customer_note}
+            </Text>
+          </Paper>
+        )}
         {(order.admin_note || order.allowed_actions.includes("edit_note")) && (
           <Paper withBorder p="sm">
             <Text size="sm" fw={600} mb={4}>

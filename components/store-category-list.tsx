@@ -15,6 +15,7 @@ import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { ListResultSummary } from "@/components/pagination";
 import { listStoreCategories } from "@/lib/commerce-api";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
@@ -31,7 +32,7 @@ export function StoreCategoryList() {
     ? params.get("is_active")!
     : "";
   const [query, setQuery] = useState(search);
-  const [draftActive, setDraftActive] = useState(active);
+  const filter = useStatusFilter(active, (value) => navigate({ is_active: value }));
   useEffect(() => setQuery(search), [search]);
   function navigate(patch: Record<string, string>) {
     router.push(adminListHref("/store-catalog/categories", params, patch), { scroll: false });
@@ -72,7 +73,7 @@ export function StoreCategoryList() {
 
   function clearFilters() {
     setQuery("");
-    setDraftActive("");
+    filter.setValue("");
     navigate({ search: "", is_active: "" });
   }
 
@@ -165,28 +166,14 @@ export function StoreCategoryList() {
           </Button>
         }
         filterPopover={{
-          label: t.users.filter,
-          activeCount: active ? 1 : 0,
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !active && !draftActive,
-          onOpen: () => setDraftActive(active),
-          onDismiss: () => setDraftActive(active),
-          onClear: () => {
-            setDraftActive("");
-            navigate({ is_active: "" });
-          },
-          apply: {
-            label: t.users.applyFilters,
-            disabled: draftActive === active,
-            onApply: () => navigate({ is_active: draftActive }),
-          },
+          ...filter.popover,
           children: (
             <FormSelect
               label={copy.status}
               disabled={loading}
               {...listFilterSelectProps}
-              value={draftActive}
-              onChange={(selection) => setDraftActive(selection ?? "")}
+              value={filter.value}
+              onChange={(selection) => filter.setValue(selection ?? "")}
               data={[
                 { value: "", label: copy.all },
                 { value: "true", label: copy.active },

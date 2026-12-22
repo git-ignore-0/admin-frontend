@@ -5,11 +5,16 @@ import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import { isCommerceSaleMode, type CommerceSaleMode } from "@/lib/commerce-quantity";
-import { stockWriteOffKinds, type PaginationMeta } from "@/lib/types";
+import type { StockStatus } from "@/lib/stock-status";
+import { stockWriteOffKinds, type ListSort, type PaginationMeta } from "@/lib/types";
 
 export const stockHistoryTypes = ["receipt", "sale", "return", ...stockWriteOffKinds] as const;
 export type StockHistoryType = (typeof stockHistoryTypes)[number];
-export const stockLedgerSorts = ["waste", "name"] as const;
+export const DEFAULT_STOCK_LEDGER_SORT = "name_asc";
+export const stockLedgerSorts = [
+  DEFAULT_STOCK_LEDGER_SORT,
+  "name_desc",
+] as const satisfies readonly ListSort[];
 export type StockLedgerSort = (typeof stockLedgerSorts)[number];
 export type StockLedgerGroup = "product" | "farm";
 
@@ -50,7 +55,7 @@ export type StockHistoryEntry = {
   actor: { id: string; name: string } | null;
 };
 
-export const stockHistoryCauses = ["order_deleted"] as const;
+export const stockHistoryCauses = ["order_deleted", "order_returned"] as const;
 export type StockHistoryCause = (typeof stockHistoryCauses)[number];
 
 const stockLedgerNumbers = [
@@ -107,15 +112,14 @@ export type StockLedgerRow = StockLedgerNumbers & {
   unit: StockUnit;
   product?: StockProductLabel;
   farm?: StockFarmLabel;
-  waste_rate: number | null;
   reserved: number;
   sellable: number;
   /** Left in closed batches until the nightly closing writes it off; absent from an older Core. */
   unclosed?: number;
 };
 
-/** Units differ between products, so the product summary counts products. */
-export type StockProductSummary = { high_waste: number };
+/** Units differ between products, so the product summary has nothing to add up. */
+export type StockProductSummary = Record<string, never>;
 /** One total per unit, the product's current unit first. */
 /** A Farm to pick for the product: in the ledger, or supplying it before its first batch. */
 export type StockProductFarm = StockFarmLabel & { supplying: boolean; stock: number };
@@ -128,13 +132,13 @@ export type StockFarmSummary = {
   farms?: StockProductFarm[];
 };
 export type StockLedgerMeta<G extends StockLedgerGroup = StockLedgerGroup> = PaginationMeta & {
-  high_waste_rate: number;
   summary: G extends "product" ? StockProductSummary : StockFarmSummary;
 };
 
 export type StockPeriod = { start: string; end: string };
 export type StockHistoryFilter = {
   farmId?: string;
+  categoryId?: string;
   productId?: string;
   types?: readonly StockHistoryType[];
   period?: StockPeriod;
@@ -143,8 +147,11 @@ export type StockHistoryFilter = {
 export type StockLedgerFilter<G extends StockLedgerGroup = StockLedgerGroup> = StockPeriod & {
   group: G;
   farmId?: string;
+  categoryId?: string;
   productId?: string;
   search: string;
+  /** Product rows only; Core reads a missing value as every status. */
+  stockStatus?: StockStatus;
   sort: StockLedgerSort;
   page: number;
 };
@@ -170,9 +177,6 @@ function day(value: unknown) {
 }
 function text(value: unknown, allowEmpty = false): value is string {
   return typeof value === "string" && (allowEmpty || value.length > 0);
-}
-function rate(value: unknown) {
-  return value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 }
 
 function validProduct(value: unknown, expected?: string): value is StockProductLabel {
@@ -260,6 +264,7 @@ function requireHistoryEntry(entry: StockHistoryEntry, filter: StockHistoryFilte
 
 export function listStockHistory(filter: StockHistoryFilter, signal?: AbortSignal) {
   const params = new URLSearchParams({ page: String(filter.page) });
+  if (filter.categoryId) params.set("category_id", filter.categoryId);
   if (filter.farmId) params.set("farm_id", filter.farmId);
   if (filter.productId) params.set("product_id", filter.productId);
   if (filter.types?.length) params.set("type", filter.types.join(","));
@@ -293,7 +298,6 @@ function requireLedgerRow(row: StockLedgerRow, filter: StockLedgerFilter) {
     !isApiObject(value) ||
     !validNumbers(value) ||
     !validUnit(value.unit) ||
-    !rate(value.waste_rate) ||
     ![value.reserved, value.sellable].every((number) => integer(number)) ||
     !(value.unclosed === undefined || integer(value.unclosed)) ||
     (filter.group === "product"
@@ -307,12 +311,11 @@ function requireLedgerMeta(meta: Record<string, unknown>, filter: StockLedgerFil
   const { summary } = meta;
   if (
     meta.page_size !== LEDGER_PAGE_SIZE ||
-    typeof meta.high_waste_rate !== "number" ||
-    !(meta.high_waste_rate > 0 && meta.high_waste_rate <= 1) ||
     !isApiObject(summary) ||
-    (filter.group === "product"
-      ? !integer(summary.high_waste) || summary.high_waste > (meta.total as number)
-      : !validProduct(summary.product, filter.productId) ||
+    // Only a Farm ledger carries a summary to check; an older Core still adds a count to the
+    // product one.
+    (filter.group === "farm" &&
+      (!validProduct(summary.product, filter.productId) ||
         !Array.isArray(summary.totals) ||
         !summary.totals.every(
           (total: unknown) =>
@@ -338,7 +341,7 @@ function requireLedgerMeta(meta: Record<string, unknown>, filter: StockLedgerFil
             ) &&
             new Set(summary.farms.map((farm: StockFarmLabel) => farm.id)).size ===
               summary.farms.length)
-        ))
+        )))
   )
     throw invalidApiResponse();
 }
@@ -354,9 +357,11 @@ export function listStockLedger<G extends StockLedgerGroup>(
     sort: filter.sort,
     page: String(filter.page),
   });
+  if (filter.categoryId) params.set("category_id", filter.categoryId);
   if (filter.farmId) params.set("farm_id", filter.farmId);
   if (filter.productId) params.set("product_id", filter.productId);
   if (filter.search) params.set("search", filter.search);
+  if (filter.stockStatus) params.set("stock_status", filter.stockStatus);
   return apiEnvelope<StockLedgerRow[], StockLedgerMeta<G>>(`admin/stock-ledger?${params}`, {
     signal,
   }).then((payload) => {

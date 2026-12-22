@@ -6,6 +6,7 @@ import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
   commerceLineSubtotalVnd,
+  commerceOrderLimit,
   commercePriceBasis,
   formatWeightKg,
   isCommerceSaleMode,
@@ -50,6 +51,7 @@ export const storeOrderStatuses: StoreOrderStatus[] = [
   "delivered",
   "completed",
   "cancelled",
+  "returned",
 ];
 
 export function buildStoreOrderQuery(query: StoreOrderQuery) {
@@ -209,6 +211,19 @@ function isVnd(value: unknown): value is string {
   return typeof value === "string" && /^\d+$/u.test(value);
 }
 
+/** The terms an order keeps of its discount code. */
+export function isStoreOrderCoupon(coupon: unknown): coupon is NonNullable<StoreOrder["coupon"]> {
+  return (
+    isApiObject(coupon) &&
+    typeof coupon.code === "string" &&
+    coupon.code !== "" &&
+    (coupon.discount_type === "percent" || coupon.discount_type === "fixed") &&
+    typeof coupon.discount_value === "string" &&
+    /^\d+(\.\d{1,2})?$/u.test(coupon.discount_value) &&
+    (coupon.maximum_discount_amount === null || isVnd(coupon.maximum_discount_amount))
+  );
+}
+
 function hasOrderDiscount(order: StoreOrder) {
   const coupon: unknown = order.coupon;
   return (
@@ -223,14 +238,7 @@ function hasOrderDiscount(order: StoreOrder) {
         (coupon !== null || BigInt(discount) === 0n) &&
         BigInt(total) === BigInt(subtotal) - BigInt(discount) + BigInt(order.shipping_fee_vnd),
     ) &&
-    (coupon === null ||
-      (isApiObject(coupon) &&
-        typeof coupon.code === "string" &&
-        coupon.code !== "" &&
-        (coupon.discount_type === "percent" || coupon.discount_type === "fixed") &&
-        typeof coupon.discount_value === "string" &&
-        /^\d+(\.\d{1,2})?$/u.test(coupon.discount_value) &&
-        (coupon.maximum_discount_amount === null || isVnd(coupon.maximum_discount_amount))))
+    (coupon === null || isStoreOrderCoupon(coupon))
   );
 }
 
@@ -268,7 +276,6 @@ function hasOrderLine(value: unknown): value is StoreOrder["lines"][number] {
     count(value.ordered_cash_quantity) &&
     isVnd(value.ordered_cash_subtotal_vnd) &&
     value.ordered_cash_quantity + value.ordered_quota_quantity === value.ordered_quantity &&
-    value.quantity <= value.ordered_quantity &&
     (value.quota_group_id === null || isUuid(value.quota_group_id)) &&
     (value.quota_cost === null ||
       (typeof value.quota_cost === "number" && Number.isFinite(value.quota_cost))) &&
@@ -393,6 +400,37 @@ function hasPaymentQr(order: StoreOrder) {
   );
 }
 
+function hasReturnRequest(value: unknown) {
+  return (
+    value === undefined ||
+    value === null ||
+    (isApiObject(value) &&
+      ["pending", "approved", "rejected"].includes(String(value.status)) &&
+      stringFields(value, ["reason", "created_at"]) &&
+      optionalText(value.rejection_reason) &&
+      optionalText(value.decided_at) &&
+      isVnd(value.refund_vnd) &&
+      Array.isArray(value.images) &&
+      value.images.every((image) => isApiObject(image) && typeof image.url === "string"))
+  );
+}
+
+function hasReturnPreview(value: unknown) {
+  return (
+    value === undefined ||
+    value === null ||
+    (isApiObject(value) &&
+      isVnd(value.refund_vnd) &&
+      typeof value.quota_units === "string" &&
+      count(value.referral_points) &&
+      Array.isArray(value.allocations) &&
+      value.allocations.every(
+        (row) =>
+          isApiObject(row) && isUuid(row.allocation_id) && typeof row.can_restock === "boolean",
+      ))
+  );
+}
+
 function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder {
   if (
     !hasStoreOrderSummary(order) ||
@@ -432,6 +470,8 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
         !optionalText(order.shipping_benefit.delivery_at))) ||
     (order.csa !== undefined && !hasOrderCSA(order.csa, orderId)) ||
     !hasPaymentQr(order) ||
+    !hasReturnRequest(order.return_request) ||
+    !hasReturnPreview(order.return_preview) ||
     !hasOrderLines(order.lines)
   )
     throw invalidApiResponse();
@@ -579,6 +619,8 @@ const storeOrderActionPaths: Record<StoreOrderAction, string> = {
   cancel: "cancel",
   change_delivery_date: "delivery-date",
   edit_note: "edit-note",
+  approve_return: "return/approve",
+  reject_return: "return/reject",
 };
 
 /** Every Admin action of the lifecycle, in the order the buttons appear. */
@@ -651,6 +693,10 @@ export function reflectsStoreOrderAction(
       return typeof order.admin_note === "string";
     case "change_delivery_date":
       return order.delivery_date === deliveryDate;
+    case "approve_return":
+      return order.return_request?.status === "approved";
+    case "reject_return":
+      return order.return_request?.status === "rejected";
   }
 }
 
@@ -720,8 +766,8 @@ type FarmSelectionError = "chooseFarm" | "noEligibleFarm" | "farmIneligible" | "
 type QuantityError = "outOfRange";
 
 /**
- * Checks what the Admin entered against the order. A line may be prepared for fewer than
- * ordered but never more, and the Farm must hold the quantity prepared, not the quantity
+ * Checks what the Admin entered against the order. A line may be prepared for fewer or
+ * more than ordered, and the Farm must hold the quantity prepared, not the quantity
  * ordered, so a short Farm becomes usable once the line is lowered.
  */
 export function inspectStorePrepareDraft(
@@ -778,20 +824,16 @@ export function inspectStorePrepareDraft(
   return { selections, lines: valid ? lines : null };
 }
 
-/** 1 up to the ordered quantity: the Admin may lower a line, never raise or empty it. */
+/** 1 up to Core's line cap: the Admin may lower or raise a line, never empty it. Stock binds. */
 export function parsePrepareQuantity(
   entry: { quantity: string; locale: AdminLocale },
-  line: Pick<StoreOrder["lines"][number], "sale_mode" | "quantity">,
+  line: Pick<StoreOrder["lines"][number], "sale_mode">,
   locale: AdminLocale,
 ) {
-  const raw =
-    line.sale_mode === "weight"
-      ? weightDraftText(entry.quantity, entry.locale, locale)
-      : entry.quantity;
-  return line.sale_mode === "weight"
-    ? (parseCommerceQuantity(raw, { saleMode: "weight", locale, min: 1, max: line.quantity })
-        .value ?? null)
-    : parseStoreQuantity(raw, 1, line.quantity);
+  const max = commerceOrderLimit(line.sale_mode);
+  if (line.sale_mode !== "weight") return parseStoreQuantity(entry.quantity, 1, max);
+  const raw = weightDraftText(entry.quantity, entry.locale, locale);
+  return parseCommerceQuantity(raw, { saleMode: "weight", locale, min: 1, max }).value ?? null;
 }
 
 export const MAX_STORE_QUANTITY = 999999;

@@ -1,11 +1,10 @@
 "use client";
 
-import { Stack, Text } from "@mantine/core";
+import { Stack, Text, Textarea } from "@mantine/core";
 import { type FormEvent, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { EditableSection, EditorActions, useEditorSave } from "@/components/editable-section";
-import { FormField, FormTextarea } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { useToast } from "@/components/toast-provider";
 import {
@@ -161,17 +160,18 @@ function InternalTextsEditor({
     <form ref={form} tabIndex={-1} aria-labelledby={headingId} aria-busy={saving} onSubmit={submit}>
       <Stack gap="sm">
         {USER_INTERNAL_TEXT_FIELDS.map((field) => (
-          <FormField key={field} label={labels[field]} error={fieldErrors[field]}>
-            <FormTextarea
-              name={field}
-              value={draft[field]}
-              disabled={blocked}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                setDraft((current) => ({ ...current, [field]: value }));
-              }}
-            />
-          </FormField>
+          <Textarea
+            key={field}
+            label={labels[field]}
+            error={fieldErrors[field]}
+            name={field}
+            value={draft[field]}
+            disabled={blocked}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setDraft((current) => ({ ...current, [field]: value }));
+            }}
+          />
         ))}
         <EditorActions
           error={error}

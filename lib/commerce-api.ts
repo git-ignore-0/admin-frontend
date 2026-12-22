@@ -20,6 +20,7 @@ import {
   parsePositiveBigInteger,
   parsePositiveDecimal,
 } from "@/lib/numeric-input";
+import type { StockStatus } from "@/lib/stock-status";
 import type {
   MediaAsset,
   PaginationMeta,
@@ -115,6 +116,7 @@ export type ProductFilters = {
   category_id?: string;
   status?: ProductStatus;
   csa_eligible?: boolean;
+  stock_status?: StockStatus;
   sort?: StoreProductSort;
   /** The language whose names a sort by name reads. */
   locale?: AdminLocale;
@@ -300,7 +302,14 @@ export function listStoreProducts(query: ProductFilters, signal?: AbortSignal) {
   const params = new URLSearchParams({ page: String(page) });
   if (query.search) params.set("search", query.search);
   if (query.category_id) params.set("category_id", query.category_id);
-  for (const key of ["status", "csa_eligible", "order_kind", "sort", "locale"] as const) {
+  for (const key of [
+    "status",
+    "csa_eligible",
+    "order_kind",
+    "stock_status",
+    "sort",
+    "locale",
+  ] as const) {
     if (query[key] !== undefined) params.set(key, String(query[key]));
   }
   if (productIds) params.set("product_ids", productIds.join(","));

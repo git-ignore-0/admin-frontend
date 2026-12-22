@@ -1,29 +1,33 @@
 "use client";
 
 import {
+  Checkbox,
   Divider,
   Group,
   Radio,
-  SimpleGrid,
   Skeleton,
   Stack,
-  TextInput,
+  Text,
   Title,
   VisuallyHidden,
 } from "@mantine/core";
 import { useId } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
-import { AddressFields, type useAddressFields } from "@/components/address-fields";
+import type { useAddressFields } from "@/components/address-fields";
 import { UserPicker } from "@/components/admin-user-picker";
-import { PhoneInput } from "@/components/phone-input";
+import { GuestContactPicker } from "@/components/guest-contact-picker";
+import { GuestDetailFields } from "@/components/guest-detail-fields";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import type { StoreOrderGuest, StoreOrderInitialStatus } from "@/lib/admin-store-order-api";
+import type { BuyerFieldErrors } from "@/lib/store-order-field-errors";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage } from "@/lib/client-error";
+import { guestContactsCopy } from "@/lib/guest-contacts-copy";
+import { useGuestPhoneSaved } from "@/lib/guest-contacts-query";
 import { formatVietnamPhone, normalizeVietnamPhone, type EditablePhone } from "@/lib/phone-number";
-import type { OrderBuyerType } from "@/lib/store-order-draft";
+import { editableStoreOrderGuest, type OrderBuyerType } from "@/lib/store-order-draft";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { UserShippingAddress } from "@/lib/types";
 import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
@@ -45,7 +49,6 @@ const buyerCopy = {
   },
 } as const;
 
-type BuyerFieldErrors = Partial<Record<keyof StoreOrderGuest | "user", string>>;
 type GuestDetailsChange = Partial<Omit<StoreOrderGuest, "phone_number">>;
 
 export function useStoreOrderBuyer(userId: string | null) {
@@ -92,6 +95,8 @@ export function StoreOrderBuyerFields({
   onGuestChange,
   guestPhoneEntry,
   onGuestPhoneChange,
+  saveGuest,
+  onSaveGuestChange,
   lookup,
   disabled = false,
   errors = {},
@@ -106,6 +111,8 @@ export function StoreOrderBuyerFields({
   onGuestChange: (change: GuestDetailsChange) => void;
   guestPhoneEntry: EditablePhone["entry"];
   onGuestPhoneChange: (phone: EditablePhone) => void;
+  saveGuest: boolean;
+  onSaveGuestChange: (save: boolean) => void;
   lookup: ReturnType<typeof useStoreOrderBuyer>;
   disabled?: boolean;
   errors?: BuyerFieldErrors;
@@ -151,6 +158,8 @@ export function StoreOrderBuyerFields({
           onChange={onGuestChange}
           phone={{ value: guest.phone_number, entry: guestPhoneEntry }}
           onPhoneChange={onGuestPhoneChange}
+          save={saveGuest}
+          onSaveChange={onSaveGuestChange}
           disabled={disabled}
           errors={errors}
         />
@@ -223,6 +232,8 @@ function GuestFields({
   onChange,
   phone,
   onPhoneChange,
+  save,
+  onSaveChange,
   disabled,
   errors,
 }: {
@@ -231,43 +242,52 @@ function GuestFields({
   onChange: (change: GuestDetailsChange) => void;
   phone: EditablePhone;
   onPhoneChange: (phone: EditablePhone) => void;
+  save: boolean;
+  onSaveChange: (save: boolean) => void;
   disabled: boolean;
   errors: BuyerFieldErrors;
 }) {
   const { locale } = useAdminI18n();
-  const copy = storeOrdersCopy(locale);
+  const copy = guestContactsCopy(locale);
+  const saved = useGuestPhoneSaved(phone);
 
   return (
     <Stack gap="sm">
-      <SimpleGrid type="container" cols={{ base: 1, "26rem": 2 }} spacing="sm">
-        <TextInput
-          required
-          label={copy.recipientName}
-          name="recipient_name"
-          autoComplete="shipping name"
-          maxLength={200}
-          disabled={disabled}
-          error={errors.recipient_name}
-          value={guest.recipient_name}
-          onChange={(event) => onChange({ recipient_name: event.currentTarget.value })}
-        />
-        <PhoneInput
-          state={phone}
-          onChange={onPhoneChange}
-          name="phone_number"
-          autoComplete="shipping tel-national"
-          required
-          disabled={disabled}
-          error={errors.phone_number}
-        />
-      </SimpleGrid>
-      <AddressFields
-        value={guest}
-        state={addressState}
+      <GuestContactPicker
+        disabled={disabled}
+        onPick={(contact) => {
+          const { phone_number, ...details } = editableStoreOrderGuest(contact);
+          onChange(details);
+          onPhoneChange({ value: phone_number, entry: "ready" });
+          onSaveChange(false);
+        }}
+      />
+      <GuestDetailFields
+        guest={guest}
+        addressState={addressState}
+        onChange={onChange}
+        phone={phone}
+        onPhoneChange={(next) => {
+          // The tick was given for the previous number.
+          if (next.value !== phone.value) onSaveChange(false);
+          onPhoneChange(next);
+        }}
         disabled={disabled}
         errors={errors}
-        onChange={onChange}
       />
+      {saved === false && (
+        <Checkbox
+          label={copy.saveFromOrder}
+          checked={save}
+          disabled={disabled}
+          onChange={(event) => onSaveChange(event.currentTarget.checked)}
+        />
+      )}
+      {saved && (
+        <Text c="dimmed" size="sm" role="status">
+          {copy.phoneExists}
+        </Text>
+      )}
     </Stack>
   );
 }

@@ -12,7 +12,8 @@ import { CSAFirstAssignmentDialog } from "@/components/csa-first-assignment-dial
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { MembershipStatusBadge } from "@/components/membership-status-badge";
 import { PageHeading } from "@/components/page-heading";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
@@ -46,7 +47,9 @@ export function CSACustomerList() {
   const context = readCsaCustomerListContext(params ?? emptyParams);
   const { search, status, page } = context;
   const [draftSearch, setDraftSearch] = useState(search);
-  const [filters, setFilters] = useState(status);
+  const filter = useStatusFilter(status, (value) =>
+    navigateList({ ...context, status: value, page: 1 }),
+  );
   const [assignOpen, setAssignOpen] = useState(false);
   const selectedId = pathname?.startsWith(`${csaCustomerPath}/`)
     ? pathname.slice(csaCustomerPath.length + 1)
@@ -223,34 +226,20 @@ export function CSACustomerList() {
           },
         }}
         filterPopover={{
-          label: t.users.filter,
-          activeCount: Number(Boolean(status)),
-          onOpen: () => setFilters(status),
-          onDismiss: () => setFilters(status),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !status && !filters,
-          onClear: () => {
-            setFilters("");
-            if (status) navigateList({ ...context, status: "", page: 1 });
-          },
-          apply: {
-            label: t.users.applyFilters,
-            disabled: filters === status,
-            onApply: () => navigateList({ ...context, status: filters, page: 1 }),
-          },
+          ...filter.popover,
           children: (
             <Select
               label={copy.statusFilter}
               placeholder={copy.allStatuses}
-              value={filters || null}
+              value={filter.value || null}
               onChange={(value) =>
-                setFilters(membershipStatuses.find((option) => option === value) ?? "")
+                filter.setValue(membershipStatuses.find((option) => option === value) ?? "")
               }
               data={membershipStatuses.map((value) => ({
                 value,
                 label: t.memberships.statuses[value],
               }))}
-              comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+              {...listFilterSelectProps}
               clearable
             />
           ),

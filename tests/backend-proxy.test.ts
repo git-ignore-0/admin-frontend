@@ -68,7 +68,10 @@ describe("admin backend proxy", () => {
     ["store-products", "sort=sku_asc", false],
     ["store-products", "sort=price_asc&sort=price_desc", false],
     ["store-products", "sort=name_asc&locale=fr", false],
-  ])("checks the %s list sort (%s)", async (resource, query, forwarded) => {
+    ["store-products", "order_kind=new&stock_status=in_stock", true],
+    ["store-products", "order_kind=new&stock_status=in_stock&stock_status=all", false],
+    ["stock-ledger", "group=product&stock_status=in_stock", true],
+  ])("checks the %s list query (%s)", async (resource, query, forwarded) => {
     const path = ["admin", resource];
     const upstream = vi.fn().mockResolvedValue(Response.json({ data: [] }));
     vi.stubGlobal("fetch", upstream);

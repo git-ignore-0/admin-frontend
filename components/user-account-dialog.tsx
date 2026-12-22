@@ -1,11 +1,10 @@
 "use client";
 
-import { Stack, Text } from "@mantine/core";
+import { PasswordInput, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { type FormEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
-import { FormField, FormInput, FormTextarea } from "@/components/nfv-controls";
 import { PhoneInput } from "@/components/phone-input";
 import { useToast } from "@/components/toast-provider";
 import {
@@ -172,25 +171,28 @@ function UserAccountDialogForm({
     autoComplete: string,
   ) {
     const showPasswordPolicy = create && name === "password1";
+    const props = {
+      label,
+      name,
+      autoComplete,
+      error: failure.fields[name],
+      // PasswordInput does not mark its inner input from `error`.
+      "aria-invalid": Boolean(failure.fields[name]),
+      disabled: busy,
+      required: name !== "email",
+      withAsterisk: false,
+      "data-autofocus": name === "name" || (reset && name === "password1") || undefined,
+    };
+    if (type !== "password") return <TextInput {...props} type={type} />;
     return (
-      <FormField
-        error={failure.fields[name]}
-        hint={showPasswordPolicy ? copy.passwordPolicy : undefined}
-        label={label}
-      >
-        <FormInput
-          aria-invalid={Boolean(failure.fields[name])}
-          autoComplete={autoComplete}
-          data-autofocus={name === "name" || (reset && name === "password1") || undefined}
-          disabled={busy}
-          inputWrapperOrder={
-            showPasswordPolicy ? ["label", "input", "description", "error"] : undefined
-          }
-          name={name}
-          required={name !== "email"}
-          type={type}
-        />
-      </FormField>
+      <PasswordInput
+        {...props}
+        description={showPasswordPolicy ? copy.passwordPolicy : undefined}
+        inputWrapperOrder={
+          showPasswordPolicy ? ["label", "input", "description", "error"] : undefined
+        }
+        visibilityToggleButtonProps={{ "aria-label": t.common.passwordVisibility }}
+      />
     );
   }
 
@@ -237,9 +239,13 @@ function UserAccountDialogForm({
             {field("password2", copy.confirmPassword, "password", "new-password")}
             {create &&
               USER_INTERNAL_TEXT_FIELDS.map((name) => (
-                <FormField key={name} label={internalTextLabels[name]} error={failure.fields[name]}>
-                  <FormTextarea name={name} disabled={busy} />
-                </FormField>
+                <Textarea
+                  key={name}
+                  label={internalTextLabels[name]}
+                  error={failure.fields[name]}
+                  name={name}
+                  disabled={busy}
+                />
               ))}
           </Stack>
         </form>

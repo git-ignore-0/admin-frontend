@@ -20,8 +20,9 @@ import {
   type StoreOrderInitialStatus,
   type StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
+import { STORE_ADMIN_NOTE_MAX_LENGTH } from "@/lib/store-order-action";
 import { zonedDateTimeInputToIso } from "@/lib/zoned-date-time";
-import { normalizeEditablePhone, type EditablePhone } from "@/lib/phone-number";
+import { formatVietnamPhone, normalizeEditablePhone, type EditablePhone } from "@/lib/phone-number";
 import { parseNonNegativeBigInteger, parsePositiveInteger } from "@/lib/numeric-input";
 import type { StoreProduct } from "@/lib/types";
 
@@ -34,7 +35,7 @@ type DraftProduct = Pick<
   "id" | "status" | "retail_price_vnd" | "sale_mode" | "min_order_quantity" | "max_order_quantity"
 >;
 
-export const MAX_ADMIN_NOTE_LENGTH = 2000;
+export const MAX_CUSTOMER_NOTE_LENGTH = 120;
 const TIME_ZONE = "Asia/Ho_Chi_Minh";
 export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   status: StoreOrderInitialStatus;
@@ -44,10 +45,16 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   /** Delivered orders only. */
   deliveredAt: AdminDateTimeValue;
   adminNote: string;
+  /** What the buyer asked for. Core keeps it unchanged once the order exists. */
+  customerNote: string;
+  /** Waiting orders of a system user only: the code Core checks as at the website checkout. */
+  couponCode: string;
   buyerType: OrderBuyerType;
   userId: string | null;
   guest: StoreOrderGuest;
   guestPhoneEntry: EditablePhone["entry"];
+  /** Guest orders only: keep these details in the saved list once the order exists. */
+  saveGuestContact: boolean;
   lines: {
     product: P;
     quantity: string;
@@ -74,6 +81,10 @@ export function defaultStoreOrderPlacedAt(now = new Date()): AdminDateTimeValue 
   return isoToAdminDateTime(now.getTime() < Date.parse(nineAm) ? now.toISOString() : nineAm);
 }
 
+export function blankStoreOrderGuest(): StoreOrderGuest {
+  return { recipient_name: "", phone_number: "", province_code: "", ward_code: "", address: "" };
+}
+
 export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
   now = new Date(),
 ): StoreOrderDraft<P> {
@@ -84,10 +95,13 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
     deliveryDate: "",
     deliveredAt: placedAt,
     adminNote: "",
+    customerNote: "",
+    couponCode: "",
     buyerType: "user",
     userId: null,
-    guest: { recipient_name: "", phone_number: "", province_code: "", ward_code: "", address: "" },
+    guest: blankStoreOrderGuest(),
     guestPhoneEntry: "ready",
+    saveGuestContact: false,
     lines: [],
     shippingFee: "",
   };
@@ -120,6 +134,7 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
   return {
     ...draft,
     status,
+    couponCode: status === "delivered" ? "" : draft.couponCode,
     lines:
       status === "delivered"
         ? withoutStoreOrderPoints(draft.lines).map((line) => ({
@@ -128,6 +143,21 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
             rejectedFarmId: undefined,
           }))
         : draft.lines,
+  };
+}
+
+/** The order note, the code and the points belong to one buyer, so a different buyer starts without them. */
+export function changeStoreOrderBuyer<P extends DraftProduct>(
+  draft: StoreOrderDraft<P>,
+  buyer: Partial<Pick<StoreOrderDraft, "userId" | "buyerType">>,
+): StoreOrderDraft<P> {
+  return {
+    ...draft,
+    ...buyer,
+    saveGuestContact: false,
+    customerNote: "",
+    couponCode: "",
+    lines: withoutStoreOrderPoints(draft.lines),
   };
 }
 
@@ -141,6 +171,13 @@ export function storeOrderPointsBuyer(
   draft: Pick<StoreOrderDraft, "status" | "buyerType" | "userId">,
 ) {
   return draft.status !== "delivered" && draft.buyerType === "user" ? draft.userId : null;
+}
+
+/** Core takes a discount code on a waiting order of a system user, as it does for points. */
+export function storeOrderTakesCoupon(
+  draft: Pick<StoreOrderDraft, "status" | "buyerType" | "userId">,
+) {
+  return storeOrderPointsBuyer(draft) !== null;
 }
 
 /** The earliest delivery day of a waiting order, as `YYYY-MM-DD`. */
@@ -169,6 +206,7 @@ type DraftIssues = {
   deliveryDate?: boolean;
   deliveredAt?: boolean;
   adminNote?: boolean;
+  customerNote?: boolean;
   products?: boolean;
   user?: boolean;
   shippingFee?: boolean;
@@ -177,7 +215,24 @@ type DraftIssues = {
   lines: Record<string, LineIssues>;
 };
 
-function guestPayload(
+/** A stored guest as the guest fields hold it: the phone number is typed in domestic form. */
+export function editableStoreOrderGuest({
+  recipient_name,
+  phone_number,
+  province_code,
+  ward_code,
+  address,
+}: StoreOrderGuest): StoreOrderGuest {
+  return {
+    recipient_name,
+    phone_number: formatVietnamPhone(phone_number) ?? phone_number,
+    province_code,
+    ward_code,
+    address,
+  };
+}
+
+export function storeOrderGuestPayload(
   draft: StoreOrderGuest,
   errors: GuestIssues,
   phoneEntry: EditablePhone["entry"],
@@ -214,6 +269,15 @@ export function parseStoreOrderQuantity(raw: string) {
   return parsePositiveInteger(raw, { max: MAX_ORDER_QUANTITY }).value;
 }
 
+/** Core counts characters, not UTF-16 units, so an emoji is one. */
+export function storeOrderNoteLength(note: string) {
+  return Array.from(note).length;
+}
+
+function storeOrderNoteTooLong(note: string, max: number) {
+  return storeOrderNoteLength(note) > max;
+}
+
 export function validateStoreOrderDraft(
   draft: StoreOrderDraft,
   locale: AdminLocale,
@@ -241,11 +305,13 @@ export function validateStoreOrderDraft(
     if (!deliveryDate) errors.deliveryDate = true;
   }
   const adminNote = draft.adminNote.trim();
-  if (Array.from(adminNote).length > MAX_ADMIN_NOTE_LENGTH) errors.adminNote = true;
+  if (storeOrderNoteTooLong(adminNote, STORE_ADMIN_NOTE_MAX_LENGTH)) errors.adminNote = true;
+  const customerNote = draft.customerNote.trim();
+  if (storeOrderNoteTooLong(customerNote, MAX_CUSTOMER_NOTE_LENGTH)) errors.customerNote = true;
 
   const guest =
     draft.buyerType === "guest"
-      ? guestPayload(draft.guest, errors.guest, draft.guestPhoneEntry)
+      ? storeOrderGuestPayload(draft.guest, errors.guest, draft.guestPhoneEntry)
       : null;
   const buyer = guest
     ? { guest }
@@ -262,6 +328,7 @@ export function validateStoreOrderDraft(
     errors.products = true;
 
   const pointsBuyer = storeOrderPointsBuyer(draft);
+  const couponCode = storeOrderTakesCoupon(draft) ? draft.couponCode.trim() : "";
   const perLine = new Map<string, bigint | null>();
   const suggestionLines = [];
   const orderLines = [];
@@ -349,6 +416,8 @@ export function validateStoreOrderDraft(
       placed_at: placedIso,
       ...(delivered ? { delivered_at: deliveredIso! } : { delivery_date: deliveryDate! }),
       ...(adminNote && { admin_note: adminNote }),
+      ...(customerNote && { customer_note: customerNote }),
+      ...(couponCode && { coupon_code: couponCode }),
       ...(withFee !== null && { shipping_fee_vnd: withFee.toString() }),
       locale,
       include_line_snapshot: true,
@@ -361,6 +430,7 @@ export function validateStoreOrderDraft(
     !errors.shippingFee &&
     !errors.total &&
     !errors.adminNote &&
+    !errors.customerNote &&
     !errors.placedAt &&
     Object.keys(errors.lines).length === 0 &&
     suggestionLines.length === draft.lines.length &&

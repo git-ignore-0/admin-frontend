@@ -603,6 +603,8 @@ it("narrows the receipt's product list by category", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open filter" }));
   const control = screen.getByRole("combobox", { name: "Danh mục" });
   await waitFor(() => expect(control).toBeEnabled());
+  expect(control).not.toHaveFocus();
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   selectOption(control, greens);
   fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
   await waitFor(() =>

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { validateStockWriteOff } from "@/lib/stock-ledger";
+import { readStockStatusParam, withStockParams } from "@/lib/stock-ledger-navigation";
 
 const key = "77777777-7777-4777-8777-777777777777";
 const unit = {
@@ -45,4 +46,22 @@ it("converts weight input to grams in the entry locale", () => {
   expect(
     validateStockWriteOff({ kind: "damaged", quantity: "2,5", reason: "Dập" }, weight).errors,
   ).toEqual({ quantity: "exceeds" });
+});
+
+it("reads the stock status from the URL, in stock by default", () => {
+  expect(readStockStatusParam(new URLSearchParams())).toBe("in_stock");
+  expect(readStockStatusParam(new URLSearchParams("stock_status=bogus"))).toBe("in_stock");
+  expect(readStockStatusParam(new URLSearchParams("stock_status=out_of_stock"))).toBe(
+    "out_of_stock",
+  );
+});
+
+it("writes only a non-default stock status to the URL", () => {
+  expect(withStockParams("/stock?search=a", { stockStatus: "all" })).toBe(
+    "/stock?search=a&stock_status=all",
+  );
+  expect(withStockParams("/stock?stock_status=all", { stockStatus: "in_stock" })).toBe("/stock");
+  expect(withStockParams("/stock?stock_status=all", { page: 2 })).toBe(
+    "/stock?stock_status=all&page=2",
+  );
 });

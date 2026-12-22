@@ -57,7 +57,12 @@ function receipts(value: unknown, today: string) {
   const data = record(value);
   const days = list(data.days, 7, (entry) => {
     const day = record(entry);
-    return { date: date(day.date), store_vnd: money(day.store_vnd), csa_vnd: money(day.csa_vnd) };
+    return {
+      date: date(day.date),
+      store_vnd: money(day.store_vnd),
+      csa_vnd: money(day.csa_vnd),
+      store_refund_vnd: money(day.store_refund_vnd),
+    };
   });
   // Calendar dates are UTC day indices here, independent of the browser's time zone.
   if (

@@ -1,4 +1,9 @@
-import type { StoreOrderAction, StorePaymentMethod, StorePrepareLine } from "@/lib/types";
+import type {
+  StoreOrderAction,
+  StorePaymentMethod,
+  StoreReturnAllocationChoice,
+  StorePrepareLine,
+} from "@/lib/types";
 import type { StoreOrderConfirmation } from "@/lib/store-orders";
 import type { storeOrdersCopy } from "@/lib/store-orders-copy";
 
@@ -11,6 +16,7 @@ export type StoreOrderActionPayload = {
   refund_confirmed?: boolean;
   lines?: StorePrepareLine[];
   delivery_date?: string;
+  allocations?: StoreReturnAllocationChoice[];
 };
 
 export type StoreOrderIntent = {
@@ -22,6 +28,7 @@ export type StoreOrderIntent = {
 
 export const STORE_REASON_MAX_LENGTH = 1000;
 export const STORE_NOTE_MAX_LENGTH = 2000;
+export const STORE_ADMIN_NOTE_MAX_LENGTH = 500;
 
 export function trimActionText(value: string) {
   // Keep the existing UI trim and account for whitespace stripped by DRF.

@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Badge, Box, CloseButton, Divider, Group, Stack, Table, Text } from "@mantine/core";
+import { Anchor, Box, Divider, Stack, Table, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 
@@ -33,22 +33,17 @@ export function StockHistoryList({
   filter,
   columns,
   filterPopover,
-  onClearTypes,
   onPage,
-  onAccessLost,
 }: {
   filter: StockHistoryFilter;
   /** Product and Farm columns; a screen fixed to one of them hides it. */
   columns: { product: boolean; farm: boolean };
   filterPopover: ListFilterOptions;
-  onClearTypes: () => void;
   onPage: (page: number) => void;
-  onAccessLost?: (cause: unknown) => void;
 }) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
-  const typeLabel = filter.types?.map((type) => s.historyTypes[type]).join(", ");
-  const result = useQuery({ ...stockHistoryQuery(filter) });
+  const result = useQuery(stockHistoryQuery(filter));
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
   const data = denied || result.isPlaceholderData ? undefined : result.data;
@@ -58,9 +53,6 @@ export function StockHistoryList({
     ? Math.max(1, Math.ceil(data.meta.total / data.meta.page_size))
     : filter.page;
 
-  useEffect(() => {
-    if (denied) onAccessLost?.(result.error);
-  }, [denied, onAccessLost, result.error]);
   const settled = Boolean(data);
   useEffect(() => {
     if (settled && lastPage < filter.page) onPage(lastPage);
@@ -121,7 +113,9 @@ export function StockHistoryList({
                       label={
                         entry.cause === "order_deleted"
                           ? s.returnDeleted
-                          : s.historyTypes[entry.type]
+                          : entry.cause === "order_returned"
+                            ? s.returnByCustomer
+                            : s.historyTypes[entry.type]
                       }
                     />
                   </Table.Td>
@@ -181,24 +175,6 @@ export function StockHistoryList({
           loading: result.isFetching,
         }}
       />
-      {typeLabel && (
-        <Group gap="xs" aria-label={s.activeFilters} role="group">
-          <Badge
-            variant="light"
-            color="gray"
-            tt="none"
-            rightSection={
-              <CloseButton
-                size="xs"
-                aria-label={s.removeFilter.replace("{label}", typeLabel)}
-                onClick={onClearTypes}
-              />
-            }
-          >
-            {typeLabel}
-          </Badge>
-        </Group>
-      )}
       <DataListPaper>
         {Boolean(data?.data.length) && table}
         <Box p={showingError || (data && result.isFetching) ? "md" : undefined}>
@@ -209,7 +185,11 @@ export function StockHistoryList({
             loadingLabel={s.loadingHistory}
             hasData={Boolean(data)}
             isEmpty={data?.data.length === 0}
-            empty={filter.farmId || typeLabel ? s.historyFilteredEmpty : s.historyEmpty}
+            empty={
+              filter.farmId || filter.categoryId || filter.types?.length
+                ? s.stockFilteredEmpty
+                : s.historyEmpty
+            }
             error={showingError ? requestErrorMessage(result.error, t) : ""}
             onRetry={() => void result.refetch({ cancelRefetch: false })}
             retryLabel={t.common.retry}

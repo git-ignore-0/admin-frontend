@@ -202,12 +202,22 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
       (path[5] === "confirm" || path[5] === "reject")
     );
   }
+  if (resource === "store-guest-contacts") {
+    if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);
+    return (
+      path.length === 3 &&
+      UUID_PATH_SEGMENT.test(id) &&
+      ["PATCH", "DELETE"].includes(normalizedMethod)
+    );
+  }
   if (resource === "store-orders") {
     if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);
     if (id === "quote" || id === "farm-options" || id === "close-creation")
       return path.length === 3 && normalizedMethod === "POST";
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return path.length === 3 && normalizedMethod === "GET";
+    if (action === "return")
+      return path.length === 5 && normalizedMethod === "POST" && /^(approve|reject)$/u.test(extra!);
     return (
       path.length === 4 &&
       normalizedMethod === "POST" &&

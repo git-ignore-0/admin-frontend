@@ -23,6 +23,7 @@ import { DataListRecordLink } from "@/components/data-list-record-link";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { ListState } from "@/components/list-state";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
@@ -128,7 +129,9 @@ export function UserDirectory() {
   const { canMutate, captureMutationAccess } = useAdminUsersMutationAccess();
   const refreshUsers = useRefreshAdminUsers();
   const [draftSearch, setDraftSearch] = useState(search);
-  const [draftStatus, setDraftStatus] = useState(status);
+  const filter = useStatusFilter(status, (value) =>
+    updateContext({ search, status: value, sort, page: 1 }),
+  );
   const [createRevision, setCreateRevision] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
@@ -193,11 +196,6 @@ export function UserDirectory() {
   function clearSearch() {
     setDraftSearch("");
     updateContext({ search: "", status, sort, page: 1 });
-  }
-
-  function changeStatus(value: typeof status) {
-    setDraftStatus(value);
-    updateContext({ search, status: value, sort, page: value === status ? page : 1 });
   }
 
   const noResults = Boolean(search || status);
@@ -296,26 +294,15 @@ export function UserDirectory() {
             },
           }}
           filterPopover={{
-            label: t.users.filter,
-            activeCount: Number(Boolean(status)),
-            onOpen: () => setDraftStatus(status),
-            onDismiss: () => setDraftStatus(status),
-            clearLabel: t.common.clearFilters,
-            clearDisabled: !status && !draftStatus,
-            onClear: () => changeStatus(""),
-            apply: {
-              label: t.users.applyFilters,
-              disabled: draftStatus === status,
-              onApply: () => changeStatus(draftStatus),
-            },
+            ...filter.popover,
             children: (
               <Select
                 {...listFilterSelectProps}
                 label={t.users.status}
                 placeholder={t.users.status}
-                value={draftStatus || null}
+                value={filter.value || null}
                 onChange={(value) =>
-                  setDraftStatus(adminUserStatuses.find((option) => option === value) ?? "")
+                  filter.setValue(adminUserStatuses.find((option) => option === value) ?? "")
                 }
                 data={adminUserStatuses.map((value) => ({ value, label: t.users.statuses[value] }))}
                 clearable

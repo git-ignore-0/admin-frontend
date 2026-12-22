@@ -43,6 +43,7 @@ describe("Store order sheet data", () => {
 
     expect(buildOrderSheet(order, "vi")).toStrictEqual({
       referenceCode: "SO261212AB123",
+      recipient: { name: "Nguyễn An", phone: "0901234567", address: "1 Đường Vườn" },
       rows: [
         { id: "weight", name: "Cà chua", quantity: "10 kg" },
         { id: "csa", name: "Rau muống", quantity: "10 bó" },
@@ -97,6 +98,11 @@ describe("Store order sheet data", () => {
   });
 });
 
+const recipientLabels = {
+  vi: ["Người nhận", "Số điện thoại", "Địa chỉ"],
+  en: ["Recipient", "Phone number", "Address"],
+};
+
 describe("Store order sheet", () => {
   it.each([
     ["vi", "Phiếu đặt hàng", "Mã đơn hàng", ["STT", "Sản phẩm", "Số lượng"], "3 × 0,5 kg"],
@@ -124,7 +130,12 @@ describe("Store order sheet", () => {
           },
         },
       });
-      render(<StoreOrderSheet data={buildOrderSheet(order, locale)} locale={locale} />);
+      render(
+        <StoreOrderSheet
+          data={buildOrderSheet(order, locale, "Phường 1, TP HCM")}
+          locale={locale}
+        />,
+      );
 
       const article = screen.getByRole("article");
       expect(article).toHaveAttribute("lang", locale);
@@ -149,7 +160,21 @@ describe("Store order sheet", () => {
           .map((cell) => cell.textContent),
       ).toEqual(["1", "Rau muống", quantity]);
       expect(article.textContent).toBe(
-        [title, label, "NFV-STORE-001", ...columns, "1", "Rau muống", quantity].join(""),
+        [
+          title,
+          label,
+          "NFV-STORE-001",
+          recipientLabels[locale][0],
+          "Nguyễn An",
+          recipientLabels[locale][1],
+          "0901234567",
+          recipientLabels[locale][2],
+          "1 Đường Vườn, Phường 1, TP HCM",
+          ...columns,
+          "1",
+          "Rau muống",
+          quantity,
+        ].join(""),
       );
       expect(article.querySelector("footer")).toBeNull();
     },

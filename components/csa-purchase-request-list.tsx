@@ -9,7 +9,8 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
-import { ListToolbar } from "@/components/list-toolbar";
+import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useStatusFilter } from "@/components/use-status-filter";
 import { Status } from "@/components/nfv-controls";
 import { PageHeading } from "@/components/page-heading";
 import { Pagination } from "@/components/pagination";
@@ -51,7 +52,9 @@ export function CSAPurchaseRequestList() {
   const context = readCsaPurchaseListContext(params ?? emptyParams);
   const { search, status, page } = context;
   const [draftSearch, setDraftSearch] = useState(search);
-  const [draftStatus, setDraftStatus] = useState(status);
+  const filter = useStatusFilter(status, (value) =>
+    navigateList({ search, status: value, page: 1 }),
+  );
   const labels = [copy.requestCode, copy.customer, copy.package, copy.status, copy.createdAt];
   const fetchPage = useCallback(
     async (nextPage: number, signal: AbortSignal) => {
@@ -107,14 +110,9 @@ export function CSAPurchaseRequestList() {
     }
   }
 
-  function updateStatus(value: typeof status) {
-    setDraftStatus(value);
-    navigateList({ search, status: value, page: 1 });
-  }
-
   function clearFilters() {
     setDraftSearch("");
-    setDraftStatus("");
+    filter.setValue("");
     navigateList({ search: "", status: "", page: 1 });
   }
 
@@ -244,28 +242,17 @@ export function CSAPurchaseRequestList() {
           },
         }}
         filterPopover={{
-          label: t.users.filter,
-          activeCount: Number(Boolean(status)),
-          onOpen: () => setDraftStatus(status),
-          onDismiss: () => setDraftStatus(status),
-          clearLabel: t.common.clearFilters,
-          clearDisabled: !draftStatus && !status,
-          onClear: () => updateStatus(""),
-          apply: {
-            label: t.users.applyFilters,
-            disabled: draftStatus === status,
-            onApply: () => updateStatus(draftStatus),
-          },
+          ...filter.popover,
           children: (
             <Select
               label={copy.filterStatus}
               placeholder={copy.allStatuses}
-              value={draftStatus || null}
+              value={filter.value || null}
               onChange={(value) =>
-                setDraftStatus(csaPurchaseStatuses.find((option) => option === value) ?? "")
+                filter.setValue(csaPurchaseStatuses.find((option) => option === value) ?? "")
               }
               data={csaPurchaseStatuses.map((value) => ({ value, label: copy.statuses[value] }))}
-              comboboxProps={{ withinPortal: false, floatingStrategy: "fixed" }}
+              {...listFilterSelectProps}
               clearable
             />
           ),

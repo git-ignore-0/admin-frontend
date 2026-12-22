@@ -182,7 +182,7 @@ it("prints a pending order and uses the latest details when list statuses are st
   fireEvent.click(secondButton);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
   const invoice = within(await screen.findByRole("dialog", { name: "Print order" }));
-  expect(invoice.getByRole("heading", { name: "Invoice" })).toBeVisible();
+  expect(invoice.getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
   expect(invoice.getByRole("article")).toHaveTextContent(second.reference_code);
   expect(invoice.getByRole("article")).not.toHaveTextContent(first.reference_code);
   fireEvent.click(invoice.getByRole("tab", { name: "Order sheet" }));
@@ -214,7 +214,7 @@ it("opens the invoice for the clicked row and restores focus on Escape", async (
   fireEvent.click(await screen.findByRole("menuitem", { name: "Print order" }));
 
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByRole("heading", { name: "Invoice" })).toBeVisible();
+  expect(within(dialog).getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();
   expect(vi.mocked(api).mock.calls.map(([path]) => path)).toEqual([
     `admin/store-orders/${second.id}`,
   ]);
@@ -1100,6 +1100,8 @@ describe("Store order list", () => {
       ["Tổng phải trả", "total_desc", "descending"],
       ["Tổng phải trả", "total_asc", "ascending"],
       ["Ngày giao", "delivery_date_desc", "descending"],
+      ["Người nhận", "recipient_asc", "ascending"],
+      ["Người nhận", "recipient_desc", "descending"],
     ]) {
       await sortBy(name);
       await waitFor(() => expect(requested().get("sort")).toBe(sort));
@@ -1336,7 +1338,7 @@ it.each([
   },
 );
 
-it("shows the seven order states as filters", async () => {
+it("shows every order state as a filter", async () => {
   vi.mocked(apiEnvelope).mockResolvedValue({
     data: [storeOrderFixture({ status: "cancelled" })],
     meta: { page: 1, page_size: 20, total: 21 },
@@ -1344,7 +1346,7 @@ it("shows the seven order states as filters", async () => {
   view();
   await screen.findByRole("link", { name: /NFV-STORE-001/u });
   const tabs = within(screen.getByRole("radiogroup", { name: "Trạng thái" }));
-  expect(tabs.getAllByRole("radio")).toHaveLength(8);
+  expect(tabs.getAllByRole("radio")).toHaveLength(9);
   fireEvent.click(tabs.getByRole("radio", { name: "Hoàn thành" }));
   await waitFor(() =>
     expect(vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0]).toContain("status=completed"),

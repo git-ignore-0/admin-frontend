@@ -6,7 +6,8 @@ import type { AdminLocale } from "@/lib/admin-i18n";
 import { formatCommerceQuantity, formatCommercePrice } from "@/lib/commerce-quantity";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import {
-  productPrintLabels,
+  invoiceLineLabels,
+  otherPrintLocale,
   storeOrderInvoiceCopy,
   storeOrderInvoiceSeller,
   storeOrderQrImageUrl,
@@ -27,49 +28,80 @@ export function StoreOrderInvoice({
   location: string;
 }) {
   const c = storeOrderInvoiceCopy(locale);
-  const { quotaUsage, statuses } = storeOrdersCopy(locale);
+  const secondaryLocale = otherPrintLocale(locale);
+  const sub = storeOrderInvoiceCopy(secondaryLocale);
+  const orders = storeOrdersCopy(locale);
+  const secondaryOrders = storeOrdersCopy(secondaryLocale);
+
+  function pair(main: string, translation?: string) {
+    if (!translation || translation === main) return main;
+    return (
+      <span>
+        <span>{main}</span>{" "}
+        <small className={styles.translation} lang={secondaryLocale}>
+          ({translation})
+        </small>
+      </span>
+    );
+  }
+
   const seller = storeOrderInvoiceSeller;
   const recipient = order.shipping_address;
   const total = formatStoreMoney(order.total_vnd, locale);
   const money = (value: string) => formatStoreMoney(value, locale);
 
   return (
-    <article className={styles.invoice} lang={locale}>
-      <StoreOrderPrintHeader title={c.title} />
+    <article className={`${styles.invoice} ${styles.customer}`} lang={locale}>
+      <StoreOrderPrintHeader title={pair(c.title, sub.title)} />
 
       <dl className={styles.meta}>
-        <dt>{c.invoiceNumber}</dt>
+        <dt>{pair(c.invoiceNumber, sub.invoiceNumber)}</dt>
         <dd>{order.reference_code}</dd>
-        <dt>{c.dateOfIssue}</dt>
+        <dt>{pair(c.dateOfIssue, sub.dateOfIssue)}</dt>
         <dd>{formatAdminDate(order.placed_at)}</dd>
-        {order.status === "cancelled" && (
+        {order.delivery_date && (
           <>
-            <dt>{c.orderStatus}</dt>
+            <dt>{pair(c.deliveryDate, sub.deliveryDate)}</dt>
+            <dd>{formatAdminDate(order.delivery_date)}</dd>
+          </>
+        )}
+        {(order.status === "cancelled" || order.status === "returned") && (
+          <>
+            <dt>{pair(c.orderStatus, sub.orderStatus)}</dt>
             <dd>
-              <strong>{statuses.cancelled}</strong>
+              <strong>
+                {pair(orders.statuses[order.status], secondaryOrders.statuses[order.status])}
+              </strong>
             </dd>
           </>
         )}
         {order.payment_method && (
           <>
-            <dt>{c.paymentMethod}</dt>
-            <dd>{c.paymentMethods[order.payment_method]}</dd>
+            <dt>{pair(c.paymentMethod, sub.paymentMethod)}</dt>
+            <dd>
+              {pair(
+                c.paymentMethods[order.payment_method],
+                sub.paymentMethods[order.payment_method],
+              )}
+            </dd>
           </>
         )}
-        <dt>{c.paymentStatus}</dt>
-        <dd>{c.paymentStatuses[order.payment_status]}</dd>
+        <dt>{pair(c.paymentStatus, sub.paymentStatus)}</dt>
+        <dd>
+          {pair(c.paymentStatuses[order.payment_status], sub.paymentStatuses[order.payment_status])}
+        </dd>
       </dl>
 
       <div className={styles.parties}>
         <section className={styles.party}>
-          <h3 className={styles.partyTitle}>{c.seller}</h3>
+          <h3 className={styles.partyTitle}>{pair(c.seller, sub.seller)}</h3>
           <p>{seller.name}</p>
           {seller.address && <p>{seller.address}</p>}
           {seller.email && <p>{seller.email}</p>}
           {seller.phone && <p>{formatVietnamPhone(seller.phone)}</p>}
         </section>
         <section className={styles.party}>
-          <h3 className={styles.partyTitle}>{c.billTo}</h3>
+          <h3 className={styles.partyTitle}>{pair(orders.recipient, secondaryOrders.recipient)}</h3>
           <p>{recipient.recipient_name}</p>
           <p>{formatVietnamPhone(recipient.phone_number)}</p>
           {recipient.address && <p>{recipient.address}</p>}
@@ -80,33 +112,35 @@ export function StoreOrderInvoice({
       <table className={styles.table}>
         <thead>
           <tr>
-            <th>{c.description}</th>
-            <th className={styles.num}>{c.quantity}</th>
-            <th className={styles.num}>{c.unitPrice}</th>
-            <th className={styles.num}>{c.amount}</th>
+            <th>{pair(c.description, sub.description)}</th>
+            <th className={styles.num}>{pair(c.quantity, sub.quantity)}</th>
+            <th className={styles.num}>{pair(c.unitPrice, sub.unitPrice)}</th>
+            <th className={styles.num}>{pair(c.amount, sub.amount)}</th>
           </tr>
         </thead>
         <tbody>
           {order.lines.map((line) => {
-            const { name, unit } = productPrintLabels(line, locale);
+            const { name, secondaryName, unit, secondaryUnit } = invoiceLineLabels(line, locale);
+            const { quota_quantity: used, quota_units: units, cash_quantity: charged } = line;
             return (
               <tr key={line.id}>
                 <td>
-                  {name}
+                  <div className={styles.productName}>{pair(name, secondaryName)}</div>
                   {line.sale_mode !== "weight" && (
                     <div className={styles.sub}>
-                      {line.unit_size} {unit}
+                      {pair(`${line.unit_size} ${unit}`, secondaryUnit)}
                     </div>
                   )}
-                  {line.quota_quantity > 0 && (
+                  {used > 0 && (
                     <>
-                      <div className={styles.sub}>
-                        {quotaUsage
-                          .replace("{quantity}", String(line.quota_quantity))
-                          .replace("{units}", String(line.quota_units))}
+                      <div className={`${styles.sub} ${styles.usage}`}>
+                        {pair(c.benefits, sub.benefits)}{" "}
+                        {pair(`${used} ${c.items(used)}`, sub.items(used))}{" "}
+                        {pair(`${units} ${c.units(units)}`, sub.units(units))}
                       </div>
-                      <div className={styles.sub}>
-                        {c.chargedQuantity.replace("{quantity}", String(line.cash_quantity))}
+                      <div className={`${styles.sub} ${styles.usage}`}>
+                        {pair(c.charged, sub.charged)}{" "}
+                        {pair(`${charged} ${c.items(charged)}`, sub.items(charged))}
                       </div>
                     </>
                   )}
@@ -127,21 +161,21 @@ export function StoreOrderInvoice({
       <table className={styles.totals}>
         <tbody>
           <tr>
-            <th scope="row">{c.subtotal}</th>
+            <th scope="row">{pair(c.subtotal, sub.subtotal)}</th>
             <td>{money(order.subtotal_vnd)}</td>
           </tr>
           {order.coupon && (
             <tr>
-              <th scope="row">{c.discount}</th>
+              <th scope="row">{pair(c.discount, sub.discount)}</th>
               <td>−{money(order.discount_amount_vnd)}</td>
             </tr>
           )}
           <tr>
-            <th scope="row">{c.shippingFee}</th>
+            <th scope="row">{pair(c.shippingFee, sub.shippingFee)}</th>
             <td>{money(order.shipping_fee_vnd)}</td>
           </tr>
           <tr className={styles.strong}>
-            <th scope="row">{c.total}</th>
+            <th scope="row">{pair(c.total, sub.total)}</th>
             <td>{total}</td>
           </tr>
         </tbody>
@@ -149,7 +183,7 @@ export function StoreOrderInvoice({
 
       {order.payment_qr && (
         <section className={styles.qr}>
-          <h3 className={styles.partyTitle}>{c.qrTitle}</h3>
+          <h3 className={styles.partyTitle}>{pair(c.qrTitle, sub.qrTitle)}</h3>
           <div className={styles.qrImage}>
             {/* eslint-disable-next-line @next/next/no-img-element -- print document, remote VietQR image */}
             <img
@@ -165,7 +199,10 @@ export function StoreOrderInvoice({
             <img className={styles.qrLogo} src="/images/logo-mark.png" alt="" aria-hidden="true" />
           </div>
           <p className={styles.sub}>
-            {c.transferContent}: {order.payment_qr.transfer_content}
+            {pair(
+              `${c.transferContent}: ${order.payment_qr.transfer_content}`,
+              sub.transferContent,
+            )}
           </p>
         </section>
       )}

@@ -12,6 +12,7 @@ import { DataListPaper } from "@/components/data-list-paper";
 import { DataListRecordLink } from "@/components/data-list-record-link";
 import { ListState } from "@/components/list-state";
 import { ListToolbar, listFilterSelectProps } from "@/components/list-toolbar";
+import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 import { FormSelect, Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { openRecordFromRow } from "@/components/record-row-navigation";
@@ -41,8 +42,7 @@ export function TestimonialList() {
   const type = types.find((value) => value === params.get("type")) ?? "";
   const page = readAdminListPage(params);
   const [query, setQuery] = useState(search);
-  const [draftStatus, setDraftStatus] = useState<TestimonialStatus | "">(status);
-  const [draftType, setDraftType] = useState<TestimonialType | "">(type);
+  const filters = useListFilterDraft({ status, type });
   const activeFilterCount = Number(Boolean(status)) + Number(Boolean(type));
 
   useEffect(() => setQuery(search), [search]);
@@ -83,11 +83,6 @@ export function TestimonialList() {
       { scroll: false },
     );
   }, [loading, meta, page, params, router]);
-
-  function resetFilterDrafts() {
-    setDraftStatus(status);
-    setDraftType(type);
-  }
 
   const initialLoading = loading && items === null;
   const columns = [
@@ -202,28 +197,31 @@ export function TestimonialList() {
         filterPopover={{
           label: t.users.filter,
           activeCount: activeFilterCount,
-          onOpen: resetFilterDrafts,
-          onDismiss: resetFilterDrafts,
+          onOpen: filters.reset,
+          onDismiss: filters.reset,
           clearLabel: t.common.clearFilters,
-          clearDisabled: !status && !type && !draftStatus && !draftType,
+          clearDisabled: !status && !type && !filters.changed,
           onClear: () => {
-            setDraftStatus("");
-            setDraftType("");
-            navigate({ status: "", type: "", page: "" });
+            filters.setDraft({ status: "", type: "" });
+            if (activeFilterCount) navigate({ status: "", type: "", page: "" });
           },
           apply: {
             label: t.users.applyFilters,
-            disabled: draftStatus === status && draftType === type,
-            onApply: () => navigate({ status: draftStatus, type: draftType, page: "" }),
+            disabled: !filters.changed,
+            onApply: () =>
+              navigate({ status: filters.draft.status, type: filters.draft.type, page: "" }),
           },
           children: (
             <>
               <FormSelect
                 {...listFilterSelectProps}
                 label={t.testimonials.filterStatus}
-                value={draftStatus}
+                value={filters.draft.status}
                 onChange={(value) =>
-                  setDraftStatus(statuses.find((status) => status === value) ?? "")
+                  filters.setDraft((current) => ({
+                    ...current,
+                    status: statuses.find((status) => status === value) ?? "",
+                  }))
                 }
                 data={[
                   { value: "", label: t.testimonials.allStatuses },
@@ -233,8 +231,13 @@ export function TestimonialList() {
               <FormSelect
                 {...listFilterSelectProps}
                 label={t.testimonials.filterType}
-                value={draftType}
-                onChange={(value) => setDraftType(types.find((type) => type === value) ?? "")}
+                value={filters.draft.type}
+                onChange={(value) =>
+                  filters.setDraft((current) => ({
+                    ...current,
+                    type: types.find((type) => type === value) ?? "",
+                  }))
+                }
                 data={[
                   { value: "", label: t.testimonials.allTypes },
                   ...types.map((value) => ({ value, label: t.testimonials.types[value] })),
