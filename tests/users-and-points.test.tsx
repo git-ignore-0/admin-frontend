@@ -968,7 +968,6 @@ describe("users and points", () => {
     expect(screen.getByText(user.email)).toBeVisible();
     expect(screen.getByRole("img", { name: "Verified" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Account details" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Users" })).toHaveAttribute("href", "/users");
     expect(screen.getByRole("link", { name: "Manage points" })).toHaveAttribute(
       "href",
       `/points/${user.id}`,

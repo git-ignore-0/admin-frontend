@@ -414,7 +414,6 @@ const vi = {
     invitedAt: "Ngày giới thiệu",
     invitedLoading: "Đang tải người được giới thiệu…",
     invitedEmpty: "Người dùng này chưa giới thiệu ai.",
-    backLabel: "Người dùng",
     detailTitle: "Chi tiết người dùng",
     statuses: {
       active: "Đang hoạt động",
@@ -1846,7 +1845,6 @@ const en: AdminDictionary = {
     invitedAt: "Referral date",
     invitedLoading: "Loading invited users…",
     invitedEmpty: "This user has not invited anyone yet.",
-    backLabel: "Users",
     detailTitle: "User details",
     statuses: {
       active: "Active",

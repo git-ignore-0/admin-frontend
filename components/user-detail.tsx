@@ -4,7 +4,6 @@ import {
   Accordion,
   ActionIcon,
   Alert,
-  Anchor,
   Button,
   Divider,
   Drawer,
@@ -21,8 +20,8 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useClipboard, useMediaQuery } from "@mantine/hooks";
-import { IconArrowLeft, IconArrowRight, IconCheck, IconCopy } from "@tabler/icons-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { IconArrowRight, IconCheck, IconCopy } from "@tabler/icons-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type ComponentProps,
   type MouseEvent,
@@ -41,7 +40,7 @@ import { Icon, type IconName } from "@/components/admin-icon";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { ListState } from "@/components/list-state";
-import { DataState, Status } from "@/components/nfv-controls";
+import { Status } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { recordDetailDrawer } from "@/components/record-detail-drawer";
@@ -95,6 +94,7 @@ function UserDetailView({
   const { canMutate, captureMutationAccess } = useAdminUsersMutationAccess();
   const refreshUsers = useRefreshAdminUsers();
   const router = useRouter();
+  const pathname = usePathname();
   const params = useSearchParams();
   const backHref = adminUsersListHref(params);
   const breadcrumbs = useMemo(
@@ -251,7 +251,6 @@ function UserDetailView({
   const keepsDrawerOpen = navigationBlocked || addressEditing || textsEditing;
   const content = (
     <Stack gap="md" aria-busy={query.isFetching || undefined}>
-      {unavailable && !query.accessDenied && <DataState kind="empty" title={t.users.empty} />}
       {loadError && (!unavailable || query.accessDenied) && (
         <RecoveryAlert
           message={loadError}
@@ -260,8 +259,18 @@ function UserDetailView({
           onRetry={retryRead}
         />
       )}
-      {!user && !unavailable && query.isPending && !loadError && (
-        <DataState kind="loading" title={t.users.loading} />
+      {!user && (
+        <ListState
+          hasData={false}
+          isEmpty={unavailable && !query.accessDenied}
+          loading={!unavailable && query.isPending && !loadError}
+          empty={t.users.empty}
+          loadingLabel={t.users.loading}
+          // RecoveryAlert above owns read errors, including stale data kept on screen.
+          error=""
+          onRetry={retryRead}
+          retryLabel={t.common.retry}
+        />
       )}
       {user && (
         <>
@@ -317,7 +326,12 @@ function UserDetailView({
   const focusSuspend = !buttonsDisabled && focusAction === "suspend" && statusAction === "suspend";
   const focusReset = !buttonsDisabled && focusAction === "reset-password" && canReset;
   const actions = (statusAction || canReset) && (
-    <Group component="footer" {...recordDetailDrawer.footer} aria-label={copy.title}>
+    <Group
+      component="footer"
+      // The drawer footer is a pinned bar; on the page the actions are an ordinary row.
+      {...(drawer ? recordDetailDrawer.footer : { gap: "xs", justify: "space-between" })}
+      aria-label={copy.title}
+    >
       {statusAction === "suspend" && (
         <Button
           color="danger"
@@ -355,6 +369,9 @@ function UserDetailView({
       )}
     </Group>
   );
+
+  // A soft navigation back to the list, from the header, keeps this intercepted slot mounted.
+  if (!drawer && intercepted && pathname === "/users") return null;
 
   return (
     <>
@@ -397,31 +414,9 @@ function UserDetailView({
         <Stack
           component="article"
           gap="md"
-          bg="var(--background)"
           inert={activeDialog !== null || undefined}
           aria-labelledby={headingId}
         >
-          <Anchor
-            component={AdminNavigationLink}
-            href={backHref}
-            size="sm"
-            w="fit-content"
-            aria-disabled={navigationBlocked || undefined}
-            onClick={(event) => {
-              if (navigationBlocked || pendingSubmission.current) event.preventDefault();
-            }}
-            onNavigate={(event) => {
-              if (intercepted || navigationBlocked || pendingSubmission.current) {
-                event.preventDefault();
-                if (intercepted) closeDetail();
-              }
-            }}
-          >
-            <Group component="span" gap={6}>
-              <IconArrowLeft size={16} aria-hidden />
-              <span>{t.users.backLabel}</span>
-            </Group>
-          </Anchor>
           <UserDetailIdentity
             title={
               <Title

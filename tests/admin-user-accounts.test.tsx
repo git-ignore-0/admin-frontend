@@ -8,6 +8,7 @@ import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { AdminShell } from "@/components/admin-shell";
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { recordDetailDrawer } from "@/components/record-detail-drawer";
 import { ToastProvider } from "@/components/toast-provider";
 import { UserDetail } from "@/components/user-detail";
 import { UserDirectory } from "@/components/user-directory";
@@ -1319,10 +1320,6 @@ describe("CMS account administration", () => {
         const close = screen.getByRole("button", { name: "Close" });
         expect(close).toBeDisabled();
         fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-      } else {
-        const back = screen.getByRole("link", { name: "Users" });
-        expect(back).toHaveAttribute("aria-disabled", "true");
-        expect(fireEvent.click(back)).toBe(false);
       }
       expect(router.back).not.toHaveBeenCalled();
       await act(async () => write.resolve(Response.json({}, { status: 503 })));
@@ -1442,6 +1439,7 @@ describe("CMS account administration", () => {
     "shows the referral count and paginated Data List in %s account detail",
     async (viewport) => {
       if (viewport === "mobile") setMobileViewport();
+      window.history.replaceState(null, "", `/users/${userId}`);
       const nextPage = deferredResponse();
       const fetcher = vi.fn(async (path: string) => {
         if (path.endsWith("/invited-users?page=2")) return nextPage.promise;
@@ -2056,16 +2054,59 @@ describe("CMS account administration", () => {
     expect(screen.getByText("NFV1234567")).toBeVisible();
     expect(screen.getByRole("button", { name: "Suspend" }).closest("footer")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
-    const back = screen.getByRole("link", { name: "Users" });
-    expect(back).toHaveAttribute("href", "/users?search=garden&page=2");
-    fireEvent.click(back);
-    expect(router.back).toHaveBeenCalledOnce();
+    // The header breadcrumbs lead back to the list, as on the other detail pages.
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("leaves the list alone once the header leads back to it on mobile", async () => {
+    setMobileViewport();
+    window.history.replaceState(null, "", `/users/${userId}`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ data: user })),
+    );
+    const { rerender } = show(<UserDetail userId={userId} intercepted />);
+    expect(await screen.findByRole("heading", { name: user.name })).toBeVisible();
+
+    // A soft navigation keeps the intercepted slot mounted under the list.
+    window.history.replaceState(null, "", "/users?page=2");
+    rerender(scene(<UserDetail userId={userId} intercepted />));
+    expect(screen.queryByRole("heading", { name: user.name })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Suspend" })).toBeNull();
+  });
+
+  it("lays out the page actions without the drawer footer chrome on mobile", async () => {
+    setMobileViewport();
+    window.history.replaceState(null, "", `/users/${userId}`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ data: user })),
+    );
+    show(<UserDetail userId={userId} intercepted />);
+
+    const footer = (await screen.findByRole("button", { name: "Suspend" })).closest("footer");
+    expect(recordDetailDrawer.footer.className).toBeTruthy();
+    expect(footer).not.toHaveClass(recordDetailDrawer.footer.className);
+  });
+
+  it("shows the shared loading state while the account is read", () => {
+    window.history.replaceState(null, "", `/users/${userId}`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    show(<UserDetail userId={userId} />);
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(adminDictionaries.en.users.loading);
+    expect(status).not.toHaveClass("mantine-Alert-root");
   });
 
   it.each(["desktop", "mobile"] as const)(
     "drops protected detail and closes a reset dialog after a %s background read returns 403",
     async (viewport) => {
       if (viewport === "mobile") setMobileViewport();
+      window.history.replaceState(null, "", `/users/${userId}`);
       const protectedAccount = referralUser;
       const fetcher = vi
         .fn()
