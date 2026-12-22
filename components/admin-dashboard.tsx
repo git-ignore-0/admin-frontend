@@ -47,7 +47,7 @@ import { requestErrorMessage } from "@/lib/client-error";
 import { csaCustomerHref } from "@/lib/csa-customers-query";
 import { csaPurchaseHref } from "@/lib/csa-purchase-navigation";
 import { supplyRequestHref } from "@/lib/farm-supply-request-navigation";
-import { STOCK_LIST_PATH, stockProductHref } from "@/lib/stock-ledger-navigation";
+import { stockListHref, stockProductHref } from "@/lib/stock-ledger-navigation";
 import { storeOrderListHref } from "@/lib/store-orders";
 import classes from "./admin-dashboard.module.css";
 
@@ -425,7 +425,12 @@ function Overview({ data, today }: { data: Snapshot; today: string }) {
             </Text>
           )}
         </LinkedSection>
-        <LinkedSection title={c.stock} href={STOCK_LIST_PATH} link={c.viewStock}>
+        {/* The section lists products that ran out, so the link shows every product. */}
+        <LinkedSection
+          title={c.stock}
+          href={stockListHref({ stockStatus: "all" })}
+          link={c.viewStock}
+        >
           <Row
             href={supplyRequestHref({ ...firstPage, status: "pending" })}
             value={number(stock.pending_supply_requests)}

@@ -107,7 +107,7 @@ it("loads a single bound snapshot and links each workflow", async () => {
       "/csa-rounds/" + snapshot().csa.rounds[0].id,
       "/farm-supply-requests?status=pending",
       "/stock/products/" + snapshot().stock.out_of_stock_products[0].product_id,
-      "/stock",
+      "/stock?stock_status=all",
     ].sort(),
   );
 });

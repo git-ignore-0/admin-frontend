@@ -143,7 +143,7 @@ it("opens the product overview for all Farms while keeping Farm-specific stock l
     `/stock/receipts/new?farm=${farmId}`,
   );
   expect(screen.queryByText("Đang lọc:")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
   expect(screen.getByRole("combobox", { name: "Trang trại" })).toHaveValue("Trang trại A");
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
   expect(push).toHaveBeenLastCalledWith("/stock?search=xanh", { scroll: false });
@@ -341,17 +341,20 @@ it.each([
     label: "Sản phẩm",
     element: <StockList />,
     pathname: "/stock",
+    // The stock list counts its default "in stock" filter.
+    filter: "Bộ lọc (1)",
     report: { data: [ledgerRow], meta: ledgerMeta },
   },
   {
     label: "Trang trại",
     element: <StockProductDetail productId={productId} />,
     pathname: `/stock/products/${productId}`,
+    filter: "Bộ lọc",
     report: farmRows["admin/stock-ledger"],
   },
 ])(
   "sorts only by $label from its header, preserving history",
-  async ({ label, element, pathname, report }) => {
+  async ({ label, element, pathname, filter, report }) => {
     search = new URLSearchParams("history_page=4");
     respond({ "admin/stock-ledger": report });
     view(element);
@@ -382,8 +385,8 @@ it.each([
     }
     expect(paths()).toHaveLength(3);
     // The filter waits for the last read to finish.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Bộ lọc" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: filter })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: filter }));
     expect(screen.queryByRole("combobox", { name: "Sắp xếp" })).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Xóa bộ lọc" })).toBeDisabled();
   },
@@ -410,7 +413,7 @@ it("keeps filters on sort and keeps the sort on clear", async () => {
     "aria-sort",
     "descending",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (3)" }));
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
   expect(push).toHaveBeenLastCalledWith(`/stock?search=xanh&${monthPeriod}&sort=name_desc`, {
     scroll: false,
@@ -775,8 +778,8 @@ it("reuses the selected Farm option without an extra draft label request", async
   });
   view(<StockList />);
   await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
-  await waitFor(() => expect(screen.getByRole("dialog", { name: "Bộ lọc" })).toHaveFocus());
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  await waitFor(() => expect(screen.getByRole("dialog", { name: "Bộ lọc (1)" })).toHaveFocus());
   expect(paths()).not.toContain("/api/backend/admin/farms");
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("combobox", { name: "Trang trại" }));
@@ -812,7 +815,7 @@ it("cannot change a draft through an already-open Farm menu during background re
     </>,
   );
   await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
   const picker = screen.getByRole("combobox", { name: "Trang trại" });
   fireEvent.click(picker);
   const option = await screen.findByRole("option", { name: "Trang trại A" });
@@ -970,7 +973,7 @@ it("applies a category to the ledger and history, then clears it from history", 
     });
   view(<StockList />);
   await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
   const category = screen.getByRole("combobox", { name: "Danh mục" });
   await waitFor(() => expect(category).toBeEnabled());
   selectOption(category, categoryId);
@@ -1001,7 +1004,7 @@ it("explains an empty ledger when a saved category no longer exists and lets use
   });
   view(<StockList />);
   expect(await screen.findByText("Không có biến động khớp bộ lọc.")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (2)" }));
   expect(await screen.findByText("Danh mục đã chọn không còn trong danh sách.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
   expect(push).toHaveBeenLastCalledWith("/stock?search=rau", { scroll: false });
@@ -1024,7 +1027,7 @@ it.each([
   if (tab === "stock") await screen.findByRole("link", { name: "Cải ngọt" });
   else await screen.findByText("Dập");
   if (mode === "offline") act(() => onlineManager.setOnline(false));
-  fireEvent.click(screen.getByRole("button", { name: `Bộ lọc (${tab === "history" ? 3 : 2})` }));
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc (3)" }));
   if (mode === "offline") {
     expect(await screen.findByText("Đang chờ kết nối mạng.")).toBeVisible();
     expect(paths()).not.toContain("/api/backend/admin/store-categories");
@@ -1152,4 +1155,73 @@ it("waits offline without showing old rows and loads the requested sort on recon
   );
   expect(screen.getByText(product.name_vi)).toBeVisible();
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+const ledgerStatuses = () =>
+  fetchMock.mock.calls
+    .map(([url]) => new URL(url, "https://admin.test"))
+    .filter((url) => url.pathname.endsWith("stock-ledger"))
+    .map((url) => url.searchParams.get("stock_status"));
+
+async function chooseStockStatus(current: string, next: string) {
+  fireEvent.click(await screen.findByRole("button", { name: current }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Tình trạng hàng" }));
+  fireEvent.click(await screen.findByRole("option", { name: next }));
+  fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+}
+
+it("lists products in stock by default and applies another stock status from page 1", async () => {
+  search = new URLSearchParams("page=3");
+  respond({
+    "admin/store-categories": { data: [] },
+    "admin/stock-ledger": { data: [ledgerRow], meta: { ...ledgerMeta, page: 3, total: 90 } },
+  });
+  view(<StockList />);
+  await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
+  expect(ledgerStatuses()).toEqual(["in_stock"]);
+
+  await chooseStockStatus("Bộ lọc (1)", "Hết hàng");
+  expect(push).toHaveBeenLastCalledWith("/stock?stock_status=out_of_stock", { scroll: false });
+});
+
+it("counts no filter for every status and clears back to in stock", async () => {
+  respond({
+    "admin/store-categories": { data: [] },
+    "admin/stock-ledger": { data: [ledgerRow], meta: ledgerMeta },
+  });
+  view(<StockList />);
+  await screen.findByRole("table", { name: "Bảng nhập – xuất – tồn" });
+
+  await chooseStockStatus("Bộ lọc (1)", "Tất cả");
+  expect(push).toHaveBeenLastCalledWith("/stock?stock_status=all", { scroll: false });
+  navigate("stock_status=all");
+  await waitFor(() => expect(ledgerStatuses()).toEqual(["in_stock", "all"]));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Bộ lọc" })).toBeEnabled());
+
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(push).toHaveBeenLastCalledWith("/stock", { scroll: false });
+});
+
+it.each([
+  { params: "", empty: "Không có biến động khớp bộ lọc." },
+  { params: "stock_status=all", empty: "Không có biến động kho trong kỳ này." },
+])("explains an empty stock list for '$params'", async ({ params, empty }) => {
+  search = new URLSearchParams(params);
+  respond({ "admin/stock-ledger": { data: [], meta: { ...ledgerMeta, total: 0 } } });
+  view(<StockList />);
+
+  expect(await screen.findByText(empty)).toBeVisible();
+});
+
+it("neither filters nor offers the stock status on one product's screen", async () => {
+  search = new URLSearchParams("stock_status=out_of_stock");
+  respond(farmRows);
+  view(<StockProductDetail productId={productId} />);
+  await screen.findByRole("heading", { name: "Cải ngọt" });
+
+  expect(ledgerStatuses()).toEqual([null]);
+  fireEvent.click(screen.getByRole("button", { name: "Bộ lọc" }));
+  expect(screen.getByRole("combobox", { name: "Trang trại" })).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Tình trạng hàng" })).not.toBeInTheDocument();
 });

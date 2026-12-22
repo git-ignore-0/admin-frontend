@@ -5,6 +5,7 @@ import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import { isCommerceSaleMode, type CommerceSaleMode } from "@/lib/commerce-quantity";
+import type { StockStatus } from "@/lib/stock-status";
 import { stockWriteOffKinds, type ListSort, type PaginationMeta } from "@/lib/types";
 
 export const stockHistoryTypes = ["receipt", "sale", "return", ...stockWriteOffKinds] as const;
@@ -149,6 +150,8 @@ export type StockLedgerFilter<G extends StockLedgerGroup = StockLedgerGroup> = S
   categoryId?: string;
   productId?: string;
   search: string;
+  /** Product rows only; Core reads a missing value as every status. */
+  stockStatus?: StockStatus;
   sort: StockLedgerSort;
   page: number;
 };
@@ -358,6 +361,7 @@ export function listStockLedger<G extends StockLedgerGroup>(
   if (filter.farmId) params.set("farm_id", filter.farmId);
   if (filter.productId) params.set("product_id", filter.productId);
   if (filter.search) params.set("search", filter.search);
+  if (filter.stockStatus) params.set("stock_status", filter.stockStatus);
   return apiEnvelope<StockLedgerRow[], StockLedgerMeta<G>>(`admin/stock-ledger?${params}`, {
     signal,
   }).then((payload) => {

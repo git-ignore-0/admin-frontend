@@ -1012,6 +1012,10 @@ const vi = {
     confirmDelete: "Xóa",
     deleting: "Đang xóa…",
   },
+  stockStatus: {
+    label: "Tình trạng hàng",
+    options: { in_stock: "Còn hàng", out_of_stock: "Hết hàng", all: "Tất cả" },
+  },
   phoneInput: {
     label: "Số điện thoại",
     placeholder: "0912345678",
@@ -2443,6 +2447,10 @@ const en: AdminDictionary = {
     deleteBody: "Delete “{name}”? The backend will reject this if the item is in use.",
     confirmDelete: "Delete",
     deleting: "Deleting…",
+  },
+  stockStatus: {
+    label: "Stock",
+    options: { in_stock: "In stock", out_of_stock: "Out of stock", all: "All" },
   },
   phoneInput: {
     label: "Phone number",

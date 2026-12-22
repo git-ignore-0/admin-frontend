@@ -44,6 +44,7 @@ import {
 } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
 import type { StockLedgerView } from "@/lib/stock-ledger-navigation";
+import { narrowsByStock, type StockStatus } from "@/lib/stock-status";
 
 type StockLedgerChange = Partial<{
   search: string;
@@ -51,6 +52,7 @@ type StockLedgerChange = Partial<{
   page: number;
   farmId: string | null;
   categoryId: string | null;
+  stockStatus: StockStatus;
 }>;
 
 type Props = {
@@ -58,6 +60,8 @@ type Props = {
   farmId?: string;
   categoryId?: string;
   productId?: string;
+  /** Filters the product rows; Core rejects it for the Farm rows of one product. */
+  stockStatus?: StockStatus;
   view: StockLedgerView;
   searchable?: boolean;
   onChange: (change: StockLedgerChange) => void;
@@ -105,6 +109,7 @@ export function StockLedgerPanel({
   farmId,
   categoryId,
   productId,
+  stockStatus,
   view,
   searchable = false,
   farmFilter,
@@ -115,10 +120,20 @@ export function StockLedgerPanel({
 }: Props) {
   const { locale, t } = useAdminI18n();
   const s = stockLedgerCopy(locale);
-  const filterPopover = useStockFilters({ farmId, categoryId, productId, farmFilter, onChange });
+  const rowStatus = group === "product" ? stockStatus : undefined;
+  const filterPopover = useStockFilters({
+    farmId,
+    categoryId,
+    productId,
+    stockStatus: rowStatus,
+    farmFilter,
+    onChange,
+  });
   const sortFocus = useRef<string | null>(null);
   const [searchDraft, setSearchDraft] = useState(view.search);
-  const result = useQuery(stockLedgerQuery({ ...view, group, farmId, categoryId, productId }));
+  const result = useQuery(
+    stockLedgerQuery({ ...view, group, farmId, categoryId, productId, stockStatus: rowStatus }),
+  );
   const denied = isProtectedDataError(result.error);
   // A previous filter's rows would link to this filter's pages: show loading instead.
   const data = denied || result.isPlaceholderData ? undefined : result.data;
@@ -418,7 +433,11 @@ export function StockLedgerPanel({
               loadingLabel={s.loadingLedger}
               hasData={Boolean(data)}
               isEmpty={data?.data.length === 0}
-              empty={categoryId || farmId || view.search ? s.stockFilteredEmpty : s.ledgerEmpty}
+              empty={
+                categoryId || farmId || view.search || narrowsByStock(rowStatus)
+                  ? s.stockFilteredEmpty
+                  : s.ledgerEmpty
+              }
               error={showingError ? requestErrorMessage(result.error, t) : ""}
               onRetry={() => void result.refetch({ cancelRefetch: false })}
               retryLabel={t.common.retry}

@@ -277,6 +277,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
         "is_published",
         "order_kind",
         "product_ids",
+        "stock_status",
         "sort",
         "locale",
       ];

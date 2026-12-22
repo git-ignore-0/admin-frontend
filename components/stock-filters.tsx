@@ -7,10 +7,12 @@ import type { ReactNode } from "react";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { FarmProductCategoryFilter } from "@/components/farm-product-category-filter";
 import { listFilterSelectProps, type ListFilterOptions } from "@/components/list-toolbar";
+import { StockStatusSelect } from "@/components/stock-status-select";
 import { requestErrorMessage } from "@/lib/client-error";
 import { listStoreCategories } from "@/lib/commerce-api";
 import { stockHistoryTypes, type StockHistoryType } from "@/lib/stock-ledger-api";
 import { stockLedgerCopy } from "@/lib/stock-ledger-copy";
+import { DEFAULT_STOCK_STATUS, narrowsByStock, type StockStatus } from "@/lib/stock-status";
 import { useListFilterDraft } from "@/lib/use-list-filter-draft";
 
 function StockCategoryFilter({
@@ -59,12 +61,14 @@ export type StockFarmFilter = (
 
 /**
  * The screen resets both pages when the shared Farm, category or movement type changes.
- * Pass `types` (empty for none) only where the movement type is a filter, as on the history.
+ * Pass `types` (empty for none) only where the movement type is a filter, as on the history,
+ * and `stockStatus` only where rows are filtered by it, as on the stock list.
  */
 export function useStockFilters({
   farmId,
   categoryId,
   types,
+  stockStatus,
   productId,
   farmFilter,
   onChange,
@@ -72,12 +76,14 @@ export function useStockFilters({
   farmId?: string;
   categoryId?: string;
   types?: readonly StockHistoryType[];
+  stockStatus?: StockStatus;
   productId?: string;
   farmFilter: StockFarmFilter;
   onChange: (change: {
     farmId: string | null;
     categoryId: string | null;
     types?: readonly StockHistoryType[] | null;
+    stockStatus?: StockStatus;
   }) => void;
 }): ListFilterOptions {
   const { locale, t } = useAdminI18n();
@@ -87,14 +93,19 @@ export function useStockFilters({
     categoryId: categoryId ?? null,
     farmId: farmId ?? null,
     types: types ?? [],
+    stockStatus: stockStatus ?? null,
   });
-  const applied =
+  const narrowed =
     Number(Boolean(farmId)) + Number(Boolean(categoryId)) + Number(Boolean(types?.length));
+  const applied = narrowed + Number(narrowsByStock(stockStatus));
+  // Clearing returns to the defaults, which for the stock status still narrows the list.
+  const atDefaults = !narrowed && (!stockStatus || stockStatus === DEFAULT_STOCK_STATUS);
   const apply = () =>
     onChange({
       farmId: filters.draft.farmId,
       categoryId: filters.draft.categoryId,
       ...(hasTypes ? { types: filters.draft.types.length ? filters.draft.types : null } : {}),
+      ...(filters.draft.stockStatus ? { stockStatus: filters.draft.stockStatus } : {}),
     });
   return {
     label: t.users.filter,
@@ -102,11 +113,17 @@ export function useStockFilters({
     clearLabel: t.common.clearFilters,
     onOpen: filters.reset,
     onDismiss: filters.reset,
-    clearDisabled: !applied && !filters.changed,
+    clearDisabled: atDefaults && !filters.changed,
     onClear: () => {
-      filters.setDraft({ farmId: null, categoryId: null, types: [] });
-      if (applied)
-        onChange({ farmId: null, categoryId: null, ...(hasTypes ? { types: null } : {}) });
+      const cleared = stockStatus ? DEFAULT_STOCK_STATUS : null;
+      filters.setDraft({ farmId: null, categoryId: null, types: [], stockStatus: cleared });
+      if (!atDefaults)
+        onChange({
+          farmId: null,
+          categoryId: null,
+          ...(hasTypes ? { types: null } : {}),
+          ...(cleared ? { stockStatus: cleared } : {}),
+        });
     },
     apply: {
       label: t.users.applyFilters,
@@ -122,6 +139,14 @@ export function useStockFilters({
           <StockCategoryFilter
             value={filters.draft.categoryId}
             onChange={(value) => filters.setDraft((current) => ({ ...current, categoryId: value }))}
+          />
+        )}
+        {filters.draft.stockStatus && (
+          <StockStatusSelect
+            value={filters.draft.stockStatus}
+            onChange={(value) =>
+              filters.setDraft((current) => ({ ...current, stockStatus: value }))
+            }
           />
         )}
         {hasTypes && (

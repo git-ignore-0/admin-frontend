@@ -122,6 +122,7 @@ it("reads ledger pages with product counts or Farm totals", async () => {
     end: "2026-12-31",
     group: "product",
     farmId,
+    stockStatus: "in_stock",
     search: "cải",
     sort: "name_asc",
     page: 1,
@@ -129,7 +130,7 @@ it("reads ledger pages with product counts or Farm totals", async () => {
   expect(products.meta.summary).toEqual(summary);
   expect(fetchMock.mock.calls[0][0]).toBe(
     "/api/backend/admin/stock-ledger?start=2026-12-01&end=2026-12-31&group=product&sort=name_asc" +
-      `&page=1&farm_id=${farmId}&search=c%E1%BA%A3i`,
+      `&page=1&farm_id=${farmId}&search=c%E1%BA%A3i&stock_status=in_stock`,
   );
 
   const farmRow = { ...ledgerRow, product: undefined, farm };

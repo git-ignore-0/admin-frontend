@@ -19,6 +19,7 @@ import {
   readStockFarm,
   readStockHistoryView,
   readStockLedgerView,
+  readStockStatusParam,
   readStockTab,
   stockListHref,
   stockProductHref,
@@ -50,7 +51,8 @@ export function StockList() {
         ...change,
         ...(change.farmId !== undefined ||
         change.categoryId !== undefined ||
-        change.types !== undefined
+        change.types !== undefined ||
+        change.stockStatus !== undefined
           ? { page: 1, historyPage: 1 }
           : {}),
       }),
@@ -99,6 +101,7 @@ export function StockList() {
               group="product"
               categoryId={categoryId}
               farmId={farmId}
+              stockStatus={readStockStatusParam(search)}
               view={view}
               searchable
               farmFilter={farmFilter}

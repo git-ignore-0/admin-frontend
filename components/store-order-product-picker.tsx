@@ -18,6 +18,7 @@ import { ProductPickerToolbar } from "@/components/product-picker-toolbar";
 import { listFilterSelectProps } from "@/components/list-toolbar";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { SelectionDialog } from "@/components/selection-dialog";
+import { StockStatusSelect } from "@/components/stock-status-select";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
 import { storeOrderProductKind, type StoreOrderInitialStatus } from "@/lib/admin-store-order-api";
 import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
@@ -26,6 +27,7 @@ import { formatDecimalInput } from "@/lib/numeric-input";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { MAX_ORDER_LINES, storeOrderProductName } from "@/lib/store-order-draft";
 import { formatCommercePrice } from "@/lib/commerce-quantity";
+import { DEFAULT_STOCK_STATUS, narrowsByStock } from "@/lib/stock-status";
 import type { StoreProduct } from "@/lib/types";
 
 const pickerCopy = {
@@ -96,17 +98,34 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   // Waiting orders start on the products that are on sale; a delivered order sees them all.
+  const defaultProductStatus = status === "delivered" ? "all" : "active";
   const [productStatus, setProductStatus] = useState<"all" | "active" | "discontinued">(
-    status === "delivered" ? "all" : "active",
+    defaultProductStatus,
   );
   const [categoryId, setCategoryId] = useState("");
-  const filters = useListFilterDraft({ category: categoryId, status: productStatus });
+  const [stockStatus, setStockStatus] = useState(DEFAULT_STOCK_STATUS);
+  const filters = useListFilterDraft({
+    category: categoryId,
+    status: productStatus,
+    stockStatus,
+  });
+  // Clearing returns to the defaults, which for the stock status still narrows the list.
+  const atDefaults =
+    !categoryId && productStatus === defaultProductStatus && stockStatus === DEFAULT_STOCK_STATUS;
   const [selection, setSelection] = useState(() => new Map<string, Selection>());
   const [reviewing, setReviewing] = useState(false);
   const [filterOpened, setFilterOpened] = useState(false);
   const [checking, setChecking] = useState(false);
   const [verificationError, setVerificationError] = useState<unknown>(null);
-  const queryKey = ["store-products", "order-picker", search, categoryId, productStatus, page];
+  const queryKey = [
+    "store-products",
+    "order-picker",
+    search,
+    categoryId,
+    productStatus,
+    stockStatus,
+    page,
+  ];
   const query = useQuery({
     queryKey,
     // Browse every orderable and discontinued product; the status decides which can be chosen.
@@ -116,6 +135,7 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
           page,
           search,
           order_kind: "historical",
+          stock_status: stockStatus,
           ...(categoryId && { category_id: categoryId }),
           ...(productStatus !== "all" && { status: productStatus }),
         },
@@ -181,9 +201,10 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
     if (page === 1 && search === normalized) void refetch();
   }
 
-  function applyFilter(change: { category: string; status: typeof productStatus }) {
+  function applyFilter(change: typeof filters.draft) {
     setCategoryId(change.category);
     setProductStatus(change.status);
+    setStockStatus(change.stockStatus);
     setPage(1);
   }
 
@@ -397,7 +418,8 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
               label: t.users.filter,
               activeCount:
                 (categoryId ? 1 : 0) +
-                (productStatus !== (status === "delivered" ? "all" : "active") ? 1 : 0),
+                (productStatus !== defaultProductStatus ? 1 : 0) +
+                Number(narrowsByStock(stockStatus)),
               clearLabel: t.common.clearFilters,
               onOpen: () => {
                 filters.reset();
@@ -407,17 +429,15 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
                 filters.reset();
                 setFilterOpened(false);
               },
-              clearDisabled:
-                !categoryId &&
-                productStatus === (status === "delivered" ? "all" : "active") &&
-                !filters.changed,
+              clearDisabled: atDefaults && !filters.changed,
               onClear: () => {
                 const next = {
                   category: "",
-                  status: status === "delivered" ? ("all" as const) : ("active" as const),
-                };
+                  status: defaultProductStatus,
+                  stockStatus: DEFAULT_STOCK_STATUS,
+                } as const;
                 filters.setDraft(next);
-                if (categoryId || productStatus !== next.status) applyFilter(next);
+                if (!atDefaults) applyFilter(next);
               },
               apply: {
                 label: t.users.applyFilters,
@@ -442,6 +462,13 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
                     value={filters.draft.category}
                     onChange={(value) =>
                       filters.setDraft((current) => ({ ...current, category: value ?? "" }))
+                    }
+                  />
+                  <StockStatusSelect
+                    disabled={checking || denied}
+                    value={filters.draft.stockStatus}
+                    onChange={(value) =>
+                      filters.setDraft((current) => ({ ...current, stockStatus: value }))
                     }
                   />
                   <Select
@@ -484,7 +511,8 @@ function ProductSelection({ status, selected, onClose, onAdd }: Omit<PickerProps
         state: {
           empty: reviewing ? copy.noSelection : catalog.noProducts,
           noResults:
-            !reviewing && (search || categoryId || productStatus !== "all")
+            !reviewing &&
+            (search || categoryId || productStatus !== "all" || narrowsByStock(stockStatus))
               ? catalog.noMatchingProducts
               : undefined,
           error: reviewing && !denied ? "" : error,
