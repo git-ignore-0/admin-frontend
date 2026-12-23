@@ -57,11 +57,13 @@ export function storeLineEditDraftFromOrder<P extends StoreLineEditProduct = Sto
 }
 
 /** The saved quantity of each line when the Admin began editing, by Product. */
-export type StoreLineEditBase = ReadonlyMap<string, string>;
+export type StoreLineEditBase = ReadonlyMap<string, number>;
 
-export function storeLineEditBase(order: StoreOrder, locale: AdminLocale): StoreLineEditBase {
+export function storeLineEditBase(order: StoreOrder): StoreLineEditBase {
   return new Map(
-    storeLineEditDraftFromOrder(order, locale).map((row) => [row.productId, row.quantity]),
+    order.lines
+      .filter((line) => line.quantity > 0)
+      .map((line) => [line.product_id.toLowerCase(), line.quantity]),
   );
 }
 
@@ -81,7 +83,9 @@ export function rebaseStoreLineEditDraft<P extends StoreLineEditProduct>(
   );
   const rows: StoreLineEditRow<P>[] = [];
   for (const row of draft) {
-    const untouched = !row.product && base.get(row.productId) === row.quantity;
+    // By value, not text: the Admin may have typed in another language.
+    const quantity = parsePrepareQuantity(row, { sale_mode: row.saleMode }, locale);
+    const untouched = !row.product && quantity !== null && base.get(row.productId) === quantity;
     const now = current.get(row.productId);
     if (!untouched) rows.push(row);
     else if (now) rows.push(now);

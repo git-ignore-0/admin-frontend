@@ -65,7 +65,7 @@ export function useStoreLineEdit(order: StoreOrder | null, locale: AdminLocale) 
     if (!order) return;
     setDraft((current) => ({
       rows: update(visibleRows(current, order, locale)),
-      base: storeLineEditBase(order, locale),
+      base: storeLineEditBase(order),
       version: order.updated_at,
     }));
   }

@@ -674,19 +674,26 @@ describe("Editing lines while preparing", () => {
     expect(screen.queryByText("Cải ngọt")).toBeNull();
   });
 
-  it("shows a stock problem under the Product it concerns and keeps the edits", async () => {
+  it.each([
+    ["store_stock_changed", 409, "Kho không còn đủ cho số lượng này."],
+    [
+      "store_quantity_invalid",
+      400,
+      "Số lượng nằm ngoài mức mua tối thiểu hoặc tối đa của sản phẩm này.",
+    ],
+  ])("shows %s under the Product it concerns and keeps the edits", async (code, status, text) => {
     const item = editable();
     view(item);
     const quantity = (
       await screen.findAllByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" })
     )[0];
     vi.mocked(api).mockRejectedValueOnce(
-      Object.assign(new Error("store_stock_changed"), {
-        status: 409,
+      Object.assign(new Error(code), {
+        status,
         payload: {
           errors: [
             {
-              code: "store_stock_changed",
+              code,
               context: { product_id: item.lines[1].product_id, available_quantity: 4 },
             },
           ],
@@ -695,9 +702,7 @@ describe("Editing lines while preparing", () => {
     );
     fireEvent.change(quantity, { target: { value: "9" } });
     const item2 = screen.getAllByRole("listitem")[1];
-    expect(await within(item2).findByRole("alert")).toHaveTextContent(
-      "Kho không còn đủ cho số lượng này.",
-    );
+    expect(await within(item2).findByRole("alert")).toHaveTextContent(text);
     expect(quantity).toHaveValue("9");
     expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
   });

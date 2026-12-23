@@ -431,6 +431,24 @@ describe("Store order admin domain", () => {
       });
     });
 
+    it("still knows an untouched weighed line after the Admin switches language", () => {
+      const [first] = editable().lines;
+      const weighed = {
+        ...first,
+        sale_mode: "weight" as const,
+        quantity: 1500,
+        ordered_quantity: 1500,
+      };
+      const before = order({ status: "preparing", lines: [weighed] });
+      // Rows typed in Vietnamese ("1,5"); the newer copy is read in English.
+      const base = storeLineEditBase(before);
+      const draft = storeLineEditDraftFromOrder(before, "vi");
+      const after = order({ status: "preparing", lines: [{ ...weighed, quantity: 1200 }] });
+      expect(rebaseStoreLineEditDraft(draft, base, after, "en").map((row) => row.quantity)).toEqual(
+        ["1.2"],
+      );
+    });
+
     it("moves the lines the Admin left alone onto a newer copy of the order", () => {
       const [first] = editable().lines;
       const third = { ...first, id: "99999999-9999-4999-8999-999999999999", product_id: productId };
@@ -440,7 +458,7 @@ describe("Store order admin domain", () => {
         product_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       };
       const before = order({ status: "preparing", lines: [first, third, fourth] });
-      const base = storeLineEditBase(before, "vi");
+      const base = storeLineEditBase(before);
       // The Admin changes the first line and removes the fourth.
       const draft = storeLineEditDraftFromOrder(before, "vi")
         .filter((row) => row.lineId !== fourth.id)
