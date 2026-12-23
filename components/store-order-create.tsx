@@ -76,6 +76,7 @@ import {
   validateStoreOrderDraft,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
+import { followStoreOrderFarmOptions } from "@/lib/store-order-farm-choice";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreProduct } from "@/lib/types";
 import { currentRejection, useOrderRejection } from "@/lib/use-order-rejection";
@@ -347,20 +348,14 @@ export function StoreOrderCreate({
     setDraft((current) => {
       let changed = false;
       const lines = current.lines.map((line) => {
-        const row = suggestion.lines.find((candidate) => candidate.product_id === line.product.id);
-        const quantity = quantities.get(line.product.id);
-        if (!row || quantity === undefined || current.status === "delivered" || line.rejectedFarmId)
-          return line;
-        if (line.farmId) {
-          const selected = row.farms.find((farm) => farm.farm_id === line.farmId);
-          if (selected && selected.available_quantity >= quantity) return line;
-          changed = true;
-          return { ...line, farmId: "", rejectedFarmId: line.farmId };
-        }
-        const proposed = row.farms.find((farm) => farm.farm_id === row.suggested_farm_id);
-        if (!proposed || proposed.available_quantity < quantity) return line;
-        changed = true;
-        return { ...line, farmId: proposed.farm_id };
+        if (current.status === "delivered") return line;
+        const next = followStoreOrderFarmOptions(
+          line,
+          suggestion.lines.find((candidate) => candidate.product_id === line.product.id),
+          quantities.get(line.product.id),
+        );
+        if (next !== line) changed = true;
+        return next;
       });
       return changed ? { ...current, lines } : current;
     });

@@ -1,0 +1,19 @@
+/* Quantity (and price) keep a small fixed width. The Farm fills the rest of the row and drops to
+   its own row, full width, when less than its minimum width is left. Shared by the create form
+   and the lines of an order being prepared. */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-xs);
+  align-items: flex-start;
+}
+
+.field {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+.farmField {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}

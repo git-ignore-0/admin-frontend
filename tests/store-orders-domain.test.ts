@@ -338,7 +338,9 @@ describe("Store order admin domain", () => {
         "vi",
       );
       const draft = added.map((row) =>
-        row.productId === productId ? { ...row, quantity: "2", useQuota: true } : row,
+        row.productId === productId
+          ? { ...row, quantity: "2", useQuota: true, farmId: "farm-b" }
+          : row,
       );
       expect(inspectStoreLineEditDraft(item, draft, "vi")).toMatchObject({
         dirty: true,
@@ -350,9 +352,26 @@ describe("Store order admin domain", () => {
             use_quota: true,
             expected_unit_price_vnd: 25000,
             sale_mode: "unit",
+            farm_id: "farm-b",
           },
         ],
       });
+    });
+
+    it("asks Farms for an added Product and saves nothing until one is chosen", () => {
+      const item = editable();
+      const draft = addStoreLineEditProducts(
+        storeLineEditDraftFromOrder(item, "vi"),
+        item,
+        [product],
+        "vi",
+      ).map((row) => (row.productId === productId ? { ...row, quantity: "2" } : row));
+      const inspection = inspectStoreLineEditDraft(item, draft, "vi");
+      expect(inspection.lines).toBeNull();
+      expect(inspection.errors.get(productId)).toBe("farm");
+      expect(inspection.farmRequests).toEqual([
+        { product_id: productId, quantity: 2, sale_mode: "unit" },
+      ]);
     });
 
     it("brings a removed line back by its Product at the quantity the customer ordered", () => {

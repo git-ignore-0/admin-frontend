@@ -3,29 +3,11 @@
   overflow-wrap: anywhere;
 }
 
-/* Quantity and price keep a small fixed width. The Farm of a waiting order fills the rest of the
-   row and drops to its own row, full width, when less than its minimum width is left. */
-.productControls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--mantine-spacing-xs);
-  align-items: flex-start;
-}
-
-.productField {
-  flex: 0 1 auto;
-  min-inline-size: 0;
-}
-
+/* The row itself is shared: see store-order-line-controls.module.css. */
 .quantityField {
   inline-size: 6.35rem;
 }
 
 .priceField {
   inline-size: 10rem;
-}
-
-.farmField {
-  flex: 1 1 14rem;
-  min-inline-size: 0;
 }

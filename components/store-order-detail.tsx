@@ -769,6 +769,9 @@ function StoreOrderDetailContent({
       reload =
         caught.message === "store_order_state_conflict" ||
         caught.message === "store_idempotency_conflict";
+      // A Farm short of stock or unusable: read the Farms again so the choice follows.
+      if (caught.message === "store_stock_changed" || caught.message === "store_farm_invalid")
+        lineEdit.refreshFarms();
       const problem = lineEditFeedbackFor(caught, current, dictionary);
       setLineEditFeedback(
         kind === "unknown" ? { message: `${problem.message} ${copy.mutationUncertain}` } : problem,
@@ -969,6 +972,8 @@ function StoreOrderDetailContent({
                     errors: lineEdit.errors,
                     preview: lineEdit.preview?.order,
                     quotaEligible: lineEdit.quotaEligible,
+                    farmOptions: lineEdit.farmOptions,
+                    farmPending: lineEdit.farmPending,
                     productErrors:
                       lineProblem?.productId !== undefined && lineProblemRow
                         ? new Map([[lineProblem.productId, lineProblem.message]])

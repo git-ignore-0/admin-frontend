@@ -31,6 +31,7 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
+import { StoreOrderFarmSelect } from "@/components/store-order-farm-select";
 import { FormSelect } from "@/components/nfv-controls";
 import { MAX_ORDER_LINES } from "@/lib/backend-target";
 import { formatAdminDate } from "@/lib/admin-date";
@@ -43,14 +44,17 @@ import {
 } from "@/lib/store-line-edit";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { storeOrderProductName } from "@/lib/store-order-draft";
+import type { StoreOrderFarmOptionsRow } from "@/lib/store-order-farm-choice";
 import {
   formatStoreMoney,
+  parsePrepareQuantity,
   type inspectStorePrepareDraft,
   type StorePrepareDraft,
 } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreOrder, StoreOrderAllocation, StoreProduct } from "@/lib/types";
 import styles from "./store-order-detail.module.css";
+import lineControls from "./store-order-line-controls.module.css";
 
 type FarmSelections = ReturnType<typeof inspectStorePrepareDraft>["selections"];
 type FarmSelection = NonNullable<ReturnType<FarmSelections["get"]>>;
@@ -63,7 +67,10 @@ type StoreOrderProductsProps = {
   /** While the order takes `edit_lines`: the lines as the Admin edits them, before saving. */
   edit?: {
     rows: StoreLineEditDraft<StoreProduct>;
-    errors: ReadonlyMap<string, "outOfRange" | "missing">;
+    errors: ReadonlyMap<string, "outOfRange" | "missing" | "farm">;
+    /** The Farms that can fill each Product added, by Product; none while they load. */
+    farmOptions?: ReadonlyMap<string, StoreOrderFarmOptionsRow>;
+    farmPending?: boolean;
     /** Core's figures for the edited lines, once it has answered. */
     preview?: StoreOrder;
     /** Products a line added now could pay for with CSA points. */
@@ -74,7 +81,9 @@ type StoreOrderProductsProps = {
     onAdd: () => void;
     onEdit: (
       key: string,
-      values: Partial<Pick<EditRow, "quantity" | "locale" | "useQuota">>,
+      values: Partial<
+        Pick<EditRow, "quantity" | "locale" | "useQuota" | "farmId" | "rejectedFarmId">
+      >,
     ) => void;
     onRemove: (key: string) => void;
     /** Totals, messages and the save button, under the lines. */
@@ -138,11 +147,14 @@ function SourceSnapshot({
 
 function SupplyingFarmSelect({
   selection,
+  labelId,
   labelledBy,
   disabled,
   onChange,
 }: {
   selection: FarmSelection;
+  /** The visible label's id, also the start of `labelledBy`. */
+  labelId: string;
   labelledBy: string;
   disabled: boolean;
   onChange: (farmId: string) => void;
@@ -170,8 +182,10 @@ function SupplyingFarmSelect({
 
   return (
     <FormSelect
-      w="100%"
-      miw={0}
+      className={lineControls.farmField}
+      label={c.supplyingFarm}
+      labelProps={{ id: labelId }}
+      inputWrapperOrder={["label", "input", "description", "error"]}
       aria-labelledby={labelledBy}
       placeholder={
         selection.error === "farmUnavailable" ? c.farmUnavailableOption : c.chooseFarmPlaceholder
@@ -225,7 +239,10 @@ function PrepareQuantity({
   const weighted = line.sale_mode === "weight";
   return (
     <AdminQuantityInput
-      label={`${c.prepareQuantity.replace("{product}", line.name)}${weighted ? " (kg)" : ""}`}
+      className={`${lineControls.field} ${styles.prepareQuantity}`}
+      // The Product's name is shown above; the accessible name keeps it.
+      label={`${c.prepareQuantityLabel}${weighted ? " (kg)" : ""}`}
+      aria-label={`${c.prepareQuantity.replace("{product}", line.name)}${weighted ? " (kg)" : ""}`}
       decimalSeparator={weighted ? (locale === "vi" ? "," : ".") : undefined}
       rightSection={weighted ? "kg" : undefined}
       disabled={disabled}
@@ -467,6 +484,61 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
               // The last item stays: an order with none is cancelled instead.
               const lastRow = edit?.rows.length === 1;
               const productError = row && edit?.productErrors?.get(row.productId);
+              let quantityField: ReactNode = null;
+              if (edit && row)
+                quantityField = (
+                  <PrepareQuantity
+                    line={{ name, sale_mode: row.saleMode }}
+                    entry={row}
+                    error={editError === "outOfRange" ? editError : undefined}
+                    min={storeLineEditMinimum(row)}
+                    disabled={edit.disabled}
+                    onChange={(change) => edit.onEdit(key, change)}
+                  />
+                );
+              else if (prepare && selection && entry && saved)
+                quantityField = (
+                  <PrepareQuantity
+                    line={saved}
+                    entry={entry}
+                    error={selection.quantityError}
+                    disabled={prepare.disabled}
+                    onChange={(change) => prepare.onChange(key, change)}
+                  />
+                );
+              let farmField: ReactNode = null;
+              if (edit && row?.product && !row.lineId && !restored)
+                // A Product added picks its Farm as when recording an order.
+                farmField = (
+                  <StoreOrderFarmSelect
+                    name={name}
+                    label={c.supplyingFarm}
+                    saleMode={row.saleMode}
+                    choice={{ farmId: row.farmId ?? "", rejectedFarmId: row.rejectedFarmId }}
+                    options={edit.farmOptions?.get(row.productId)}
+                    requested={
+                      parsePrepareQuantity(
+                        row,
+                        { sale_mode: row.saleMode },
+                        locale,
+                        storeLineEditMinimum(row),
+                      ) ?? undefined
+                    }
+                    pending={Boolean(edit.farmPending)}
+                    disabled={edit.disabled}
+                    onChange={(farmId) => edit.onEdit(key, { farmId, rejectedFarmId: undefined })}
+                  />
+                );
+              else if (prepare && selection)
+                farmField = (
+                  <SupplyingFarmSelect
+                    selection={selection}
+                    labelId={farmLabelId}
+                    labelledBy={`${farmLabelId} ${productLabelId} ${skuLabelId}`}
+                    disabled={prepare.disabled}
+                    onChange={(farmId) => prepare.onChange(key, { farmId })}
+                  />
+                );
 
               return (
                 <Box component="li" key={key} aria-labelledby={productLabelId} miw={0}>
@@ -502,28 +574,12 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                         )
                       }
                     />
-                    {edit && row ? (
-                      <PrepareQuantity
-                        line={{ name, sale_mode: row.saleMode }}
-                        entry={row}
-                        error={editError === "outOfRange" ? editError : undefined}
-                        min={storeLineEditMinimum(row)}
-                        disabled={edit.disabled}
-                        onChange={(change) => edit.onEdit(key, change)}
-                      />
-                    ) : (
-                      prepare &&
-                      selection &&
-                      entry &&
-                      saved && (
-                        <PrepareQuantity
-                          line={saved}
-                          entry={entry}
-                          error={selection.quantityError}
-                          disabled={prepare.disabled}
-                          onChange={(change) => prepare.onChange(key, change)}
-                        />
-                      )
+                    {/* Quantity and Farm share a row, and wrap on a narrow screen. */}
+                    {(quantityField || farmField) && (
+                      <Box className={lineControls.controls}>
+                        {quantityField}
+                        {farmField}
+                      </Box>
                     )}
                     {edit &&
                       row?.product &&
@@ -548,7 +604,7 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                         {productError}
                       </Text>
                     )}
-                    {((prepare && selection) || allocations.length > 0) && (
+                    {!farmField && allocations.length > 0 && (
                       <Box
                         role="group"
                         aria-labelledby={farmLabelId}
@@ -560,19 +616,7 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                         <span id={farmLabelId} hidden>
                           {c.supplyingFarm}
                         </span>
-                        {prepare && selection ? (
-                          <SupplyingFarmSelect
-                            selection={selection}
-                            labelledBy={`${farmLabelId} ${productLabelId} ${skuLabelId}`}
-                            disabled={prepare.disabled}
-                            onChange={(farmId) => prepare.onChange(key, { farmId })}
-                          />
-                        ) : (
-                          <SourceSnapshot
-                            allocations={allocations}
-                            quantityLabel={c.batchQuantity}
-                          />
-                        )}
+                        <SourceSnapshot allocations={allocations} quantityLabel={c.batchQuantity} />
                       </Box>
                     )}
                   </Stack>

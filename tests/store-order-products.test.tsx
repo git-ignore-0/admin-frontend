@@ -159,7 +159,13 @@ describe("Store order products and sources", () => {
     expect(within(firstItem).getAllByRole("combobox")).toEqual([firstSelect]);
     expect(within(secondItem).getAllByRole("combobox")).toEqual([secondSelect]);
     expect(firstSelect).toHaveAccessibleName("Trang trại cung cấp Rau muống RAU-01");
-    expect(within(firstItem).getByText("Trang trại cung cấp")).not.toBeVisible();
+    // Quantity and Farm share a row, each with its short label shown.
+    expect(within(firstItem).getByText("Trang trại cung cấp")).toBeVisible();
+    expect(within(firstItem).getByText("Số lượng thực tế")).toBeVisible();
+    const row = within(firstItem)
+      .getByRole("textbox", { name: "Số lượng thực tế · Rau muống" })
+      .closest('[class*="controls"]');
+    expect(row).toContainElement(firstSelect);
     expect(firstSelect).toHaveValue("Cùng tên · Còn 4");
     expect(secondSelect).toHaveValue("Cùng tên · Còn 7");
     fireEvent.click(firstSelect);
@@ -360,7 +366,10 @@ describe("Store order products and sources", () => {
     expect(within(kept).queryByRole("checkbox")).toBeNull();
     expect(within(kept).getByRole("combobox")).toBeInTheDocument();
     expect(within(added).getByText("Thêm khi chuẩn bị")).toBeVisible();
-    expect(within(added).queryByRole("combobox")).toBeNull();
+    // A Product added picks its Farm here; a kept line picks it when prepared.
+    expect(
+      within(added).getByRole("combobox", { name: /Trang trại cung cấp · Cải ngọt/ }),
+    ).toBeDisabled();
     fireEvent.click(within(added).getByRole("checkbox", { name: "Dùng điểm CSA · Cải ngọt" }));
     expect(onEdit).toHaveBeenCalledWith(product.id, { useQuota: true });
     fireEvent.change(within(kept).getByRole("textbox", { name: "Số lượng thực tế · Rau muống" }), {
@@ -410,6 +419,71 @@ describe("Store order products and sources", () => {
       </AdminI18nProvider>,
     );
     expect(screen.getByText("Nhập khối lượng từ 0,5 kg, tối đa 3 chữ số thập phân.")).toBeVisible();
+  });
+
+  it("picks the Farm of a Product added and says when its stock fell short", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const product = {
+      id: "44444444-4444-4444-8444-444444444444",
+      retail_price_vnd: "12000",
+      sale_mode: "unit",
+      min_order_quantity: 1,
+      sku: "CAI-01",
+      unit_size: "1.0",
+      unit_label_vi: "bó",
+      unit_label_en: "bunch",
+      translations: [{ locale: "vi", name: "Cải ngọt", description: "", short_description: "" }],
+    } as StoreProduct;
+    const farmA = "55555555-5555-4555-8555-555555555555";
+    const farmB = "66666666-6666-4666-8666-666666666666";
+    const row = {
+      key: product.id,
+      lineId: null,
+      productId: product.id,
+      saleMode: "unit" as const,
+      quantity: "5",
+      locale: "vi" as const,
+      useQuota: false,
+      product,
+      farmId: "",
+      rejectedFarmId: farmA,
+    };
+    const onEdit = vi.fn();
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows: [row],
+            errors: new Map([[row.key, "farm" as const]]),
+            farmOptions: new Map([
+              [
+                product.id,
+                {
+                  product_id: product.id,
+                  farms: [
+                    { farm_id: farmA, farm_name: "Farm A", available_quantity: 3 },
+                    { farm_id: farmB, farm_name: "Farm B", available_quantity: 10 },
+                  ],
+                  suggested_farm_id: farmB,
+                },
+              ],
+            ]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit,
+            onRemove: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    expect(screen.getByText("Farm A còn 3, đơn cần 5.")).toBeVisible();
+    fireEvent.click(screen.getByRole("combobox", { name: /Trang trại cung cấp · Cải ngọt/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Farm B · còn 10" }));
+    expect(onEdit).toHaveBeenCalledWith(product.id, { farmId: farmB, rejectedFarmId: undefined });
   });
 
   it("does not call a row whose line went meanwhile added", () => {

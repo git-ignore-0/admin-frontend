@@ -930,6 +930,8 @@ export type StoreEditLine =
       use_quota: boolean;
       expected_unit_price_vnd: number;
       sale_mode: CommerceSaleMode;
+      /** The Farm the Admin chose for a Product added; a line brought back keeps its own. */
+      farm_id?: string;
     };
 
 export type StoreSourceFarm = {

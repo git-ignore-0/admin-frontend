@@ -27,6 +27,10 @@ export type StoreLineEditRow<P extends StoreLineEditProduct = StoreLineEditProdu
   product: P | null;
   /** The saved line's name, shown should another Admin drop the line meanwhile. */
   name?: string;
+  /** A Product added is held at the Farm the Admin picks, as when recording an order. */
+  farmId?: string;
+  /** The Farm taken back once its stock no longer covered the quantity. */
+  rejectedFarmId?: string;
 };
 
 export type StoreLineEditDraft<P extends StoreLineEditProduct = StoreLineEditProduct> =
@@ -156,8 +160,10 @@ export function inspectStoreLineEditDraft(
 ) {
   const saved = new Map(order.lines.map((line) => [line.id.toLowerCase(), line]));
   const byProduct = new Map(order.lines.map((line) => [line.product_id.toLowerCase(), line]));
-  const errors = new Map<string, "outOfRange" | "missing">();
+  const errors = new Map<string, "outOfRange" | "missing" | "farm">();
   const lines: StoreEditLine[] = [];
+  // What to ask Farms for: each Product added with a valid quantity.
+  const farmRequests: { product_id: string; quantity: number; sale_mode: CommerceSaleMode }[] = [];
   let dirty = draft.length !== order.lines.filter((line) => line.quantity > 0).length;
   for (const row of draft) {
     // By Product too: a draft kept across a reload may name a line another Admin changed.
@@ -198,15 +204,21 @@ export function inspectStoreLineEditDraft(
       errors.set(row.key, "missing");
       continue;
     }
+    farmRequests.push({ product_id: row.product.id, quantity, sale_mode: row.saleMode });
+    if (!row.farmId) {
+      errors.set(row.key, "farm");
+      continue;
+    }
     lines.push({
       product_id: row.product.id,
       quantity,
       use_quota: row.useQuota,
       expected_unit_price_vnd: price,
       sale_mode: row.saleMode,
+      farm_id: row.farmId,
     });
   }
   const valid =
     draft.length > 0 && draft.length <= MAX_ORDER_LINES && lines.length === draft.length;
-  return { lines: valid ? lines : null, dirty, errors };
+  return { lines: valid ? lines : null, dirty, errors, farmRequests };
 }

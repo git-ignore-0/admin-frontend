@@ -87,6 +87,7 @@ const copy = {
     noEligibleFarm: "Không có trang trại nào đáp ứng đủ số lượng sản phẩm này.",
     prepareInvalid: "Kiểm tra số lượng và trang trại của từng sản phẩm.",
     prepareQuantity: "Số lượng thực tế · {product}",
+    prepareQuantityLabel: "Số lượng thực tế",
     prepareQuantityRange: "Nhập số nguyên từ 1 đến {max}.",
     prepareHint:
       "Nhập số lượng thực tế, có thể ít hoặc nhiều hơn khách đặt nếu kho còn đủ. Phần tăng thêm trừ điểm trước nếu dòng dùng điểm, còn lại tính tiền theo giá lúc đặt. Hết hẳn một sản phẩm thì hủy cả đơn. Đã chốt thì không sửa được nữa.",
@@ -113,6 +114,7 @@ const copy = {
       store_order_amount_out_of_range: "Tổng tiền của đơn vượt mức cho phép.",
       store_prepare_quantity_invalid: "Số lượng không hợp lệ.",
       store_quantity_invalid: "Số lượng nằm ngoài mức mua tối thiểu hoặc tối đa của sản phẩm này.",
+      store_farm_invalid: "Trang trại này không dùng được. Chọn trang trại khác.",
     },
     prepareNoChanges: "Không có thay đổi số lượng.",
     prepareTotal: "Tổng tiền",
@@ -343,6 +345,7 @@ const copy = {
     noEligibleFarm: "No farm can fulfill the required quantity for this product.",
     prepareInvalid: "Check the quantity and the supplying farm of each product.",
     prepareQuantity: "Actual quantity · {product}",
+    prepareQuantityLabel: "Actual quantity",
     prepareQuantityRange: "Enter a whole number from 1 to {max}.",
     prepareHint:
       "Enter the actual quantity, below or above the order while stock lasts. Extra units on a line paid in points spend points first; the rest is charged at the ordered price. If a product ran out, cancel the whole order. A prepared order cannot be edited.",
@@ -371,6 +374,7 @@ const copy = {
       store_order_amount_out_of_range: "The order total is above the allowed amount.",
       store_prepare_quantity_invalid: "The quantity is not valid.",
       store_quantity_invalid: "The quantity is outside this product's minimum or maximum purchase.",
+      store_farm_invalid: "This Farm cannot be used. Choose another Farm.",
     },
     prepareNoChanges: "No quantity changes.",
     prepareTotal: "Total",

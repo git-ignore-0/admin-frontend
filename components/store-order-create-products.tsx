@@ -1,6 +1,6 @@
 "use client";
 
-import { formatCommerceQuantity, weightDraftText } from "@/lib/commerce-quantity";
+import { weightDraftText } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   ActionIcon,
@@ -20,10 +20,10 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useId, type ReactNode } from "react";
 
 import { AdminMoneyInput } from "@/components/admin-money-input";
-import { FormSelect } from "@/components/nfv-controls";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListPaper } from "@/components/data-list-paper";
+import { StoreOrderFarmSelect } from "@/components/store-order-farm-select";
 import { PaymentRow, StoreOrderPaymentStatus } from "@/components/store-order-summary";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import {
@@ -48,6 +48,7 @@ import { formatStoreMoney } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreProduct } from "@/lib/types";
 import classes from "./store-order-create-products.module.css";
+import lineControls from "./store-order-line-controls.module.css";
 
 type Lines = StoreOrderDraft<StoreProduct>["lines"];
 type Preview = ReturnType<typeof validateStoreOrderDraft>;
@@ -176,27 +177,6 @@ export function StoreOrderCreateProducts({
               const serverErrors = lineErrors?.[product.id];
               const suggested = suggestedLines.get(product.id);
               const requested = requestedQuantities.get(product.id);
-              const formatQuantity = (value: number) =>
-                formatCommerceQuantity(value, product.sale_mode, locale);
-              const hasEnoughStock = suggested?.farms.some(
-                (farm) => requested !== undefined && farm.available_quantity >= requested,
-              );
-              const rejectedFarm = suggested?.farms.find(
-                (farm) => farm.farm_id === line.rejectedFarmId,
-              );
-              let farmError: string | undefined;
-              if (
-                rejectedFarm &&
-                requested !== undefined &&
-                rejectedFarm.available_quantity < requested
-              ) {
-                farmError = copy.farmInsufficient
-                  .replace("{name}", rejectedFarm.farm_name)
-                  .replace("{available}", formatQuantity(rejectedFarm.available_quantity))
-                  .replace("{quantity}", formatQuantity(requested));
-              } else if (line.rejectedFarmId && suggested && !rejectedFarm) {
-                farmError = copy.farmInvalid;
-              }
               const byWeight = product.sale_mode === "weight";
               const weightCopy = commerceWeightCopy(locale);
               const quantityLabel = byWeight ? weightCopy.quantity : c.quantity;
@@ -265,9 +245,9 @@ export function StoreOrderCreateProducts({
                         {serverErrors?.product ?? copy.productUnavailable}
                       </Text>
                     )}
-                    <Box className={classes.productControls}>
+                    <Box className={lineControls.controls}>
                       <AdminQuantityInput
-                        className={`${classes.productField} ${classes.quantityField}`}
+                        className={`${lineControls.field} ${classes.quantityField}`}
                         label={quantityLabel}
                         aria-label={`${quantityLabel} · ${name}`}
                         inputWrapperOrder={["label", "input", "description", "error"]}
@@ -296,7 +276,7 @@ export function StoreOrderCreateProducts({
                         }
                       />
                       <AdminMoneyInput
-                        className={`${classes.productField} ${classes.priceField}`}
+                        className={`${lineControls.field} ${classes.priceField}`}
                         label={unitPriceLabel}
                         aria-label={`${unitPriceLabel} · ${name}`}
                         perKilogram={byWeight}
@@ -317,40 +297,18 @@ export function StoreOrderCreateProducts({
                         }
                       />
                       {!delivered && (
-                        <FormSelect
-                          className={classes.farmField}
-                          label={copy.farm}
-                          // Notes go under the field, so it stays level with quantity and price.
-                          inputWrapperOrder={["label", "input", "description", "error"]}
-                          aria-label={`${copy.farm} · ${name}`}
-                          required
-                          // Notes sit inside the empty field, so they never move the rows below.
-                          placeholder={
-                            suggested && !hasEnoughStock
-                              ? suggested.farms.some((farm) => farm.available_quantity > 0)
-                                ? copy.noFarmForQuantity
-                                : copy.noFarm
-                              : suggestionPending
-                                ? copy.farmWaiting
-                                : copy.farmPlaceholder
-                          }
-                          disabled={disabled || !suggested}
-                          value={line.farmId || null}
-                          error={
-                            serverErrors?.farm ??
-                            farmError ??
-                            (showErrors && errors?.farm ? copy.farmRequired : undefined)
-                          }
-                          data={(suggested?.farms ?? []).map((farm) => ({
-                            value: farm.farm_id,
-                            disabled:
-                              requested === undefined || farm.available_quantity < requested,
-                            label: copy.farmOption
-                              .replace("{name}", farm.farm_name)
-                              .replace("{count}", formatQuantity(farm.available_quantity)),
-                          }))}
+                        <StoreOrderFarmSelect
+                          name={name}
+                          saleMode={product.sale_mode ?? "unit"}
+                          choice={line}
+                          options={suggested}
+                          requested={requested}
+                          pending={Boolean(suggestionPending)}
+                          disabled={disabled}
+                          error={serverErrors?.farm}
+                          missing={Boolean(showErrors && errors?.farm)}
                           onChange={(farmId) =>
-                            onEdit(product.id, { farmId: farmId ?? "", rejectedFarmId: undefined })
+                            onEdit(product.id, { farmId, rejectedFarmId: undefined })
                           }
                         />
                       )}
