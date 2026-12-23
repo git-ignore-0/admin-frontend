@@ -464,6 +464,8 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                 (row?.product ? storeOrderProductName(row.product, locale) : (row?.name ?? ""));
               const editError = edit?.errors.get(key);
               const removeLabel = createCopy.removeProduct.replace("{product}", name);
+              // The last item stays: an order with none is cancelled instead.
+              const lastRow = edit?.rows.length === 1;
               const productError = row && edit?.productErrors?.get(row.productId);
 
               return (
@@ -479,14 +481,20 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                       fallbackName={row?.name}
                       actions={
                         edit && (
-                          <Tooltip label={removeLabel}>
+                          <Tooltip label={lastRow ? c.keepOneLine : removeLabel}>
                             <ActionIcon
                               aria-label={removeLabel}
+                              aria-description={lastRow ? c.keepOneLine : undefined}
                               type="button"
                               variant="subtle"
                               color="danger"
                               disabled={edit.disabled}
-                              onClick={() => edit.onRemove(key)}
+                              // Kept focusable so the reason shows on hover and focus.
+                              data-disabled={lastRow || undefined}
+                              aria-disabled={lastRow || undefined}
+                              onClick={() => {
+                                if (!lastRow) edit.onRemove(key);
+                              }}
                             >
                               <IconTrash size={17} aria-hidden />
                             </ActionIcon>

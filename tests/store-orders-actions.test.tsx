@@ -811,6 +811,19 @@ describe("Editing lines while preparing", () => {
     );
   });
 
+  it("keeps the last item: it cannot be removed", async () => {
+    const item = editable();
+    view(item);
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Cải ngọt" }));
+    const last = screen.getByRole("button", { name: "Xóa Rau muống" });
+    expect(last).toHaveAttribute("aria-disabled", "true");
+    expect(last).toHaveAccessibleDescription(
+      "Đơn phải còn ít nhất một món. Muốn bỏ hết thì hủy đơn.",
+    );
+    fireEvent.click(last);
+    expect(screen.getByText("Rau muống")).toBeVisible();
+  });
+
   it("drops the edits when the order is withdrawn and read again", async () => {
     const item = editable();
     view(item);

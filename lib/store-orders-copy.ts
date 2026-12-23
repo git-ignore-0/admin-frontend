@@ -102,6 +102,7 @@ const copy = {
     editLinesTotal: "Tổng tiền sau khi lưu: {before} → {after}",
     lineRemovedWhilePreparing: "Đã bỏ khi chuẩn bị",
     lineAddedWhilePreparing: "Thêm khi chuẩn bị",
+    keepOneLine: "Đơn phải còn ít nhất một món. Muốn bỏ hết thì hủy đơn.",
     editLinesMissing: "Dòng này không còn trên đơn. Xóa dòng hoặc thêm lại sản phẩm.",
     editLinesErrors: {
       store_stock_changed: "Kho không còn đủ cho số lượng này.",
@@ -358,6 +359,7 @@ const copy = {
     editLinesTotal: "Total after saving: {before} → {after}",
     lineRemovedWhilePreparing: "Removed while preparing",
     lineAddedWhilePreparing: "Added while preparing",
+    keepOneLine: "An order keeps at least one item. To drop them all, cancel the order.",
     editLinesMissing: "This line is no longer on the order. Remove it or add the product again.",
     editLinesErrors: {
       store_stock_changed: "Stock no longer covers this quantity.",
