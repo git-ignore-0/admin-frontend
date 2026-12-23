@@ -1,4 +1,5 @@
-import { adminDictionaries, type AdminLocale } from "@/lib/admin-i18n";
+import { adminDictionaries, type AdminDictionary, type AdminLocale } from "@/lib/admin-i18n";
+import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
 import type {
   StoreOrderAction,
   StoreOrderSource,
@@ -7,7 +8,7 @@ import type {
   StorePaymentStatus,
 } from "@/lib/types";
 
-type WorkflowAction = Exclude<StoreOrderAction, "edit_note">;
+type WorkflowAction = Exclude<StoreOrderAction, "edit_note" | "edit_lines">;
 
 const copy = {
   vi: {
@@ -92,6 +93,25 @@ const copy = {
     prepareRaisedQuotaNote:
       "Phần tăng sẽ trừ điểm trước nếu khách còn điểm. Tổng ở trên tính phần tăng bằng tiền; số cuối cùng hiện sau khi chốt.",
     prepareChanges: "Thay đổi so với đơn khách đặt",
+    editLinesSave: "Lưu thay đổi",
+    editLinesSaveFirst: "Lưu thay đổi trước khi chuẩn bị xong.",
+    editLinesHint:
+      "Thêm, xóa hoặc sửa số lượng rồi bấm Lưu thay đổi. Món thêm tính theo giá hiện tại; món xóa được trừ tiền và hoàn điểm.",
+    editLinesEmpty: "Đơn cần ít nhất một sản phẩm. Không còn gì để giao thì hủy đơn.",
+    editLinesChecking: "Đang tính lại đơn…",
+    editLinesTotal: "Tổng tiền sau khi lưu: {before} → {after}",
+    lineRemovedWhilePreparing: "Đã bỏ khi chuẩn bị",
+    lineAddedWhilePreparing: "Thêm khi chuẩn bị",
+    editLinesMissing: "Dòng này không còn trên đơn. Xóa dòng hoặc thêm lại sản phẩm.",
+    editLinesErrors: {
+      store_stock_changed: "Kho không còn đủ cho số lượng này.",
+      store_requote_required: "Giá sản phẩm vừa thay đổi. Xóa rồi thêm lại để lấy giá mới.",
+      store_quota_unavailable: "Không dùng được điểm CSA cho sản phẩm này.",
+      store_quota_changed: "Điểm CSA của khách vừa thay đổi. Kiểm tra lại rồi lưu.",
+      store_duplicate_product: "Sản phẩm này đã có trong đơn.",
+      store_order_amount_out_of_range: "Tổng tiền của đơn vượt mức cho phép.",
+      store_prepare_quantity_invalid: "Số lượng không hợp lệ.",
+    },
     prepareNoChanges: "Không có thay đổi số lượng.",
     prepareTotal: "Tổng tiền",
     orderedQuantity: "Đặt {ordered} → thực tế {current}",
@@ -327,6 +347,27 @@ const copy = {
     prepareRaisedQuotaNote:
       "Extra units spend the buyer's points first while they last. The total above charges them in cash; the final numbers show once prepared.",
     prepareChanges: "Changes from the customer's order",
+    editLinesSave: "Save changes",
+    editLinesSaveFirst: "Save the changes before marking the order prepared.",
+    editLinesHint:
+      "Add, remove or change quantities, then select Save changes. Added products take today's price; removed ones are refunded in cash and points.",
+    editLinesEmpty:
+      "An order needs at least one product. If nothing is left to deliver, cancel the order.",
+    editLinesChecking: "Recalculating the order…",
+    editLinesTotal: "Total after saving: {before} → {after}",
+    lineRemovedWhilePreparing: "Removed while preparing",
+    lineAddedWhilePreparing: "Added while preparing",
+    editLinesMissing: "This line is no longer on the order. Remove it or add the product again.",
+    editLinesErrors: {
+      store_stock_changed: "Stock no longer covers this quantity.",
+      store_requote_required:
+        "The product's price just changed. Remove it and add it again for the new price.",
+      store_quota_unavailable: "CSA points cannot pay for this product.",
+      store_quota_changed: "The customer's CSA points just changed. Check them and save again.",
+      store_duplicate_product: "This product is already on the order.",
+      store_order_amount_out_of_range: "The order total is above the allowed amount.",
+      store_prepare_quantity_invalid: "The quantity is not valid.",
+    },
     prepareNoChanges: "No quantity changes.",
     prepareTotal: "Total",
     orderedQuantity: "Ordered {ordered} → actual {current}",
@@ -523,4 +564,17 @@ export function storeShippingDiscountReason(reason: string, locale: AdminLocale)
 export function storeCancellationReason(reason: string, locale: AdminLocale) {
   const reasons = copy[locale].cancellationReasons as Record<string, string>;
   return translatedReason(reasons, reason);
+}
+
+/** Why Core refused the edited lines, in words the Admin can act on. */
+export function storeLineEditProblem(
+  error: ClientApiError,
+  locale: AdminLocale,
+  t: AdminDictionary,
+) {
+  const copy = storeOrdersCopy(locale);
+  const known = copy.editLinesErrors[error.message as keyof typeof copy.editLinesErrors];
+  if (known) return known;
+  if (error.status === 409) return storeOrderConflictMessage(error.message, locale);
+  return error.status === 408 ? t.common.requestTimeout : requestErrorMessage(error, t);
 }

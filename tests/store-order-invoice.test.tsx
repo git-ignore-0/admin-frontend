@@ -7,7 +7,7 @@ import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { StoreOrderInvoice } from "@/components/store-order-invoice";
 import { StoreOrderPrintDialog } from "@/components/store-order-print-dialog";
 import { getAdministrativeProvinces, getAdministrativeWards } from "@/lib/administrative-units";
-import { invoiceLineLabels } from "@/lib/store-order-invoice";
+import { buildOrderSheet, invoiceLineLabels } from "@/lib/store-order-invoice";
 import { formatStoreMoney } from "@/lib/store-orders";
 import type { StoreOrder } from "@/lib/types";
 import {
@@ -177,6 +177,69 @@ describe("Store order invoice", () => {
       plain(within(totals).getByText("Tổng cộng").closest("th")?.nextElementSibling?.textContent),
     ).toBe(money(order.total_vnd));
     expect(screen.queryByText(/VAT/)).not.toBeInTheDocument();
+  });
+
+  it("leaves a line removed while preparing off the invoice", () => {
+    const base = storeOrderFixture();
+    invoice(
+      storeOrderFixture({
+        lines: [
+          base.lines[0],
+          {
+            ...base.lines[0],
+            id: "55555555-5555-4555-8555-555555555555",
+            name: "Cải ngọt",
+            quantity: 0,
+            cash_quantity: 0,
+            cash_subtotal_vnd: "0",
+          },
+        ],
+      }),
+    );
+    expect(screen.getByText("Rau muống")).toBeVisible();
+    expect(screen.queryByText("Cải ngọt")).toBeNull();
+  });
+
+  it("prints the saved lines on the sheet while the order is being prepared", () => {
+    const [line] = storeOrderFixture().lines;
+    const added = {
+      ...line,
+      id: "55555555-5555-4555-8555-555555555555",
+      name: "Cải ngọt",
+      quantity: 2,
+      ordered_quantity: 0,
+      ordered_cash_quantity: 0,
+      ordered_cash_subtotal_vnd: "0",
+    };
+    const removed = {
+      ...line,
+      id: "66666666-6666-4666-8666-666666666666",
+      name: "Mồng tơi",
+      quantity: 0,
+      cash_quantity: 0,
+      cash_subtotal_vnd: "0",
+    };
+    const raised = {
+      ...line,
+      unit_size: "1.000",
+      unit_label: "bó",
+      quantity: 5,
+      ordered_quantity: 3,
+    };
+    const rows = (status: StoreOrder["status"]) =>
+      buildOrderSheet(
+        storeOrderFixture({ status, lines: [raised, removed, added] }),
+        "vi",
+      ).rows.map((row) => [row.name, row.quantity]);
+    expect(rows("preparing")).toEqual([
+      ["Rau muống", "5 bó"],
+      ["Cải ngọt", "2 × 0,5 kg"],
+    ]);
+    // Once prepared, the sheet keeps what was asked for and the invoice shows what went out.
+    expect(rows("pending_delivery")).toEqual([
+      ["Rau muống", "3 bó"],
+      ["Cải ngọt", "2 × 0,5 kg"],
+    ]);
   });
 
   it("has no discount row for an order without a code", () => {

@@ -36,7 +36,7 @@ export function adminDeliveredStoreOrderFixture(overrides: Partial<StoreOrder> =
     ...order,
     source_inventory: {
       refresh_required_before_prepare: false,
-      lines: order.lines.map((line) => sourceLineFixture(line)),
+      lines: order.lines.filter((line) => line.quantity > 0).map((line) => sourceLineFixture(line)),
       product_reservations: [],
       candidates: [],
     },
@@ -49,6 +49,8 @@ export function createStoreOrderApiMock() {
   const api = vi.fn<(...args: Parameters<typeof clientApi>) => Promise<unknown>>();
   const apiEnvelope = async (...args: Parameters<typeof clientApi>) => {
     const [path, init] = args;
+    // A preview is not a write: the queued snapshot is its whole envelope.
+    if (path.endsWith("/edit-lines/preview")) return api(...args);
     const match = /^admin\/store-orders\/([^/]+)\/(return\/[^/]+|[^/]+)$/.exec(path);
     if (!match || init?.method !== "POST") throw new Error(`Unexpected request: ${path}`);
     const [, order_id, action] = match;
@@ -153,22 +155,25 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
   };
   if (!Object.hasOwn(overrides, "allowed_actions")) item.allowed_actions = allowedActions(item);
   if (item.source_inventory && !Object.hasOwn(overrides, "source_inventory"))
-    item.source_inventory.lines = item.lines.map((line) => {
-      const farmId = "77777777-7777-4777-8777-777777777777";
-      const eligible = item.status === "preparing";
-      return sourceLineFixture(
-        line,
-        [
-          {
-            farm_id: farmId,
-            farm_name: "Trang trại A",
-            available_quantity: line.quantity,
-            eligible,
-          },
-        ],
-        eligible ? farmId : null,
-      );
-    });
+    // Core lists only the lines still to prepare, not those removed while preparing.
+    item.source_inventory.lines = item.lines
+      .filter((line) => line.quantity > 0)
+      .map((line) => {
+        const farmId = "77777777-7777-4777-8777-777777777777";
+        const eligible = item.status === "preparing";
+        return sourceLineFixture(
+          line,
+          [
+            {
+              farm_id: farmId,
+              farm_name: "Trang trại A",
+              available_quantity: line.quantity,
+              eligible,
+            },
+          ],
+          eligible ? farmId : null,
+        );
+      });
   return item;
 }
 

@@ -9,7 +9,8 @@ import {
   reconcileStorePrepareDraft,
   type StorePrepareDraft,
 } from "@/lib/store-orders";
-import type { StoreOrder, StoreSourceCandidate } from "@/lib/types";
+import { addStoreLineEditProducts, storeLineEditDraftFromOrder } from "@/lib/store-line-edit";
+import type { StoreOrder, StoreProduct, StoreSourceCandidate } from "@/lib/types";
 import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -274,5 +275,137 @@ describe("Store order products and sources", () => {
       expect(section.getByText(`Qty: ${index}`)).toBeVisible();
     }
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("labels the lines removed and added while preparing once saved", () => {
+    const [line] = storeOrderFixture().lines;
+    const order = storeOrderFixture({
+      status: "pending_delivery",
+      lines: [
+        { ...line, quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" },
+        {
+          ...line,
+          id: "55555555-5555-4555-8555-555555555555",
+          name: "Cải ngọt",
+          ordered_quantity: 0,
+          ordered_cash_quantity: 0,
+          ordered_cash_subtotal_vnd: "0",
+        },
+      ],
+    });
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts order={order} />
+      </AdminI18nProvider>,
+    );
+    const [removed, added] = screen.getAllByRole("listitem");
+    expect(within(removed).getByText("Rau muống")).toHaveStyle({ textDecoration: "line-through" });
+    expect(within(removed).getByText("Đã bỏ khi chuẩn bị")).toBeVisible();
+    expect(within(added).getByText("Thêm khi chuẩn bị")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("edits lines with a delete button each and a CSA choice only for a Product added", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const product: StoreProduct = {
+      id: "44444444-4444-4444-8444-444444444444",
+      category_id: "category",
+      category_slug: "vegetables",
+      sku: "CAI-01",
+      slug: "cai",
+      unit_size: "1.0",
+      unit_label_vi: "bó",
+      unit_label_en: "bunch",
+      retail_price_vnd: "12000",
+      csa_quota_group_id: "77777777-7777-4777-8777-777777777777",
+      csa_quota_group: null,
+      csa_quota_cost: 1,
+      primary_image_id: null,
+      primary_image: null,
+      status: "active",
+      sale_mode: "unit",
+      translations: [{ locale: "vi", name: "Cải ngọt", description: "", short_description: "" }],
+      created_at: "2026-07-20T00:00:00Z",
+      updated_at: "2026-07-20T00:00:00Z",
+    };
+    const rows = addStoreLineEditProducts(
+      storeLineEditDraftFromOrder<StoreProduct>(order, "vi"),
+      order,
+      [product],
+      "vi",
+    );
+    const onEdit = vi.fn();
+    const onRemove = vi.fn();
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          prepare={prepareProps(order, vi.fn())}
+          edit={{
+            rows,
+            errors: new Map(),
+            quotaEligible: new Set([product.id, order.lines[0].product_id]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit,
+            onRemove,
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    const [kept, added] = screen.getAllByRole("listitem");
+    expect(within(kept).queryByRole("checkbox")).toBeNull();
+    expect(within(kept).getByRole("combobox")).toBeInTheDocument();
+    expect(within(added).getByText("Thêm khi chuẩn bị")).toBeVisible();
+    expect(within(added).queryByRole("combobox")).toBeNull();
+    fireEvent.click(within(added).getByRole("checkbox", { name: "Dùng điểm CSA · Cải ngọt" }));
+    expect(onEdit).toHaveBeenCalledWith(product.id, { useQuota: true });
+    fireEvent.change(within(kept).getByRole("textbox", { name: "Số lượng thực tế · Rau muống" }), {
+      target: { value: "2" },
+    });
+    expect(onEdit).toHaveBeenCalledWith(order.lines[0].id, { quantity: "2", locale: "vi" });
+    fireEvent.click(within(kept).getByRole("button", { name: "Xóa Rau muống" }));
+    expect(onRemove).toHaveBeenCalledWith(order.lines[0].id);
+    expect(screen.getByRole("button", { name: "Thêm sản phẩm" })).toBeEnabled();
+  });
+
+  it("shows a removed line picked again as coming back, not as removed", () => {
+    const [line] = storeOrderFixture().lines;
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+      lines: [{ ...line, quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" }],
+    });
+    const rows = addStoreLineEditProducts(
+      storeLineEditDraftFromOrder<StoreProduct>(order, "vi"),
+      order,
+      [{ id: line.product_id } as StoreProduct],
+      "vi",
+    );
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows,
+            errors: new Map(),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    const [item] = screen.getAllByRole("listitem");
+    expect(within(item).getByText("Rau muống")).not.toHaveStyle({ textDecoration: "line-through" });
+    expect(within(item).queryByText("Đã bỏ khi chuẩn bị")).toBeNull();
+    expect(within(item).queryByRole("checkbox")).toBeNull();
+    expect(within(item).getByRole("textbox", { name: "Số lượng thực tế · Rau muống" })).toHaveValue(
+      "3",
+    );
   });
 });

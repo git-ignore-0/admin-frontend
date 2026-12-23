@@ -5,6 +5,7 @@ import { api, apiEnvelope } from "@/lib/client-api";
 import { invalidApiResponse, isApiObject } from "@/lib/client-error";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
+  type CommerceSaleMode,
   commerceLineSubtotalVnd,
   commerceOrderLimit,
   commercePriceBasis,
@@ -19,6 +20,7 @@ import type {
   PaginationMeta,
   StoreOrder,
   StoreOrderAction,
+  StoreEditLine,
   StorePrepareLine,
   StoreOrderSource,
   StoreOrderSort,
@@ -267,8 +269,8 @@ function hasOrderLine(value: unknown): value is StoreOrder["lines"][number] {
       "unit_price_vnd",
       "cash_subtotal_vnd",
     ]) &&
+    // 0 marks a line removed while preparing; 0 ordered marks a Product added then.
     count(value.quantity) &&
-    value.quantity > 0 &&
     count(value.quota_quantity) &&
     count(value.cash_quantity) &&
     count(value.ordered_quantity) &&
@@ -328,9 +330,11 @@ function hasOrderCSA(value: unknown, orderId: string) {
 }
 
 function hasSourceLines(value: unknown, orderLines: StoreOrder["lines"]) {
-  if (!Array.isArray(value) || value.length !== orderLines.length) return false;
-  const lines = new Map(orderLines.map((line) => [line.id.toLowerCase(), line]));
-  if (lines.size !== orderLines.length) return false;
+  // A line removed while preparing has nothing left to source.
+  const active = orderLines.filter((line) => line.quantity > 0);
+  if (!Array.isArray(value) || value.length !== active.length) return false;
+  const lines = new Map(active.map((line) => [line.id.toLowerCase(), line]));
+  if (lines.size !== active.length) return false;
   return value.every((row: unknown) => {
     if (
       !isApiObject(row) ||
@@ -441,6 +445,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     !isTimestamp(order.server_time) ||
     (order.allowed_actions.includes("edit_note") &&
       (typeof order.admin_note !== "string" || !isTimestamp(order.updated_at))) ||
+    (order.allowed_actions.includes("edit_lines") && !isTimestamp(order.updated_at)) ||
     !stringFields(order.shipping_address, ["province_code", "ward_code", "address"]) ||
     ![
       order.subtotal_vnd,
@@ -621,6 +626,7 @@ const storeOrderActionPaths: Record<StoreOrderAction, string> = {
   edit_note: "edit-note",
   approve_return: "return/approve",
   reject_return: "return/reject",
+  edit_lines: "edit-lines",
 };
 
 /** Every Admin action of the lifecycle, in the order the buttons appear. */
@@ -664,6 +670,29 @@ export async function mutateStoreOrder(
   }
 }
 
+/** What `edit_lines` would make of the order, computed by Core and never saved. */
+export async function previewStoreLineEdit(
+  id: string,
+  body: { expected_updated_at: string; lines: readonly StoreEditLine[] },
+  signal?: AbortSignal,
+  options?: StoreOrderRequestOptions,
+) {
+  if (!isUuid(id)) throw invalidApiResponse();
+  const orderId = id.toLowerCase();
+  const { data, meta } = await apiEnvelope<StoreOrder>(
+    `admin/store-orders/${orderId}/edit-lines/preview`,
+    { method: "POST", body: JSON.stringify(body), signal },
+    options,
+  );
+  const eligible = isApiObject(meta) ? meta.quota_eligible_product_ids : undefined;
+  if (!Array.isArray(eligible) || !eligible.every(isUuid)) throw invalidApiResponse();
+  return {
+    order: requireStoreOrderDetail(data, orderId),
+    /** The Products a line added now could pay for with CSA points. */
+    quotaEligible: new Set(eligible.map((productId) => productId.toLowerCase())),
+  };
+}
+
 export type StoreOrderConfirmation = {
   action: StoreOrderAction;
   /** The delivery date a `change_delivery_date` request asked for. */
@@ -691,6 +720,8 @@ export function reflectsStoreOrderAction(
     case "edit_note":
       // The matching receipt proves the save. A later edit may already have replaced it.
       return typeof order.admin_note === "string";
+    case "edit_lines":
+      return true;
     case "change_delivery_date":
       return order.delivery_date === deliveryDate;
     case "approve_return":
@@ -750,16 +781,21 @@ export function reconcileStorePrepareDraft(
         id,
         kept ?? {
           farmId: suggested_farm_id?.toLowerCase() ?? null,
-          quantity: line
-            ? line.sale_mode === "weight"
-              ? formatWeightKg(line.quantity, locale, false)
-              : String(line.quantity)
-            : "",
+          quantity: line ? storeQuantityText(line.quantity, line.sale_mode, locale) : "",
           locale,
         },
       ];
     }),
   );
+}
+
+/** A quantity as the Admin types it: kilograms for a weighed Product. */
+export function storeQuantityText(
+  quantity: number,
+  saleMode: CommerceSaleMode | undefined,
+  locale: AdminLocale,
+) {
+  return saleMode === "weight" ? formatWeightKg(quantity, locale, false) : String(quantity);
 }
 
 type FarmSelectionError = "chooseFarm" | "noEligibleFarm" | "farmIneligible" | "farmUnavailable";
@@ -768,7 +804,8 @@ type QuantityError = "outOfRange";
 /**
  * Checks what the Admin entered against the order. A line may be prepared for fewer or
  * more than ordered, and the Farm must hold the quantity prepared, not the quantity
- * ordered, so a short Farm becomes usable once the line is lowered.
+ * ordered, so a short Farm becomes usable once the line is lowered. Where the order takes
+ * `edit_lines`, quantities are saved first, so the saved quantity is what gets prepared.
  */
 export function inspectStorePrepareDraft(
   order: StoreOrder,
@@ -789,12 +826,14 @@ export function inspectStorePrepareDraft(
     }
   >();
   const lines: StorePrepareLine[] = [];
-  for (const orderLine of order.lines) {
+  const active = order.lines.filter((line) => line.quantity > 0);
+  const saved = order.allowed_actions.includes("edit_lines");
+  for (const orderLine of active) {
     const key = orderLine.id.toLowerCase();
     const source = inventory.get(key);
     const entry = draft.get(key);
     if (!source || !entry) continue;
-    const quantity = parsePrepareQuantity(entry, orderLine, locale);
+    const quantity = saved ? orderLine.quantity : parsePrepareQuantity(entry, orderLine, locale);
     const needed = quantity ?? orderLine.quantity;
     const line = {
       ...source,
@@ -816,24 +855,28 @@ export function inspectStorePrepareDraft(
       lines.push({ line_id: orderLine.id, quantity, farm_id: farm.farm_id });
   }
   const valid =
-    order.lines.length > 0 &&
-    order.lines.length <= 100 &&
-    lines.length === order.lines.length &&
-    selections.size === order.lines.length &&
+    active.length > 0 &&
+    active.length <= 100 &&
+    lines.length === active.length &&
+    selections.size === active.length &&
     draft.size === selections.size;
   return { selections, lines: valid ? lines : null };
 }
 
-/** 1 up to Core's line cap: the Admin may lower or raise a line, never empty it. Stock binds. */
+/**
+ * 1 (or a weighed Product's `min`) up to Core's line cap: the Admin may lower or raise a
+ * line, never empty it. Stock binds.
+ */
 export function parsePrepareQuantity(
   entry: { quantity: string; locale: AdminLocale },
   line: Pick<StoreOrder["lines"][number], "sale_mode">,
   locale: AdminLocale,
+  min = 1,
 ) {
   const max = commerceOrderLimit(line.sale_mode);
   if (line.sale_mode !== "weight") return parseStoreQuantity(entry.quantity, 1, max);
   const raw = weightDraftText(entry.quantity, entry.locale, locale);
-  return parseCommerceQuantity(raw, { saleMode: "weight", locale, min: 1, max }).value ?? null;
+  return parseCommerceQuantity(raw, { saleMode: "weight", locale, min, max }).value ?? null;
 }
 
 export const MAX_STORE_QUANTITY = 999999;
@@ -909,14 +952,17 @@ export function storeDiscountVnd(coupon: StoreOrder["coupon"], subtotal: bigint)
  */
 export function previewStorePreparedTotals(
   order: Pick<StoreOrder, "lines" | "shipping_fee_vnd" | "coupon">,
-  lines: readonly Pick<StorePrepareLine, "line_id" | "quantity">[],
+  lines: readonly (Pick<StorePrepareLine, "line_id" | "quantity"> | StoreEditLine)[],
 ) {
   const quantities = new Map(
-    lines.map(({ line_id, quantity }) => [line_id.toLowerCase(), quantity]),
+    lines.flatMap((line) =>
+      "line_id" in line ? [[line.line_id.toLowerCase(), line.quantity]] : [],
+    ),
   );
   const rows = order.lines.map((line) => {
     const quantity = quantities.get(line.id.toLowerCase()) ?? line.quantity;
-    const quota = Math.min(line.ordered_quota_quantity, quantity);
+    // Core keeps the points of the saved line, which a line added while preparing may have.
+    const quota = Math.min(line.quota_quantity, quantity);
     const cash = commerceLineSubtotalVnd(
       line.sale_mode,
       quantity - quota,

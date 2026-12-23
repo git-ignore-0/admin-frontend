@@ -173,8 +173,13 @@ describe("backend API target", () => {
       "delivery-date",
       "edit-note",
       "delete",
+      "edit-lines",
     ])
       expect(isAllowedBackendRequest("POST", [...base, id, action])).toBe(true);
+    expect(isAllowedBackendRequest("POST", [...base, id, "edit-lines", "preview"])).toBe(true);
+    expect(isAllowedBackendRequest("GET", [...base, id, "edit-lines", "preview"])).toBe(false);
+    expect(isAllowedBackendRequest("POST", [...base, id, "edit-note", "preview"])).toBe(false);
+    expect(isAllowedBackendRequest("POST", [...base, id, "edit-lines", "other"])).toBe(false);
     expect(isAllowedBackendRequest("GET", [...base, id, "confirm"])).toBe(false);
     for (const removed of ["approve", "restock"])
       expect(isAllowedBackendRequest("POST", [...base, id, removed])).toBe(false);

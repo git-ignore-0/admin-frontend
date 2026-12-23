@@ -17,6 +17,13 @@ import {
   reconcileStorePrepareDraft,
   storeDiscountVnd,
 } from "@/lib/store-orders";
+import {
+  addStoreLineEditProducts,
+  inspectStoreLineEditDraft,
+  rebaseStoreLineEditDraft,
+  storeLineEditBase,
+  storeLineEditDraftFromOrder,
+} from "@/lib/store-line-edit";
 import { storeCancellationReason, storeShippingDiscountReason } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
 import {
@@ -279,6 +286,209 @@ describe("Store order admin domain", () => {
         inspectStorePrepareDraft(snapshot, reconcileStorePrepareDraft(snapshot, "vi"), "vi").lines
           ?.length,
       ).toBe(lineCount === 100 ? 100 : undefined);
+    });
+  });
+
+  describe("line edit draft", () => {
+    const productId = "44444444-4444-4444-8444-444444444444";
+    const kept = "22222222-2222-4222-8222-222222222222";
+    const removedId = "55555555-5555-4555-8555-555555555555";
+
+    function editable() {
+      const base = order({ status: "preparing" });
+      const [first] = base.lines;
+      const removed = {
+        ...first,
+        id: removedId,
+        product_id: "66666666-6666-4666-8666-666666666666",
+        quantity: 0,
+        quota_quantity: 0,
+        cash_quantity: 0,
+        cash_subtotal_vnd: "0",
+      };
+      return order({
+        status: "preparing",
+        allowed_actions: ["prepare", "cancel", "edit_lines"],
+        lines: [first, removed],
+      });
+    }
+
+    const product = {
+      id: productId,
+      sale_mode: "unit" as const,
+      retail_price_vnd: "25000",
+      min_order_quantity: 1,
+    };
+
+    it("starts from the saved lines and leaves out the removed ones", () => {
+      const draft = storeLineEditDraftFromOrder(editable(), "vi");
+      expect(draft.map((row) => [row.lineId, row.quantity])).toEqual([[kept, "3"]]);
+      expect(inspectStoreLineEditDraft(editable(), draft, "vi")).toMatchObject({
+        dirty: false,
+        lines: [{ line_id: kept, quantity: 3 }],
+      });
+    });
+
+    it("sends a kept line by id and an added Product with its price and CSA choice", () => {
+      const item = editable();
+      const added = addStoreLineEditProducts(
+        storeLineEditDraftFromOrder(item, "vi"),
+        item,
+        [product],
+        "vi",
+      );
+      const draft = added.map((row) =>
+        row.productId === productId ? { ...row, quantity: "2", useQuota: true } : row,
+      );
+      expect(inspectStoreLineEditDraft(item, draft, "vi")).toMatchObject({
+        dirty: true,
+        lines: [
+          { line_id: kept, quantity: 3 },
+          {
+            product_id: productId,
+            quantity: 2,
+            use_quota: true,
+            expected_unit_price_vnd: 25000,
+            sale_mode: "unit",
+          },
+        ],
+      });
+    });
+
+    it("brings a removed line back by its Product at the quantity the customer ordered", () => {
+      const item = editable();
+      const draft = addStoreLineEditProducts(
+        storeLineEditDraftFromOrder(item, "vi"),
+        item,
+        [{ ...product, id: item.lines[1].product_id }],
+        "vi",
+      );
+      // Core reuses a removed line only when its Product is sent again.
+      expect(inspectStoreLineEditDraft(item, draft, "vi").lines).toEqual([
+        { line_id: kept, quantity: 3 },
+        {
+          product_id: item.lines[1].product_id,
+          quantity: 3,
+          use_quota: false,
+          expected_unit_price_vnd: 30000,
+          sale_mode: "unit",
+        },
+      ]);
+    });
+
+    it("keeps edits made before another Admin removed or dropped a line", () => {
+      const item = editable();
+      const draft = [
+        ...storeLineEditDraftFromOrder(item, "vi"),
+        {
+          ...storeLineEditDraftFromOrder(item, "vi")[0],
+          key: "gone",
+          lineId: "77777777-7777-4777-8777-777777777777",
+          productId: "88888888-8888-4888-8888-888888888888",
+        },
+      ];
+      const reloaded = order({
+        ...item,
+        lines: [
+          { ...item.lines[0], quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" },
+          item.lines[1],
+        ],
+      });
+      const result = inspectStoreLineEditDraft(reloaded, draft, "vi");
+      expect(result.lines).toBeNull();
+      expect(result.errors.get("gone")).toBe("missing");
+      expect(inspectStoreLineEditDraft(reloaded, draft.slice(0, 1), "vi").lines).toEqual([
+        {
+          product_id: item.lines[0].product_id,
+          quantity: 3,
+          use_quota: false,
+          expected_unit_price_vnd: 30000,
+          sale_mode: "unit",
+        },
+      ]);
+    });
+
+    it("never adds a Product twice", () => {
+      const item = editable();
+      const draft = storeLineEditDraftFromOrder(item, "vi");
+      const twice = addStoreLineEditProducts(
+        draft,
+        item,
+        [product, product, { ...product, id: item.lines[0].product_id }],
+        "vi",
+      );
+      expect(twice.map((row) => row.productId)).toEqual([item.lines[0].product_id, productId]);
+    });
+
+    it("is dirty after a removal or a new quantity", () => {
+      const item = editable();
+      const draft = storeLineEditDraftFromOrder(item, "vi");
+      expect(inspectStoreLineEditDraft(item, [], "vi")).toMatchObject({ dirty: true, lines: null });
+      const changed = [{ ...draft[0], quantity: "5" }];
+      expect(inspectStoreLineEditDraft(item, changed, "vi")).toMatchObject({
+        dirty: true,
+        lines: [{ line_id: kept, quantity: 5 }],
+      });
+    });
+
+    it("moves the lines the Admin left alone onto a newer copy of the order", () => {
+      const [first] = editable().lines;
+      const third = { ...first, id: "99999999-9999-4999-8999-999999999999", product_id: productId };
+      const fourth = {
+        ...first,
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        product_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      };
+      const before = order({ status: "preparing", lines: [first, third, fourth] });
+      const base = storeLineEditBase(before, "vi");
+      // The Admin changes the first line and removes the fourth.
+      const draft = storeLineEditDraftFromOrder(before, "vi")
+        .filter((row) => row.lineId !== fourth.id)
+        .map((row) => (row.lineId === first.id ? { ...row, quantity: "5" } : row));
+      // Meanwhile another Admin lowers the third line and adds a fifth.
+      const fifth = {
+        ...first,
+        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        product_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        ordered_quantity: 0,
+      };
+      const after = order({
+        status: "preparing",
+        lines: [first, { ...third, quantity: 2 }, fourth, fifth],
+      });
+      const rebased = rebaseStoreLineEditDraft(draft, base, after, "vi");
+      expect(rebased.map((row) => [row.lineId, row.quantity])).toEqual([
+        [first.id, "5"],
+        [third.id, "2"],
+        [fifth.id, "3"],
+      ]);
+      // A line the other Admin removed goes, unless this Admin changed it.
+      const removed = order({
+        status: "preparing",
+        lines: [first, { ...third, quantity: 0 }, fourth],
+      });
+      expect(rebaseStoreLineEditDraft(draft, base, removed, "vi").map((row) => row.lineId)).toEqual(
+        [first.id],
+      );
+    });
+
+    it.each(["0", "", "1.5", "abc"])("rejects the quantity %j", (quantity) => {
+      const item = editable();
+      const [row] = storeLineEditDraftFromOrder(item, "vi");
+      const result = inspectStoreLineEditDraft(item, [{ ...row, quantity }], "vi");
+      expect(result.lines).toBeNull();
+      expect(result.errors.get(row.key)).toBe("outOfRange");
+    });
+
+    it("prepares only the saved lines that are still on the order", () => {
+      const item = editable();
+      const draft = new Map(reconcileStorePrepareDraft(item, "vi"));
+      expect(item.source_inventory?.lines).toHaveLength(1);
+      // The saved quantity is prepared; the edit draft owns any change to it.
+      draft.set(kept, { ...draft.get(kept)!, quantity: "1" });
+      expect(inspectStorePrepareDraft(item, draft, "vi").lines).toEqual([
+        { line_id: kept, quantity: 3, farm_id: "77777777-7777-4777-8777-777777777777" },
+      ]);
     });
   });
 

@@ -45,8 +45,24 @@ export function invoiceLineLabels(line: StoreOrderLine, locale: AdminLocale) {
   return { name, secondaryName, unit, secondaryUnit };
 }
 
-function formatOrderedQuantity(line: StoreOrderLine, unit: string, locale: AdminLocale) {
-  const quantity = formatCommerceQuantity(line.ordered_quantity, line.sale_mode, locale);
+/**
+ * What the sheet asks for: the saved lines while the order is being prepared (Admin may
+ * have edited them), then what the customer ordered, since the invoice shows what went out.
+ * A Product added while preparing was never ordered, so it keeps its saved quantity.
+ */
+function sheetQuantity(line: StoreOrderLine, status: StoreOrder["status"]) {
+  return status === "preparing" || line.ordered_quantity === 0
+    ? line.quantity
+    : line.ordered_quantity;
+}
+
+function formatSheetQuantity(
+  line: StoreOrderLine,
+  status: StoreOrder["status"],
+  unit: string,
+  locale: AdminLocale,
+) {
+  const quantity = formatCommerceQuantity(sheetQuantity(line, status), line.sale_mode, locale);
   if (line.sale_mode === "weight") return quantity;
 
   const size = formatDecimalInput(line.unit_size);
@@ -69,10 +85,17 @@ export function buildOrderSheet(
       phone: formatVietnamPhone(phone_number) ?? "",
       address: [address, location].filter(Boolean).join(", "),
     },
-    rows: order.lines.map((line) => {
-      const { name, unit } = productPrintLabels(line, locale);
-      return { id: line.id, name, quantity: formatOrderedQuantity(line, unit, locale) };
-    }),
+    // A line removed while preparing is not packed.
+    rows: order.lines
+      .filter((line) => line.quantity > 0)
+      .map((line) => {
+        const { name, unit } = productPrintLabels(line, locale);
+        return {
+          id: line.id,
+          name,
+          quantity: formatSheetQuantity(line, order.status, unit, locale),
+        };
+      }),
   };
 }
 

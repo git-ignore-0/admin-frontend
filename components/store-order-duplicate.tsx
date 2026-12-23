@@ -20,7 +20,12 @@ import {
 } from "@/lib/store-order-draft";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import { getStoreOrder } from "@/lib/store-orders";
-import type { StoreProduct } from "@/lib/types";
+import type { StoreOrder, StoreProduct } from "@/lib/types";
+
+/** A line removed while preparing was never delivered, so the copy leaves it out. */
+function duplicatedLines(order: StoreOrder) {
+  return order.lines.filter((line) => line.quantity > 0);
+}
 
 export function StoreOrderDuplicate({ sourceOrderId }: { sourceOrderId: string }) {
   const { locale, t } = useAdminI18n();
@@ -33,7 +38,7 @@ export function StoreOrderDuplicate({ sourceOrderId }: { sourceOrderId: string }
     queryFn: async ({ signal }) => {
       const order = await getStoreOrder(sourceOrderId, signal, { prefill: true });
       if (order.buyer_user_id === undefined) throw invalidApiResponse();
-      const productIds = order.lines.map((line) => line.product_id);
+      const productIds = duplicatedLines(order).map((line) => line.product_id);
       const batches = [];
       for (let offset = 0; offset < productIds.length; offset += MAX_ORDER_LINES) {
         batches.push(
@@ -73,7 +78,7 @@ export function StoreOrderDuplicate({ sourceOrderId }: { sourceOrderId: string }
   const { order, orderable } = source.data;
   const draft = blankStoreOrderDraft<StoreProduct>();
   const skipped: { id: string; name: string; reason: string }[] = [];
-  for (const line of order.lines) {
+  for (const line of duplicatedLines(order)) {
     const product = orderable.get(line.product_id.toLowerCase());
     if (!product) skipped.push({ id: line.id, name: line.name, reason: copy.duplicateUnavailable });
     else if (draft.lines.length === MAX_ORDER_LINES)

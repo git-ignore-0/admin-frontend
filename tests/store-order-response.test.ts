@@ -86,6 +86,28 @@ it("accepts a line prepared above the ordered quantity", async () => {
   await expect(getStoreOrder(order.id)).resolves.toBe(data);
 });
 
+it("accepts a line removed and a line added while preparing", async () => {
+  const [line] = order.lines;
+  const data = storeOrderFixture({
+    id: order.id,
+    status: "preparing",
+    lines: [
+      { ...line, quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" },
+      {
+        ...line,
+        id: other,
+        product_id: "44444444-4444-4444-8444-444444444444",
+        ordered_quantity: 0,
+        ordered_cash_quantity: 0,
+        ordered_cash_subtotal_vnd: "0",
+      },
+    ],
+  });
+  expect(data.source_inventory?.lines.map((row) => row.line_id)).toEqual([other]);
+  vi.mocked(api).mockResolvedValueOnce(data);
+  await expect(getStoreOrder(order.id)).resolves.toBe(data);
+});
+
 it("accepts partial invoice translations on a detail response", async () => {
   const data = {
     ...order,

@@ -610,3 +610,152 @@ it("enforces the record-payment note contract and submits its trimmed field only
     note: text,
   });
 });
+
+describe("Editing lines while preparing", () => {
+  const second = "55555555-5555-4555-8555-555555555555";
+
+  function editable(overrides: Partial<StoreOrder> = {}) {
+    const [line] = storeOrderFixture().lines;
+    return storeOrderFixture({
+      status: "preparing",
+      updated_at: "2026-10-31T09:00:00Z",
+      lines: [
+        line,
+        {
+          ...line,
+          id: second,
+          product_id: "66666666-6666-4666-8666-666666666666",
+          name: "Cải ngọt",
+        },
+      ],
+      allowed_actions: ["prepare", "cancel", "change_delivery_date", "edit_lines"],
+      ...overrides,
+    });
+  }
+
+  it("removes a line, previews the total and saves before preparing", async () => {
+    const item = editable();
+    view(item);
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Cải ngọt" }));
+    expect(screen.queryByText("Cải ngọt")).toBeNull();
+    expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
+    expect(screen.getByText("Lưu thay đổi trước khi chuẩn bị xong.")).toBeVisible();
+
+    const [kept, removed] = item.lines;
+    const saved = editable({
+      updated_at: "2026-10-31T09:05:00Z",
+      lines: [kept, { ...removed, quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" }],
+      subtotal_vnd: "90000",
+      total_vnd: "105000",
+    });
+    vi.mocked(api).mockResolvedValueOnce({
+      data: saved,
+      meta: { quota_eligible_product_ids: [] },
+    });
+    expect(await screen.findByText(/Tổng tiền sau khi lưu: .* → 105\.000/)).toBeVisible();
+    expect(vi.mocked(api).mock.calls[1][0]).toBe(
+      `admin/store-orders/${item.id}/edit-lines/preview`,
+    );
+    const request = {
+      expected_updated_at: item.updated_at,
+      lines: [{ line_id: kept.id, quantity: 3 }],
+    };
+    expect(body(1)).toEqual(request);
+
+    vi.mocked(api).mockResolvedValueOnce(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(api).mock.calls[2][0]).toBe(`admin/store-orders/${item.id}/edit-lines`);
+    expect(body(2)).toEqual({ idempotency_key: expect.any(String), ...request });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled(),
+    );
+    expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeDisabled();
+    expect(screen.queryByText("Cải ngọt")).toBeNull();
+  });
+
+  it("shows a stock problem under the Product it concerns and keeps the edits", async () => {
+    const item = editable();
+    view(item);
+    const quantity = (
+      await screen.findAllByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" })
+    )[0];
+    vi.mocked(api).mockRejectedValueOnce(
+      Object.assign(new Error("store_stock_changed"), {
+        status: 409,
+        payload: {
+          errors: [
+            {
+              code: "store_stock_changed",
+              context: { product_id: item.lines[1].product_id, available_quantity: 4 },
+            },
+          ],
+        },
+      }),
+    );
+    fireEvent.change(quantity, { target: { value: "9" } });
+    const item2 = screen.getAllByRole("listitem")[1];
+    expect(await within(item2).findByRole("alert")).toHaveTextContent(
+      "Kho không còn đủ cho số lượng này.",
+    );
+    expect(quantity).toHaveValue("9");
+    expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
+  });
+
+  it("keeps a line another Admin added when a refresh lands on edits", async () => {
+    const item = editable();
+    view(item);
+    const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
+    // The preview of the edit stays pending; only the refresh is answered.
+    vi.mocked(api).mockImplementation((path) =>
+      String(path).endsWith("/preview") ? new Promise(() => {}) : Promise.resolve(newer),
+    );
+    const newer = editable({
+      updated_at: "2026-10-31T09:10:00Z",
+      lines: [
+        ...item.lines,
+        {
+          ...item.lines[0],
+          id: "99999999-9999-4999-8999-999999999999",
+          product_id: "44444444-4444-4444-8444-444444444444",
+          name: "Mồng tơi",
+          ordered_quantity: 0,
+          ordered_cash_quantity: 0,
+          ordered_cash_subtotal_vnd: "0",
+        },
+      ],
+    });
+    fireEvent.change(quantity, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+    expect(await screen.findByText("Mồng tơi")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Số lượng thực tế · Rau muống" })).toHaveValue("5");
+    fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+    await waitFor(() =>
+      expect(vi.mocked(api).mock.calls.some(([path]) => String(path).endsWith("/edit-lines"))).toBe(
+        true,
+      ),
+    );
+    const save = vi
+      .mocked(api)
+      .mock.calls.findIndex(([path]) => String(path).endsWith("/edit-lines"));
+    expect(body(save)).toMatchObject({
+      expected_updated_at: newer.updated_at,
+      lines: [
+        { line_id: item.lines[0].id, quantity: 5 },
+        { line_id: item.lines[1].id, quantity: 3 },
+        { line_id: "99999999-9999-4999-8999-999999999999", quantity: 3 },
+      ],
+    });
+  });
+
+  it("keeps the customer's CSA round order to quantities and Farms", async () => {
+    const item = editable({ allowed_actions: ["prepare", "cancel"] });
+    view(item);
+    expect(
+      await screen.findByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Thêm sản phẩm" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Xóa Cải ngọt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lưu thay đổi" })).toBeNull();
+  });
+});

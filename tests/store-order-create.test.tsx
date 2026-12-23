@@ -386,6 +386,12 @@ it.each([null, userId])(
       sku: "CARROT",
       translations: [{ ...product.translations[0], name: "Carrot" }],
     };
+    const leek = {
+      ...product,
+      id: "77777777-7777-4777-8777-777777777777",
+      sku: "LEEK",
+      translations: [{ ...product.translations[0], name: "Leek" }],
+    };
     const order = adminDeliveredStoreOrderFixture({
       id: orderId,
       buyer_user_id: buyer,
@@ -394,6 +400,16 @@ it.each([null, userId])(
         oldLine,
         { ...oldLine, id: userId, product_id: discontinuedProduct.id, name: "Basil" },
         { ...oldLine, id: farmId, product_id: soldOut.id, name: "Carrot" },
+        // Removed while preparing: nothing of it was delivered, so it is not copied.
+        {
+          ...oldLine,
+          id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          product_id: leek.id,
+          name: "Leek",
+          quantity: 0,
+          cash_quantity: 0,
+          cash_subtotal_vnd: "0",
+        },
       ],
     });
     vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
@@ -427,7 +443,8 @@ it.each([null, userId])(
     expect(screen.getByRole("textbox", { name: "Unit price (VND) · Tomato" })).toHaveValue(
       "45.000",
     );
-    expect(screen.queryByRole("textbox", { name: /Quantity · (Basil|Carrot)/ })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /Quantity · (Basil|Carrot|Leek)/ })).toBeNull();
+    expect(screen.getByRole("note")).not.toHaveTextContent("Leek");
     expect(screen.getByRole("note")).toHaveTextContent("Basil");
     expect(screen.getByRole("note")).toHaveTextContent("Carrot");
     expect(statusSelect()).toHaveValue("Preparing");

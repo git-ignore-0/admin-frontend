@@ -8,30 +8,73 @@ import {
   formatCommerceQuantity,
   weightDraftText,
 } from "@/lib/commerce-quantity";
-import { Box, CheckIcon, Divider, Group, Skeleton, Stack, Text, Title } from "@mantine/core";
-import { useId } from "react";
+import {
+  ActionIcon,
+  Badge,
+  Box,
+  Button,
+  Checkbox,
+  CheckIcon,
+  Divider,
+  Group,
+  Skeleton,
+  Stack,
+  Text,
+  Title,
+  Tooltip,
+} from "@mantine/core";
+import { IconPlus, IconTrash } from "@tabler/icons-react";
+import { useId, type ReactNode } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { FormSelect } from "@/components/nfv-controls";
+import { MAX_ORDER_LINES } from "@/lib/backend-target";
 import { formatAdminDate } from "@/lib/admin-date";
 import type { AdminLocale } from "@/lib/admin-i18n";
+import { formatDecimalInput } from "@/lib/numeric-input";
+import type { StoreLineEditDraft, StoreLineEditRow } from "@/lib/store-line-edit";
+import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
+import { storeOrderProductName } from "@/lib/store-order-draft";
 import {
   formatStoreMoney,
   type inspectStorePrepareDraft,
   type StorePrepareDraft,
 } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
-import type { StoreOrder, StoreOrderAllocation } from "@/lib/types";
+import type { StoreOrder, StoreOrderAllocation, StoreProduct } from "@/lib/types";
 import styles from "./store-order-detail.module.css";
 
 type FarmSelections = ReturnType<typeof inspectStorePrepareDraft>["selections"];
 type FarmSelection = NonNullable<ReturnType<FarmSelections["get"]>>;
 
+type OrderLine = StoreOrder["lines"][number];
+type EditRow = StoreLineEditRow<StoreProduct>;
+
 type StoreOrderProductsProps = {
   order?: StoreOrder;
+  /** While the order takes `edit_lines`: the lines as the Admin edits them, before saving. */
+  edit?: {
+    rows: StoreLineEditDraft<StoreProduct>;
+    errors: ReadonlyMap<string, "outOfRange" | "missing">;
+    /** Core's figures for the edited lines, once it has answered. */
+    preview?: StoreOrder;
+    /** Products a line added now could pay for with CSA points. */
+    quotaEligible?: ReadonlySet<string>;
+    /** A message about one Product, keyed by its id. */
+    productErrors?: ReadonlyMap<string, string>;
+    disabled: boolean;
+    onAdd: () => void;
+    onEdit: (
+      key: string,
+      values: Partial<Pick<EditRow, "quantity" | "locale" | "useQuota">>,
+    ) => void;
+    onRemove: (key: string) => void;
+    /** Totals, messages and the save button, under the lines. */
+    footer?: ReactNode;
+  };
   /** While the order is being prepared: the actual quantity and Farm of each line. */
   prepare?: {
     selections: FarmSelections;
@@ -163,7 +206,7 @@ function PrepareQuantity({
   disabled,
   onChange,
 }: {
-  line: StoreOrder["lines"][number];
+  line: Pick<OrderLine, "name" | "sale_mode">;
   entry: { quantity: string; locale: AdminLocale };
   error?: "outOfRange";
   disabled: boolean;
@@ -218,9 +261,142 @@ function ProductsSkeleton() {
   );
 }
 
-export function StoreOrderProducts({ order, prepare }: StoreOrderProductsProps) {
+function LineSummary({
+  line,
+  product,
+  labelId,
+  skuLabelId,
+  restored,
+  fallbackName,
+  actions,
+}: {
+  /** The figures to show: the saved line, or Core's preview of it. */
+  line?: OrderLine;
+  /** A Product added and not yet previewed. */
+  product?: StoreProduct | null;
+  labelId: string;
+  skuLabelId: string;
+  /** A removed line the Admin is bringing back: its saved figures are still 0. */
+  restored?: boolean;
+  /** The name to show when neither a line nor a Product is at hand. */
+  fallbackName?: string;
+  actions?: ReactNode;
+}) {
+  const { locale } = useAdminI18n();
+  const c = storeOrdersCopy(locale);
+  const saleMode = line?.sale_mode ?? product?.sale_mode;
+  const name =
+    line?.name ?? (product ? storeOrderProductName(product, locale) : (fallbackName ?? ""));
+  const unit =
+    saleMode === "weight"
+      ? commerceWeightCopy(locale).weight
+      : line
+        ? `${line.unit_size} ${line.unit_label}`
+        : product
+          ? `${formatDecimalInput(product.unit_size)} ${locale === "vi" ? product.unit_label_vi : product.unit_label_en}`
+          : "";
+  const removed = !restored && line?.quantity === 0;
+  const added = !restored && (!line || line.ordered_quantity === 0);
+  const figures = restored ? undefined : line;
+  const price = line?.unit_price_vnd ?? product?.retail_price_vnd;
+  const changed = figures && figures.ordered_quantity !== figures.quantity;
+  const hasQuota = figures && (figures.quota_quantity > 0 || figures.quota_units > 0);
+
+  return (
+    <Stack gap={4}>
+      <Group justify="space-between" align="flex-start" gap="xs">
+        <Stack className={styles.productIdentity} gap={4} miw={0}>
+          <Text id={labelId} size="md" fw={600} td={removed ? "line-through" : undefined}>
+            {name}
+          </Text>
+          <Text size="sm" c="dimmed">
+            <span id={skuLabelId}>{line?.sku ?? product?.sku}</span> · {unit}
+          </Text>
+          {(removed || added) && (
+            <Badge variant="light" color={removed ? "gray" : "blue"} size="sm">
+              {removed ? c.lineRemovedWhilePreparing : c.lineAddedWhilePreparing}
+            </Badge>
+          )}
+        </Stack>
+        <Stack gap={4} miw={0} maw="100%" ms="auto" ta="end" className={styles.numeric}>
+          {figures ? (
+            <>
+              <Text size="md" fw={600}>
+                {changed && `${formatStoreMoney(figures.ordered_cash_subtotal_vnd, locale)} → `}
+                {formatStoreMoney(figures.cash_subtotal_vnd, locale)}
+              </Text>
+              <Text size="sm" c="dimmed">
+                {changed &&
+                  `${formatCommerceQuantity(figures.ordered_quantity, figures.sale_mode, locale)} → `}
+                {formatCommerceQuantity(figures.quantity, figures.sale_mode, locale)} ×{" "}
+                {formatCommercePrice(figures.unit_price_vnd, locale, figures.sale_mode)}
+              </Text>
+              {hasQuota && (
+                <Text size="sm" c="dimmed">
+                  {c.cashSubtotal}
+                </Text>
+              )}
+            </>
+          ) : (
+            price && (
+              <Text size="sm" c="dimmed">
+                {formatCommercePrice(price, locale, saleMode)}
+              </Text>
+            )
+          )}
+        </Stack>
+        {actions}
+      </Group>
+      {figures && hasQuota && (
+        <Group gap="xs">
+          <Text size="sm" c="dimmed">
+            {c.quotaUsage
+              .replace("{quantity}", String(figures.quota_quantity))
+              .replace("{units}", String(figures.quota_units))}
+          </Text>
+          <Text size="sm" c="dimmed">
+            {c.cashUsage.replace("{quantity}", String(figures.cash_quantity))}
+          </Text>
+        </Group>
+      )}
+    </Stack>
+  );
+}
+
+type Item = {
+  key: string;
+  /** The line as saved; absent for a Product added and not yet saved. */
+  saved?: OrderLine;
+  /** The figures shown: Core's preview of the edit, else the saved line. */
+  shown?: OrderLine;
+  row?: EditRow;
+  restored?: boolean;
+};
+
+function editItems(order: StoreOrder, edit: NonNullable<StoreOrderProductsProps["edit"]>) {
+  const saved = new Map(order.lines.map((line) => [line.id.toLowerCase(), line]));
+  const byProduct = new Map(order.lines.map((line) => [line.product_id.toLowerCase(), line]));
+  const previewed = new Map(
+    edit.preview?.lines.map((line) => [line.product_id.toLowerCase(), line]),
+  );
+  return edit.rows.map((row): Item => {
+    const line =
+      (row.lineId && saved.get(row.lineId.toLowerCase())) || byProduct.get(row.productId);
+    const preview = previewed.get(row.productId);
+    return {
+      key: row.key,
+      saved: line,
+      shown: preview ?? line,
+      row,
+      restored: !preview && line?.quantity === 0,
+    };
+  });
+}
+
+export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsProps) {
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
+  const createCopy = storeOrderCreateCopy(locale);
   const id = useId();
   const allocationsByLine = new Map<string, StoreOrderAllocation[]>();
   for (const row of order?.allocations ?? []) {
@@ -229,90 +405,127 @@ export function StoreOrderProducts({ order, prepare }: StoreOrderProductsProps) 
     if (group) group.push(row);
     else allocationsByLine.set(lineId, [row]);
   }
+  const items: Item[] = order
+    ? edit
+      ? editItems(order, edit)
+      : order.lines.map((line) => ({ key: line.id.toLowerCase(), saved: line, shown: line }))
+    : [];
 
   return (
     <DataListPaper component="section" aria-labelledby={id} p="md">
       <Stack gap="md">
-        <Title id={id} order={2} size="md" fw={600}>
-          {c.productsTitle}
-        </Title>
+        <Group justify="space-between" gap="xs">
+          <Title id={id} order={2} size="md" fw={600}>
+            {c.productsTitle}
+          </Title>
+          {edit && (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              leftSection={<IconPlus size={16} aria-hidden />}
+              disabled={edit.disabled || edit.rows.length >= MAX_ORDER_LINES}
+              onClick={edit.onAdd}
+            >
+              {createCopy.addProduct}
+            </Button>
+          )}
+        </Group>
+        {edit && (
+          <Text size="sm" c="dimmed">
+            {c.editLinesHint}
+          </Text>
+        )}
         {order ? (
           <Stack component="ul" role="list" gap={0} m={0} p={0} className={styles.productList}>
-            {order.lines.map((line, index) => {
-              const lineId = line.id.toLowerCase();
-              const productLabelId = `${id}-${lineId}`;
+            {items.map(({ key, saved, shown, row, restored }, index) => {
+              const productLabelId = `${id}-${key}`;
               const skuLabelId = `${productLabelId}-sku`;
               const farmLabelId = `${productLabelId}-farm`;
-              const selection = prepare?.selections.get(lineId);
-              const entry = prepare?.draft.get(lineId);
-              const changed = line.ordered_quantity !== line.quantity;
-              const allocations = allocationsByLine.get(lineId) ?? [];
-              const hasQuota = line.quota_quantity > 0 || line.quota_units > 0;
+              // Only a saved line has a Farm to choose; a line just added gets one once saved.
+              const selection =
+                saved && saved.quantity > 0 ? prepare?.selections.get(key) : undefined;
+              const entry = prepare?.draft.get(key);
+              const allocations = allocationsByLine.get(key) ?? [];
+              const name =
+                shown?.name ??
+                (row?.product ? storeOrderProductName(row.product, locale) : (row?.name ?? ""));
+              const editError = edit?.errors.get(key);
+              const removeLabel = createCopy.removeProduct.replace("{product}", name);
+              const productError = row && edit?.productErrors?.get(row.productId);
 
               return (
-                <Box component="li" key={line.id} aria-labelledby={productLabelId} miw={0}>
+                <Box component="li" key={key} aria-labelledby={productLabelId} miw={0}>
                   {index > 0 && <Divider my="xs" aria-hidden />}
                   <Stack gap="sm">
-                    <Stack gap={4}>
-                      <Group justify="space-between" align="flex-start" gap="xs">
-                        <Stack className={styles.productIdentity} gap={4} miw={0}>
-                          <Text id={productLabelId} size="md" fw={600}>
-                            {line.name}
-                          </Text>
-                          <Text size="sm" c="dimmed">
-                            <span id={skuLabelId}>{line.sku}</span> ·{" "}
-                            {line.sale_mode === "weight"
-                              ? commerceWeightCopy(locale).weight
-                              : `${line.unit_size} ${line.unit_label}`}
-                          </Text>
-                        </Stack>
-                        <Stack
-                          gap={4}
-                          miw={0}
-                          maw="100%"
-                          ms="auto"
-                          ta="end"
-                          className={styles.numeric}
-                        >
-                          <Text size="md" fw={600}>
-                            {changed &&
-                              `${formatStoreMoney(line.ordered_cash_subtotal_vnd, locale)} → `}
-                            {formatStoreMoney(line.cash_subtotal_vnd, locale)}
-                          </Text>
-                          <Text size="sm" c="dimmed">
-                            {changed &&
-                              `${formatCommerceQuantity(line.ordered_quantity, line.sale_mode, locale)} → `}
-                            {formatCommerceQuantity(line.quantity, line.sale_mode, locale)} ×{" "}
-                            {formatCommercePrice(line.unit_price_vnd, locale, line.sale_mode)}
-                          </Text>
-                          {hasQuota && (
-                            <Text size="sm" c="dimmed">
-                              {c.cashSubtotal}
-                            </Text>
-                          )}
-                        </Stack>
-                      </Group>
-                      {hasQuota && (
-                        <Group gap="xs">
-                          <Text size="sm" c="dimmed">
-                            {c.quotaUsage
-                              .replace("{quantity}", String(line.quota_quantity))
-                              .replace("{units}", String(line.quota_units))}
-                          </Text>
-                          <Text size="sm" c="dimmed">
-                            {c.cashUsage.replace("{quantity}", String(line.cash_quantity))}
-                          </Text>
-                        </Group>
-                      )}
-                    </Stack>
-                    {prepare && selection && entry && (
+                    <LineSummary
+                      line={shown}
+                      product={row?.product}
+                      labelId={productLabelId}
+                      skuLabelId={skuLabelId}
+                      restored={restored}
+                      fallbackName={row?.name}
+                      actions={
+                        edit && (
+                          <Tooltip label={removeLabel}>
+                            <ActionIcon
+                              aria-label={removeLabel}
+                              type="button"
+                              variant="subtle"
+                              color="danger"
+                              disabled={edit.disabled}
+                              onClick={() => edit.onRemove(key)}
+                            >
+                              <IconTrash size={17} aria-hidden />
+                            </ActionIcon>
+                          </Tooltip>
+                        )
+                      }
+                    />
+                    {edit && row ? (
                       <PrepareQuantity
-                        line={line}
-                        entry={entry}
-                        error={selection.quantityError}
-                        disabled={prepare.disabled}
-                        onChange={(change) => prepare.onChange(lineId, change)}
+                        line={{ name, sale_mode: row.saleMode }}
+                        entry={row}
+                        error={editError === "outOfRange" ? editError : undefined}
+                        disabled={edit.disabled}
+                        onChange={(change) => edit.onEdit(key, change)}
                       />
+                    ) : (
+                      prepare &&
+                      selection &&
+                      entry &&
+                      saved && (
+                        <PrepareQuantity
+                          line={saved}
+                          entry={entry}
+                          error={selection.quantityError}
+                          disabled={prepare.disabled}
+                          onChange={(change) => prepare.onChange(key, change)}
+                        />
+                      )
+                    )}
+                    {edit &&
+                      row?.product &&
+                      (edit.quotaEligible?.has(row.productId) || row.useQuota) && (
+                        <Checkbox
+                          label={createCopy.useQuota}
+                          aria-label={`${createCopy.useQuota} · ${name}`}
+                          checked={row.useQuota}
+                          disabled={edit.disabled}
+                          onChange={(event) =>
+                            edit.onEdit(key, { useQuota: event.currentTarget.checked })
+                          }
+                        />
+                      )}
+                    {editError === "missing" && (
+                      <Text size="sm" c="danger" role="alert">
+                        {c.editLinesMissing}
+                      </Text>
+                    )}
+                    {productError && (
+                      <Text size="sm" c="danger" role="alert">
+                        {productError}
+                      </Text>
                     )}
                     {((prepare && selection) || allocations.length > 0) && (
                       <Box
@@ -331,7 +544,7 @@ export function StoreOrderProducts({ order, prepare }: StoreOrderProductsProps) 
                             selection={selection}
                             labelledBy={`${farmLabelId} ${productLabelId} ${skuLabelId}`}
                             disabled={prepare.disabled}
-                            onChange={(farmId) => prepare.onChange(lineId, { farmId })}
+                            onChange={(farmId) => prepare.onChange(key, { farmId })}
                           />
                         ) : (
                           <SourceSnapshot
@@ -360,6 +573,12 @@ export function StoreOrderProducts({ order, prepare }: StoreOrderProductsProps) 
             retryLabel={t.common.retry}
           />
         )}
+        {edit && !edit.rows.length && (
+          <Text size="sm" c="danger" role="alert">
+            {c.editLinesEmpty}
+          </Text>
+        )}
+        {edit?.footer}
       </Stack>
     </DataListPaper>
   );
