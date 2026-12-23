@@ -91,6 +91,29 @@ it("reads the Farms again when Core finds the chosen one short", async () => {
   await waitFor(() => expect(farmOptions).toHaveBeenCalledTimes(2));
 });
 
+it("reads the Farms and Core's preview again after stock came in from a line", async () => {
+  preview.mockResolvedValue({ order, quotaEligible: new Set() });
+  const { result } = render();
+  act(() => result.current.add([product]));
+  await waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
+  expect(farmOptions).toHaveBeenCalledTimes(1);
+
+  let read: Promise<boolean> | undefined;
+  act(() => {
+    read = result.current.refreshStock();
+  });
+  // It settles once the Farms are read, telling whether they were.
+  await expect(read).resolves.toBe(true);
+  expect(farmOptions).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+
+  farmOptions.mockRejectedValueOnce(new Error("offline"));
+  act(() => {
+    read = result.current.refreshStock();
+  });
+  await expect(read).resolves.toBe(false);
+});
+
 it("keeps Core's last answer about points while the next preview runs", async () => {
   preview
     .mockResolvedValueOnce({ order, quotaEligible: new Set([product.id]) })

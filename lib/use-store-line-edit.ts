@@ -9,7 +9,10 @@ import {
   getAdminStoreOrderFarmOptions,
   type StoreOrderFarmOptionsInput,
 } from "@/lib/admin-store-order-api";
-import { followStoreOrderFarmOptions } from "@/lib/store-order-farm-choice";
+import {
+  followStoreOrderFarmOptions,
+  readStoreOrderFarmsAgain,
+} from "@/lib/store-order-farm-choice";
 import {
   addStoreLineEditProducts,
   inspectStoreLineEditDraft,
@@ -134,6 +137,12 @@ export function useStoreLineEdit(order: StoreOrder | null, locale: AdminLocale) 
       void queryClient.invalidateQueries({ queryKey: ["store-order-line-edit-farms", orderId] }),
     [queryClient, orderId],
   );
+  // Stock came in while editing: the Farms and Core's preview may both read differently now.
+  // Settles once the Farms are read again, so a line chooses its Farm from what they hold.
+  const refreshStock = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["store-order-line-edit-preview", orderId] });
+    return readStoreOrderFarmsAgain(queryClient, ["store-order-line-edit-farms", orderId]);
+  }, [queryClient, orderId]);
   // Core found a Farm short or unusable: read the Farms again so the choice follows.
   const previewProblem = settledKey && previewQuery.isError ? previewQuery.error : null;
   const farmProblem =
@@ -170,6 +179,8 @@ export function useStoreLineEdit(order: StoreOrder | null, locale: AdminLocale) 
     farmPending: Boolean(farmKey && !farmData && !farmQuery.isError),
     /** After Core refused a save over a Farm's stock. */
     refreshFarms,
+    /** After stock was received from a line. */
+    refreshStock,
     add(products: StoreProduct[]) {
       if (order) change((current) => addStoreLineEditProducts(current, order, products, locale));
     },

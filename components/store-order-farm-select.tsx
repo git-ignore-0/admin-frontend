@@ -1,7 +1,10 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { FormSelect } from "@/components/nfv-controls";
+import { inputWithAction } from "@/components/stock-receipt-action";
 import { formatCommerceQuantity, type CommerceSaleMode } from "@/lib/commerce-quantity";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import type { StoreOrderFarmChoice, StoreOrderFarmOptionsRow } from "@/lib/store-order-farm-choice";
@@ -22,6 +25,7 @@ export function StoreOrderFarmSelect({
   disabled,
   error,
   missing,
+  action,
   onChange,
 }: {
   /** The Product's name, for the field's accessible name. */
@@ -39,6 +43,8 @@ export function StoreOrderFarmSelect({
   error?: string | true;
   /** No Farm is chosen and the Admin should be told. */
   missing?: boolean;
+  /** Beside the field, level with its input, such as receiving more stock. */
+  action?: ReactNode;
   onChange: (farmId: string) => void;
 }) {
   const { locale } = useAdminI18n();
@@ -63,6 +69,7 @@ export function StoreOrderFarmSelect({
       label={label ?? copy.farm}
       // Notes go under the field, so it stays level with quantity and price.
       inputWrapperOrder={["label", "input", "description", "error"]}
+      inputContainer={inputWithAction(action)}
       aria-label={`${label ?? copy.farm} · ${name}`}
       required
       // Notes sit inside the empty field, so they never move the rows below.

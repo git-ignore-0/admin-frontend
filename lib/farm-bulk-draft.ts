@@ -1,4 +1,7 @@
+import type { QueryClient } from "@tanstack/react-query";
+
 import { withCommerceLineModes } from "@/lib/commerce-contract";
+import { farmBulkBlocksWrite, farmBulkDraftKey, isFarmGone } from "@/lib/farm-query";
 import type { FarmBulkIntent } from "@/lib/farms-api";
 import {
   emptyFarmSupplyDraft,
@@ -19,6 +22,25 @@ export type FarmBulkSupplyInput = Omit<FarmBulkIntent, "idempotency_key">;
 
 export function emptyFarmBulkSupplyDraft(): FarmBulkSupplyDraft {
   return emptyFarmSupplyDraft();
+}
+
+/**
+ * Give the next Farm's draft the period shown for the current one, keeping its own items,
+ * so changing Farm on the receipt screen leaves the supply period as it is.
+ */
+export function carryFarmBulkPeriod(client: QueryClient, fromFarmId: string, toFarmId: string) {
+  const from = client.getQueryData<FarmBulkSupplyDraft>(farmBulkDraftKey(fromFarmId));
+  const to = client.getQueryData<FarmBulkSupplyDraft>(farmBulkDraftKey(toFarmId));
+  // Neither was edited: both show the default period already. A draft the screen may not
+  // edit (its save pending or unresolved, or the Farm gone) is left as it is.
+  if ((!from && !to) || farmBulkBlocksWrite(client, toFarmId) || isFarmGone(client, toFarmId))
+    return;
+  const { start_date, end_date } = from ?? emptyFarmBulkSupplyDraft();
+  client.setQueryData<FarmBulkSupplyDraft>(farmBulkDraftKey(toFarmId), {
+    items: to?.items ?? {},
+    start_date,
+    end_date,
+  });
 }
 
 export function farmBulkSupplyProduct(row: FarmProduct): FarmBulkSupplyProduct {

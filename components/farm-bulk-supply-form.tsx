@@ -1,6 +1,6 @@
 "use client";
 
-import { formatCommerceQuantity, weightDraftText } from "@/lib/commerce-quantity";
+import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   ActionIcon,
@@ -12,56 +12,50 @@ import {
   Grid,
   Group,
   Paper,
-  SimpleGrid,
   Stack,
   Table,
   Text,
   Title,
 } from "@mantine/core";
-import { useElementSize } from "@mantine/hooks";
 import { IconChevronDown, IconChevronUp, IconX } from "@tabler/icons-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
-import { AdminDateInput } from "@/components/admin-date-input";
-import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
 import { TableSkeletonRows } from "@/components/table-skeleton-rows";
+import {
+  FarmSupplyPeriodFields,
+  FarmSupplyQuantityInput,
+  farmSupplyFieldCopy,
+  useFarmSupplyQuantities,
+  type FarmSupplyErrors,
+} from "@/components/farm-supply-fields";
 import { ListToolbar, type ListFilterOptions } from "@/components/list-toolbar";
-import { FormField } from "@/components/nfv-controls";
 import { Pagination } from "@/components/pagination";
 import { RecordDetailField } from "@/components/record-detail-fields";
-import { adminDateInputToIso, adminTodayIso } from "@/lib/admin-date";
 import { adminDictionaries, type AdminLocale } from "@/lib/admin-i18n";
 import {
   FARM_SUPPLY_LIMIT,
   farmSupplyProductName,
   farmSupplyProductUnit,
-  summarizeFarmSupplyDraft,
   type FarmSupplyDraft,
   type FarmSupplyInput,
   type FarmSupplyProduct,
 } from "@/lib/farm-supply-form";
 import { farmsCopy } from "@/lib/farms-copy";
-import {
-  formatDecimalInput,
-  numericInputErrorMessage,
-  parsePositiveInteger,
-} from "@/lib/numeric-input";
+import { useElementWidth } from "@/lib/use-element-width";
+import { formatDecimalInput } from "@/lib/numeric-input";
 
 import styles from "./farm-bulk-supply-form.module.css";
 
 const labels = {
   en: {
     summary: "Supply summary",
-    period: "Supply period",
     search: "Search products",
     empty: "This farm has no products eligible for additional supply.",
     noResults: "No eligible products match your search.",
     available: "Remaining",
     saleUnit: "Sale unit",
-    quantity: "Additional quantity",
-    converted: "Converted quantity",
     remove: "Remove {name}",
     count: "{count} products",
     singular: "{count} product",
@@ -72,18 +66,14 @@ const labels = {
     limitExceeded: "Remove products from the summary to keep at most {max}.",
     submit: "Submit",
     refresh: "Refresh products",
-    digitsOnly: "Enter digits only.",
   },
   vi: {
     summary: "Tổng hợp nguồn cung",
-    period: "Thời gian cung cấp",
     search: "Tìm sản phẩm",
     empty: "Trang trại chưa có sản phẩm đủ điều kiện bổ sung nguồn cung.",
     noResults: "Không tìm thấy sản phẩm đủ điều kiện khớp với tìm kiếm.",
     available: "Còn lại",
     saleUnit: "Đơn vị bán",
-    quantity: "Số lượng bổ sung",
-    converted: "Quy đổi",
     remove: "Bỏ {name}",
     count: "{count} sản phẩm",
     singular: "{count} sản phẩm",
@@ -94,7 +84,6 @@ const labels = {
     limitExceeded: "Bỏ bớt sản phẩm trong phần tổng hợp để còn tối đa {max}.",
     submit: "Xác nhận",
     refresh: "Làm mới danh sách sản phẩm",
-    digitsOnly: "Chỉ nhập chữ số.",
   },
 };
 
@@ -123,7 +112,7 @@ type Props<P extends FarmSupplyProduct> = {
   cancelDisabled?: boolean;
   submitDisabled?: boolean;
   submitting?: boolean;
-  errors?: { start_date?: string; end_date?: string; items?: Record<string, string> };
+  errors?: FarmSupplyErrors;
   review?: ReactNode;
   onSubmit: (input: FarmSupplyInput<P>) => void;
   onCancel?: () => void;
@@ -165,39 +154,32 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
   const formId = `${id}-supply`;
   const [searchText, setSearchText] = useState(search);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const { ref: layoutRef, width: contentWidth } = useElementSize();
+  // Read before paint: the form mounts again for each Farm and must not flash its narrow layout.
+  const { ref: layoutRef, width: contentWidth } = useElementWidth();
   const desktop = contentWidth >= 880;
   const showRemaining = Boolean(remaining);
-  const c = labels[locale];
+  const c = { ...labels[locale], ...farmSupplyFieldCopy[locale] };
   const f = farmsCopy(locale);
   const t = adminDictionaries[locale];
   const number = new Intl.NumberFormat(locale);
-  const today = adminTodayIso();
-  const startDate = adminDateInputToIso(draft.start_date);
-  const summary = summarizeFarmSupplyDraft(draft, locale, today, quantityMax);
   const quantityTitle = quantityLabel ?? c.quantity;
-  const entries = new Map(summary.items.map((item) => [item.product.product_id, item]));
+  const fieldsLocked = locked || submitting;
+  const quantities = useFarmSupplyQuantities({
+    locale,
+    draft,
+    onDraftChange,
+    locked: fieldsLocked,
+    quantityMax,
+    errors,
+  });
+  const { summary, entries, changeQuantity, quantityError, hasErrors: hasFieldErrors } = quantities;
   const productCount = summary.items.filter(({ quantity }) => quantity !== "").length;
   const overLimit = productCount > FARM_SUPPLY_LIMIT;
+  // Product mistakes are told in the summary, which a narrow screen keeps closed.
   const hasProductErrors = summary.items.some(({ product }) => quantityError(product.product_id));
-  const fieldsLocked = locked || submitting;
-  const hasFieldErrors = Boolean(
-    hasProductErrors ||
-    errors?.start_date ||
-    errors?.end_date ||
-    summary.dateErrors.start_date ||
-    summary.dateErrors.end_date,
-  );
   const blocked = fieldsLocked || submitDisabled || hasFieldErrors;
   const canSubmit = Boolean(summary.input) && !blocked;
   const dockSummary = !desktop && !blocked && !overLimit && !review && !error;
-  const dateErrorMessages = {
-    required: f.requiredField,
-    invalid_date: f.invalidDate,
-    date_order: f.invalidDateOrder,
-    expired: f.expiredDate,
-  };
-
   useEffect(() => setSearchText(search), [search]);
 
   function clearSearch() {
@@ -205,63 +187,9 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
     onSearch("");
   }
 
-  function changeQuantity(product: P, quantity: string) {
-    if (fieldsLocked) return;
-    if (
-      product.sale_mode !== "weight" &&
-      quantityMax !== undefined &&
-      parsePositiveInteger(quantity, { max: quantityMax }).error === "integer_range"
-    ) {
-      rejectQuantityEdit(product, "integer_range");
-      return;
-    }
-    const key = product.product_id;
-    const items = { ...draft.items };
-    const entry = items[key];
-    if (quantity === "") delete items[key];
-    else
-      items[key] = {
-        product: entry?.quantity ? entry.product : product,
-        quantity,
-        ...(product.sale_mode === "weight" && { quantityLocale: locale }),
-      };
-    onDraftChange({ ...draft, items });
-  }
-
-  function rejectQuantityEdit(product: P, reason: true | "integer_range" = true) {
-    if (fieldsLocked) return;
-    const key = product.product_id;
-    const entry = draft.items[key];
-    if (entry?.rejectedEdit === reason) return;
-    onDraftChange({
-      ...draft,
-      items: {
-        ...draft.items,
-        [key]: {
-          product: entry?.product ?? product,
-          quantity: entry?.quantity ?? "",
-          quantityLocale: entry?.quantityLocale,
-          rejectedEdit: reason,
-        },
-      },
-    });
-  }
-
   function saleUnit(product: FarmSupplyProduct) {
     if (product.sale_mode === "weight") return "kg";
     return `${formatDecimalInput(product.unit_size)} ${farmSupplyProductUnit(product, locale)}`;
-  }
-
-  function quantityError(productId: string) {
-    const rejectedEdit = draft.items[productId]?.rejectedEdit;
-    const entry = entries.get(productId);
-    const byWeight = entry?.product.sale_mode === "weight";
-    if (rejectedEdit === true || (byWeight && entry?.quantityError))
-      return byWeight ? commerceWeightCopy(locale).quantityError : c.digitsOnly;
-    const code = rejectedEdit ?? entry?.quantityError;
-    return code
-      ? numericInputErrorMessage(code, t.common.numericInput, quantityMax)
-      : errors?.items?.[productId];
   }
 
   const initialLoading = loading && !products;
@@ -288,25 +216,17 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
             </Text>
           </Stack>
         );
-        const byWeight = product.sale_mode === "weight";
-        const quantityText = byWeight
-          ? weightDraftText(entry?.quantity ?? "", draft.items[key]?.quantityLocale, locale)
-          : (entry?.quantity ?? "");
         const quantityInput = (
-          <AdminQuantityInput
+          <FarmSupplyQuantityInput
             id={`${id}-quantity-${key}`}
-            aria-label={`${byWeight ? commerceWeightCopy(locale).supply : quantityTitle} — ${name}`}
-            form={formId}
-            decimalSeparator={byWeight ? (locale === "vi" ? "," : ".") : undefined}
-            rightSection={byWeight ? <Text size="xs">kg</Text> : undefined}
-            size={!byWeight && showSaleUnitColumn ? "xs" : undefined}
-            maw={!byWeight && showSaleUnitColumn ? "6rem" : undefined}
+            formId={formId}
+            locale={locale}
+            row={row}
+            draft={draft}
+            quantities={quantities}
+            label={quantityTitle}
+            compact={showSaleUnitColumn}
             disabled={fieldsLocked}
-            value={quantityText}
-            error={quantityError(key)}
-            rejected={Boolean(draft.items[key]?.rejectedEdit)}
-            onRejectedEdit={() => rejectQuantityEdit(row)}
-            onValueChange={(quantity) => changeQuantity(row, quantity)}
           />
         );
 
@@ -424,42 +344,17 @@ export function FarmSupplyForm<P extends FarmSupplyProduct>({
       <Grid columns={10} gutter="md" className={styles.layout}>
         <Grid.Col span={desktop ? 7 : 10} miw={0}>
           <Stack gap="md" className={styles.entry}>
-            <Paper component="section" aria-labelledby={datesId} p="md" miw={0}>
-              <Stack gap="sm">
-                <Text component="h2" id={datesId} size="md" fw={600} c="var(--heading)">
-                  {c.period}
-                </Text>
-                <SimpleGrid type="container" cols={{ base: 1, "19rem": 2 }} spacing="sm">
-                  {(["start_date", "end_date"] as const).map((field) => {
-                    const start = field === "start_date";
-                    const code = summary.dateErrors[field];
-                    return (
-                      <FormField
-                        key={field}
-                        label={start ? f.startDate : f.endDate}
-                        error={errors?.[field] ?? (code ? dateErrorMessages[code] : undefined)}
-                      >
-                        <AdminDateInput
-                          id={`${datesId}-${field}`}
-                          form={formId}
-                          value={draft[field]}
-                          disabled={fieldsLocked}
-                          pickerLabel={start ? f.openStartDatePicker : f.openEndDatePicker}
-                          pickerMin={
-                            !start
-                              ? startDate && startDate > today
-                                ? startDate
-                                : today
-                              : undefined
-                          }
-                          onValueChange={(value) => onDraftChange({ ...draft, [field]: value })}
-                        />
-                      </FormField>
-                    );
-                  })}
-                </SimpleGrid>
-              </Stack>
-            </Paper>
+            <FarmSupplyPeriodFields
+              id={datesId}
+              formId={formId}
+              locale={locale}
+              draft={draft}
+              onDraftChange={onDraftChange}
+              dateErrors={summary.dateErrors}
+              errors={errors}
+              disabled={fieldsLocked}
+              title={c.period}
+            />
             <ListToolbar
               growSearch
               filterPopover={filterPopover}

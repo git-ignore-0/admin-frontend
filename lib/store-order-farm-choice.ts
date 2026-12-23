@@ -1,3 +1,5 @@
+import type { QueryClient } from "@tanstack/react-query";
+
 import type { StoreOrderFarmOptions } from "@/lib/admin-store-order-api";
 
 /** The Farms that can fill one line today, and the one the Backend would pick. */
@@ -25,4 +27,22 @@ export function followStoreOrderFarmOptions<T extends StoreOrderFarmChoice>(
   const proposed = row.farms.find((farm) => farm.farm_id === row.suggested_farm_id);
   if (!proposed || proposed.available_quantity < quantity) return line;
   return { ...line, farmId: proposed.farm_id };
+}
+
+/**
+ * Read an order's Farm options again after stock came in; `false` when that read failed, so
+ * a line does not take a Farm over stock it never saw.
+ */
+export function readStoreOrderFarmsAgain(client: QueryClient, queryKey: readonly unknown[]) {
+  return client.invalidateQueries({ queryKey }, { throwOnError: true }).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** Stock each Farm can sell today for one line, by lower-case Farm id. */
+export function storeOrderFarmAvailability(row: StoreOrderFarmOptionsRow | undefined) {
+  return row
+    ? new Map(row.farms.map((farm) => [farm.farm_id.toLowerCase(), farm.available_quantity]))
+    : undefined;
 }

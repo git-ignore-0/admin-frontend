@@ -974,6 +974,7 @@ function StoreOrderDetailContent({
                     quotaEligible: lineEdit.quotaEligible,
                     farmOptions: lineEdit.farmOptions,
                     farmPending: lineEdit.farmPending,
+                    onStockReceived: lineEdit.refreshStock,
                     productErrors:
                       lineProblem?.productId !== undefined && lineProblemRow
                         ? new Map([[lineProblem.productId, lineProblem.message]])

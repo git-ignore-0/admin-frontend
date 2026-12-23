@@ -41,6 +41,8 @@ export function StockFarmSelect({
   error,
   selectedFarm,
   unresolvedLabel,
+  activeOnly = false,
+  exclude,
 }: {
   value?: string;
   onChange: (farmId: string | null) => void;
@@ -54,6 +56,10 @@ export function StockFarmSelect({
   /** The selected Farm as the screen already has it; `null` while it is still loading. */
   selectedFarm?: Pick<Farm, "name_vi" | "name_en"> | null;
   unresolvedLabel?: string;
+  /** Only active Farms, for a choice that starts something new with one. */
+  activeOnly?: boolean;
+  /** Farms not to offer, by lower-case id. */
+  exclude?: ReadonlySet<string>;
 }) {
   const { locale } = useAdminI18n();
   const s = stockLedgerCopy(locale);
@@ -70,16 +76,19 @@ export function StockFarmSelect({
   // Mantine fills the search box with the chosen label; that is not a search.
   const typed = input.trim() === selectedLabel ? "" : input.trim();
   const [search] = useDebouncedValue(typed, 250);
-  // Every Farm: Core accepts supply for an inactive Farm, which can be activated again.
+  // Every Farm unless asked otherwise: Core accepts supply for an inactive Farm, which can be
+  // activated again.
   const farms = useQuery({
-    queryKey: [...farmListKey, { search, status: "", page: 1 }],
-    queryFn: ({ signal }) => listFarms({ search, page: 1 }, signal),
+    queryKey: [...farmListKey, { search, status: activeOnly ? "true" : "", page: 1 }],
+    queryFn: ({ signal }) =>
+      listFarms({ search, page: 1, ...(activeOnly && { is_active: true }) }, signal),
     enabled: opened,
     placeholderData: keepPreviousData,
   });
   const options = new Map<string, string>();
   if (value && selectedLabel) options.set(value, selectedLabel);
-  for (const farm of farms.data?.data ?? []) options.set(farm.id, farmName(farm, locale));
+  for (const farm of farms.data?.data ?? [])
+    if (!exclude?.has(farm.id.toLowerCase())) options.set(farm.id, farmName(farm, locale));
 
   return (
     <Select

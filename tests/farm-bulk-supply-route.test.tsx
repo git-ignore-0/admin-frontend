@@ -76,48 +76,52 @@ vi.mock("@/components/farm-bulk-supply-form", () => ({
   }: {
     pagination?: { page: number; onChange: (page: number) => void };
     onSearch: (value: string) => void;
-    onCancel: () => void;
+    onCancel?: () => void;
     draft: FarmBulkSupplyDraft;
     onDraftChange: (draft: FarmBulkSupplyDraft) => void;
     onSubmit: (input: FarmSupplyInput<FarmBulkSupplyProduct>) => void;
     review?: ReactNode;
     emptyLabel?: string;
     filterPopover?: { onOpen?: () => void; apply: { onApply: () => void }; children?: ReactNode };
-  }) => (
-    <>
-      {emptyLabel && <p>{emptyLabel}</p>}
-      <button disabled={!pagination} onClick={() => pagination?.onChange(2)}>
-        Page two
-      </button>
-      <button onClick={() => onSearch("  tomato  ")}>Apply search</button>
-      <button onClick={onCancel}>Cancel route</button>
-      <button onClick={() => onDraftChange(unsavedDraft)}>Edit draft</button>
-      <button onClick={() => onDraftChange({ ...unsavedDraft, end_date: "20/12/2099" })}>
-        Edit again
-      </button>
-      <button
-        onClick={() =>
-          onSubmit({
-            start_date: "2099-11-30",
-            end_date: "2099-12-06",
-            items: [
-              {
-                product,
-                quantity_units: 25,
-              },
-            ],
-          })
-        }
-      >
-        Send draft
-      </button>
-      {review}
-      <button onClick={() => filterPopover?.onOpen?.()}>Open filter</button>
-      {filterPopover?.children}
-      <button onClick={() => filterPopover?.apply.onApply()}>Apply filters</button>
-      <output data-testid="draft">{JSON.stringify(draft)}</output>
-    </>
-  ),
+  }) =>
+    // Before a Farm is chosen the form waits for one: nothing is editable.
+    !onCancel ? (
+      <p>{emptyLabel}</p>
+    ) : (
+      <>
+        {emptyLabel && <p>{emptyLabel}</p>}
+        <button disabled={!pagination} onClick={() => pagination?.onChange(2)}>
+          Page two
+        </button>
+        <button onClick={() => onSearch("  tomato  ")}>Apply search</button>
+        <button onClick={onCancel}>Cancel route</button>
+        <button onClick={() => onDraftChange(unsavedDraft)}>Edit draft</button>
+        <button onClick={() => onDraftChange({ ...unsavedDraft, end_date: "20/12/2099" })}>
+          Edit again
+        </button>
+        <button
+          onClick={() =>
+            onSubmit({
+              start_date: "2099-11-30",
+              end_date: "2099-12-06",
+              items: [
+                {
+                  product,
+                  quantity_units: 25,
+                },
+              ],
+            })
+          }
+        >
+          Send draft
+        </button>
+        {review}
+        <button onClick={() => filterPopover?.onOpen?.()}>Open filter</button>
+        {filterPopover?.children}
+        <button onClick={() => filterPopover?.apply.onApply()}>Apply filters</button>
+        <output data-testid="draft">{JSON.stringify(draft)}</output>
+      </>
+    ),
 }));
 
 const id = "aaaaaaaa-1234-4567-8934-123456789abc";
@@ -140,6 +144,9 @@ const farm: Farm = {
   updated_at: "2026-11-01",
 };
 
+// The Farm changes the address alone; jsdom's own location is left as it is.
+const replaceState = vi.spyOn(window.history, "replaceState").mockImplementation(() => undefined);
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -152,11 +159,16 @@ it("fetches eligible pages only for the opened Farm and keeps return context", a
     data: [],
     meta: { page: query?.page ?? 1, page_size: 20, total: 25 },
   }));
+  const original = nav.search;
+  onTestFinished(() => {
+    nav.search = original;
+  });
+  nav.search = new URLSearchParams(`farm=${id}`);
   render(
     <AdminI18nProvider initialLocale="en">
       <AdminQueryProvider>
         <ToastProvider>
-          <FarmBulkSupply farmId={id} />
+          <StockReceipt />
         </ToastProvider>
       </AdminQueryProvider>
     </AdminI18nProvider>,
@@ -392,6 +404,11 @@ it("registers the receipt breadcrumb under Stock without waiting for the Farm", 
     data: [],
     meta: { page: 1, page_size: 20, total: 0 },
   });
+  const original = nav.search;
+  onTestFinished(() => {
+    nav.search = original;
+  });
+  nav.search = new URLSearchParams(`farm=${id}`);
   function HeaderTrail() {
     const items = useAdminBreadcrumbs([]);
     return (
@@ -414,7 +431,7 @@ it("registers the receipt breadcrumb under Stock without waiting for the Farm", 
         <ToastProvider>
           <AdminBreadcrumbProvider pathname="/stock/receipts/new" search={nav.search.toString()}>
             <HeaderTrail />
-            <FarmBulkSupply farmId={id} />
+            <StockReceipt />
           </AdminBreadcrumbProvider>
         </ToastProvider>
       </AdminQueryProvider>
@@ -456,16 +473,20 @@ it("opens the receipt form at once and keeps one Farm field before and after a F
   expect(before.getByRole("combobox", { name: "Trang trại" })).toBeVisible();
   // The supply form is already there, waiting for the Farm.
   expect(screen.getByText(/Chọn trang trại giao hàng/u)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Apply search" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Apply search" })).not.toBeInTheDocument();
   expect(getFarm).not.toHaveBeenCalled();
+  const section = screen.getByRole("region", { name: "Trang trại" });
 
   rendered.rerender(screenFor(id));
-  const after = within(await screen.findByRole("region", { name: "Trang trại" }));
+  // The Farm section is kept, not built again, when a Farm is chosen.
+  expect(screen.getByRole("region", { name: "Trang trại" })).toBe(section);
+  const after = within(section);
   await waitFor(() =>
     expect(after.getByRole("combobox", { name: "Trang trại" })).toHaveValue(farm.name_vi),
   );
   expect(screen.getAllByRole("combobox", { name: "Trang trại" })).toHaveLength(1);
   expect(screen.queryByText(/Chọn trang trại giao hàng/u)).not.toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Apply search" })).toBeVisible();
 });
 
 it("returns to the product's batches in the period the receipt was opened from", async () => {
@@ -526,7 +547,9 @@ it("offers inactive Farms on the receipt screen, since Core accepts their supply
   expect(listFarms).toHaveBeenCalledWith({ search: "", page: 1 }, expect.any(AbortSignal));
   fireEvent.click(option);
   // Choosing the Farm keeps the period the receipt was opened with.
-  expect(nav.replace).toHaveBeenCalledWith(
+  expect(replaceState).toHaveBeenCalledWith(
+    null,
+    "",
     `/stock/receipts/new?farm=${id}&from=2027-01-01&to=2027-01-31`,
   );
 });

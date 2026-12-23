@@ -31,6 +31,7 @@ import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { DataListPaper } from "@/components/data-list-paper";
 import { ListState } from "@/components/list-state";
+import { inputWithAction, StockReceiptAction } from "@/components/stock-receipt-action";
 import { StoreOrderFarmSelect } from "@/components/store-order-farm-select";
 import { FormSelect } from "@/components/nfv-controls";
 import { MAX_ORDER_LINES } from "@/lib/backend-target";
@@ -44,7 +45,10 @@ import {
 } from "@/lib/store-line-edit";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { storeOrderProductName } from "@/lib/store-order-draft";
-import type { StoreOrderFarmOptionsRow } from "@/lib/store-order-farm-choice";
+import {
+  storeOrderFarmAvailability,
+  type StoreOrderFarmOptionsRow,
+} from "@/lib/store-order-farm-choice";
 import {
   formatStoreMoney,
   parsePrepareQuantity,
@@ -86,6 +90,9 @@ type StoreOrderProductsProps = {
       >,
     ) => void;
     onRemove: (key: string) => void;
+    /** Stock came in from a line's "+": read the Farms and the preview again; `false` when
+     * the Farms could not be read. */
+    onStockReceived: () => Promise<boolean>;
     /** Totals, messages and the save button, under the lines. */
     footer?: ReactNode;
   };
@@ -224,6 +231,7 @@ function PrepareQuantity({
   error,
   min = 1,
   disabled,
+  action,
   onChange,
 }: {
   line: Pick<OrderLine, "name" | "sale_mode">;
@@ -232,6 +240,8 @@ function PrepareQuantity({
   /** The lightest weight accepted, in grams: a Product added keeps its purchase minimum. */
   min?: number;
   disabled: boolean;
+  /** Beside the field, level with its input, such as receiving more stock. */
+  action?: ReactNode;
   onChange: (change: { quantity: string; locale: AdminLocale }) => void;
 }) {
   const { locale } = useAdminI18n();
@@ -245,6 +255,7 @@ function PrepareQuantity({
       aria-label={`${c.prepareQuantity.replace("{product}", line.name)}${weighted ? " (kg)" : ""}`}
       decimalSeparator={weighted ? (locale === "vi" ? "," : ".") : undefined}
       rightSection={weighted ? "kg" : undefined}
+      inputContainer={inputWithAction(action)}
       disabled={disabled}
       error={
         error
@@ -484,6 +495,48 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
               // The last item stays: an order with none is cancelled instead.
               const lastRow = edit?.rows.length === 1;
               const productError = row && edit?.productErrors?.get(row.productId);
+              // A Product added picks its Farm as when recording an order; a line already in
+              // the order keeps the Farm Core holds its stock at.
+              const picksFarm = Boolean(edit && row?.product && !row.lineId && !restored);
+              // Only a line choosing its Farm reads the Farms' stock for its quantity.
+              const requested =
+                picksFarm && row
+                  ? (parsePrepareQuantity(
+                      row,
+                      { sale_mode: row.saleMode },
+                      locale,
+                      storeLineEditMinimum(row),
+                    ) ?? undefined)
+                  : undefined;
+              const heldFarms = new Set(allocations.map((allocation) => allocation.farm_id));
+              // A line that went meanwhile is only removed: there is nothing to receive for.
+              const receipt =
+                edit && row && editError !== "missing" ? (
+                  <StockReceiptAction
+                    product={{ id: row.productId, name, saleMode: row.saleMode }}
+                    requested={requested}
+                    available={
+                      picksFarm
+                        ? storeOrderFarmAvailability(edit.farmOptions?.get(row.productId))
+                        : undefined
+                    }
+                    initialFarmId={
+                      picksFarm
+                        ? row.farmId || row.rejectedFarmId
+                        : heldFarms.size === 1
+                          ? [...heldFarms][0]
+                          : undefined
+                    }
+                    // Until the Farms are read, an added Product's need has nothing to meet.
+                    disabled={edit.disabled || (picksFarm && Boolean(edit.farmPending))}
+                    onSaved={async ({ farmId, covers }) => {
+                      // Chosen once the Farms show the new stock, not over the old.
+                      const read = await edit.onStockReceived();
+                      if (read && picksFarm && covers)
+                        edit.onEdit(key, { farmId, rejectedFarmId: undefined });
+                    }}
+                  />
+                ) : null;
               let quantityField: ReactNode = null;
               if (edit && row)
                 quantityField = (
@@ -493,6 +546,7 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                     error={editError === "outOfRange" ? editError : undefined}
                     min={storeLineEditMinimum(row)}
                     disabled={edit.disabled}
+                    action={picksFarm ? undefined : receipt}
                     onChange={(change) => edit.onEdit(key, change)}
                   />
                 );
@@ -507,8 +561,7 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                   />
                 );
               let farmField: ReactNode = null;
-              if (edit && row?.product && !row.lineId && !restored)
-                // A Product added picks its Farm as when recording an order.
+              if (edit && row && picksFarm)
                 farmField = (
                   <StoreOrderFarmSelect
                     name={name}
@@ -516,16 +569,10 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                     saleMode={row.saleMode}
                     choice={{ farmId: row.farmId ?? "", rejectedFarmId: row.rejectedFarmId }}
                     options={edit.farmOptions?.get(row.productId)}
-                    requested={
-                      parsePrepareQuantity(
-                        row,
-                        { sale_mode: row.saleMode },
-                        locale,
-                        storeLineEditMinimum(row),
-                      ) ?? undefined
-                    }
+                    requested={requested}
                     pending={Boolean(edit.farmPending)}
                     disabled={edit.disabled}
+                    action={receipt}
                     onChange={(farmId) => edit.onEdit(key, { farmId, rejectedFarmId: undefined })}
                   />
                 );

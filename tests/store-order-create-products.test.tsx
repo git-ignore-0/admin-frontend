@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -17,8 +17,13 @@ import {
 } from "@/lib/store-order-draft";
 import { formatStoreMoney } from "@/lib/store-orders";
 import type { StoreProduct } from "@/lib/types";
+import { deferred } from "@/tests/deferred";
+import { receivedFarmId } from "@/tests/stock-receipt-dialog-mock";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+// The dialog has its own tests; here only what the line hands it and does with its answer.
+vi.mock("@/components/stock-receipt-dialog", () => import("@/tests/stock-receipt-dialog-mock"));
+
 afterEach(cleanup);
 
 const product: StoreProduct = {
@@ -43,7 +48,8 @@ const product: StoreProduct = {
 };
 
 const farmA = "55555555-5555-4555-8555-555555555555";
-const farmB = "66666666-6666-4666-8666-666666666666";
+// The Farm the mocked receipt answers with.
+const farmB = receivedFarmId;
 const suggestion = {
   lines: [
     {
@@ -68,6 +74,8 @@ function EditableOrder({
   suggestionQuote,
   farmId = "",
   unitPrice = "50",
+  onStockReceived = async () => true,
+  suggestionPending = false,
 }: {
   status: StoreOrderInitialStatus;
   locale?: "vi" | "en";
@@ -75,6 +83,8 @@ function EditableOrder({
   suggestionQuote?: StoreOrderQuote;
   farmId?: string;
   unitPrice?: string;
+  onStockReceived?: () => Promise<boolean>;
+  suggestionPending?: boolean;
   productsError?: string;
   lineErrors?: Parameters<typeof StoreOrderCreateProducts>[0]["lineErrors"];
   shippingError?: string;
@@ -91,6 +101,7 @@ function EditableOrder({
       <StoreOrderCreateProducts
         status={status}
         suggestion={suggestionQuote}
+        suggestionPending={suggestionPending}
         lines={draft.lines}
         preview={preview}
         disabled={false}
@@ -98,6 +109,7 @@ function EditableOrder({
         productsError={productsError}
         lineErrors={lineErrors}
         onPicker={() => {}}
+        onStockReceived={onStockReceived}
         onEdit={(id, values) =>
           setDraft((current) => ({
             ...current,
@@ -409,9 +421,57 @@ it("lets a waiting order choose a Farm from the Backend's proposal and never ask
   expect(screen.queryByRole("combobox", { name: /Farm · Tomato/ })).not.toBeInTheDocument();
 });
 
+it("hands the line's need to the receipt and takes its Farm once the Farms show the stock", async () => {
+  let farmsRead = deferred<boolean>();
+  const onStockReceived = vi.fn(() => farmsRead.promise);
+  render(
+    <EditableOrder
+      status="preparing"
+      suggestionQuote={suggestion}
+      farmId={farmA}
+      onStockReceived={onStockReceived}
+    />,
+  );
+  const receive = screen.getByRole("button", { name: "Receive stock for Tomato" });
+  fireEvent.click(receive);
+  expect(
+    screen.getByText(`initial=${farmA} requested=12 available=${farmA}:20,${farmB}:3`),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Received some" }));
+  expect(onStockReceived).toHaveBeenCalledTimes(1);
+  await act(async () => farmsRead.resolve(true));
+  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveValue("Farm A · 20 left");
+
+  farmsRead = deferred<boolean>();
+  fireEvent.click(receive);
+  fireEvent.click(screen.getByRole("button", { name: "Received enough" }));
+  expect(onStockReceived).toHaveBeenCalledTimes(2);
+  // Not over the old stock: the line takes the Farm once the Farms are read again.
+  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveValue("Farm A · 20 left");
+  await act(async () => farmsRead.resolve(true));
+  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveValue("Farm B · 3 left");
+});
+
+it("leaves the line's Farm as it was when the Farms cannot be read again after a receipt", async () => {
+  render(
+    <EditableOrder
+      status="preparing"
+      suggestionQuote={suggestion}
+      farmId={farmA}
+      onStockReceived={async () => false}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Receive stock for Tomato" }));
+  fireEvent.click(screen.getByRole("button", { name: "Received enough" }));
+  await act(async () => {});
+  // Its stock was never seen: the line keeps the Farm it had.
+  expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toHaveValue("Farm A · 20 left");
+});
+
 it("waits for the Backend's Farms and says when no Farm has stock", () => {
-  const view = render(<EditableOrder status="preparing" />);
+  const view = render(<EditableOrder status="preparing" suggestionPending />);
   expect(screen.getByRole("combobox", { name: /Farm · Tomato/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Receive stock for Tomato" })).toBeDisabled();
   const empty = {
     lines: [{ ...suggestion.lines[0], farms: [], suggested_farm_id: null }],
   } as unknown as StoreOrderQuote;
@@ -419,6 +479,31 @@ it("waits for the Backend's Farms and says when no Farm has stock", () => {
   const farm = screen.getByRole("combobox", { name: /Farm · Tomato/ });
   // The note sits inside the empty field, so it never moves what is below.
   expect(farm).toHaveAttribute("placeholder", "No Farm has stock for this product.");
+});
+
+it("puts a stock receipt button beside a waiting order's Farm, standing out when no Farm is enough", () => {
+  const view = render(<EditableOrder status="preparing" suggestionQuote={suggestion} />);
+  const receive = screen.getByRole("button", { name: "Receive stock for Tomato" });
+  // Quantity 12 fits Farm A's 20, so the button stays quiet.
+  expect(receive).not.toHaveAttribute("data-variant", "filled");
+  const short = {
+    lines: [
+      {
+        ...suggestion.lines[0],
+        farms: suggestion.lines[0].farms.map((farm) => ({ ...farm, available_quantity: 1 })),
+      },
+    ],
+  } as unknown as StoreOrderQuote;
+  view.rerender(<EditableOrder status="preparing" suggestionQuote={short} />);
+  expect(screen.getByRole("button", { name: "Receive stock for Tomato" })).toHaveAttribute(
+    "data-variant",
+    "filled",
+  );
+
+  view.rerender(<EditableOrder status="delivered" suggestionQuote={suggestion} />);
+  expect(
+    screen.queryByRole("button", { name: "Receive stock for Tomato" }),
+  ).not.toBeInTheDocument();
 });
 
 it("blocks a discontinued product on a waiting order immediately", () => {

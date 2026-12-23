@@ -23,6 +23,7 @@ import { AdminMoneyInput } from "@/components/admin-money-input";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListPaper } from "@/components/data-list-paper";
+import { StockReceiptAction } from "@/components/stock-receipt-action";
 import { StoreOrderFarmSelect } from "@/components/store-order-farm-select";
 import { PaymentRow, StoreOrderPaymentStatus } from "@/components/store-order-summary";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
@@ -33,6 +34,7 @@ import {
   type StoreOrderLinePoints,
   type StoreOrderQuote,
 } from "@/lib/admin-store-order-api";
+import { storeOrderFarmAvailability } from "@/lib/store-order-farm-choice";
 import { formatDecimalInput } from "@/lib/numeric-input";
 import type { FieldError, LineFieldErrors } from "@/lib/store-order-field-errors";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
@@ -91,6 +93,7 @@ export function StoreOrderCreateProducts({
   onPicker,
   onEdit,
   onRemove,
+  onStockReceived,
 }: {
   status: StoreOrderInitialStatus;
   lines: Lines;
@@ -109,6 +112,8 @@ export function StoreOrderCreateProducts({
   onPicker: () => void;
   onEdit: (id: string, values: Partial<Omit<Lines[number], "product">>) => void;
   onRemove: (id: string) => void;
+  /** Stock came in from a line's "+": read the Farms again; `false` when that read failed. */
+  onStockReceived: () => Promise<boolean>;
 }) {
   const heading = useId();
   const { locale, t } = useAdminI18n();
@@ -307,6 +312,26 @@ export function StoreOrderCreateProducts({
                           disabled={disabled}
                           error={serverErrors?.farm}
                           missing={Boolean(showErrors && errors?.farm)}
+                          action={
+                            <StockReceiptAction
+                              product={{
+                                id: product.id,
+                                name,
+                                saleMode: product.sale_mode ?? "unit",
+                              }}
+                              requested={requested}
+                              available={storeOrderFarmAvailability(suggested)}
+                              initialFarmId={line.farmId || line.rejectedFarmId}
+                              // Until the Farms are read, the line's need has nothing to meet.
+                              disabled={disabled || Boolean(suggestionPending)}
+                              onSaved={async ({ farmId, covers }) => {
+                                // Chosen once the Farms show the new stock, not over the old.
+                                const read = await onStockReceived();
+                                if (read && covers)
+                                  onEdit(product.id, { farmId, rejectedFarmId: undefined });
+                              }}
+                            />
+                          }
                           onChange={(farmId) =>
                             onEdit(product.id, { farmId, rejectedFarmId: undefined })
                           }

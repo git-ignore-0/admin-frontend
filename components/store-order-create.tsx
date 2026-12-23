@@ -76,7 +76,10 @@ import {
   validateStoreOrderDraft,
   type StoreOrderDraft,
 } from "@/lib/store-order-draft";
-import { followStoreOrderFarmOptions } from "@/lib/store-order-farm-choice";
+import {
+  followStoreOrderFarmOptions,
+  readStoreOrderFarmsAgain,
+} from "@/lib/store-order-farm-choice";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreProduct } from "@/lib/types";
 import { currentRejection, useOrderRejection } from "@/lib/use-order-rejection";
@@ -929,6 +932,9 @@ export function StoreOrderCreate({
                       ...previous,
                       lines: previous.lines.filter((line) => line.product.id !== id),
                     }))
+                  }
+                  onStockReceived={() =>
+                    readStoreOrderFarmsAgain(queryClient, storeOrderFarmOptionsKey)
                   }
                 />
               </div>

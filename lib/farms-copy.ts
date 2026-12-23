@@ -456,6 +456,18 @@ export function farmsCopy(locale: AdminLocale) {
   return copy[locale];
 }
 
+/** Why Core refused to link a product to a Farm, from the item's error code. */
+export function farmProductLinkIssue(code: string, locale: AdminLocale) {
+  const c = farmsCopy(locale);
+  if (code === "farm_product_removed" || code === "farm_product_identity_changed")
+    return c.productSourceChanged;
+  if (code === "farm_product_version_conflict") return c.productSourceRevisionChanged;
+  if (code === "product_already_linked" || code === "farm_product_not_removed")
+    return c.alreadyLinked;
+  if (code === "product_inactive" || code === "product_not_selling") return c.productDeactivated;
+  return c.productUnavailable;
+}
+
 export function formatFarmSupplyShortfall(
   context: FarmSupplyShortfall,
   locale: AdminLocale,
