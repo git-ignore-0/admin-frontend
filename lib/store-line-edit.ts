@@ -135,6 +135,11 @@ export function addStoreLineEditProducts<P extends StoreLineEditProduct>(
   return rows;
 }
 
+/** The least a row accepts: a weighed Product added keeps its purchase minimum. */
+export function storeLineEditMinimum(row: Pick<StoreLineEditRow, "product" | "saleMode">) {
+  return row.product && row.saleMode === "weight" ? (row.product.min_order_quantity ?? 1) : 1;
+}
+
 function wirePrice(vnd: string) {
   const price = Number(vnd);
   return /^[1-9][0-9]*$/u.test(vnd) && Number.isSafeInteger(price) ? price : null;
@@ -158,9 +163,12 @@ export function inspectStoreLineEditDraft(
     // By Product too: a draft kept across a reload may name a line another Admin changed.
     const line =
       (row.lineId && saved.get(row.lineId.toLowerCase())) || byProduct.get(row.productId);
-    const min =
-      row.product && row.saleMode === "weight" ? (row.product.min_order_quantity ?? 1) : 1;
-    const quantity = parsePrepareQuantity(row, { sale_mode: row.saleMode }, locale, min);
+    const quantity = parsePrepareQuantity(
+      row,
+      { sale_mode: row.saleMode },
+      locale,
+      storeLineEditMinimum(row),
+    );
     if (!line || quantity !== line.quantity) dirty = true;
     if (quantity === null) {
       errors.set(row.key, "outOfRange");

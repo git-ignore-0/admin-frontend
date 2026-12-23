@@ -211,6 +211,7 @@ function StoreOrderDetailContent({
   // Lines are saved from the products list, never through the action dialog.
   const [action, setAction] = useState<DialogAction | null>(null);
   const lineEdit = useStoreLineEdit(order, locale);
+  const resetLineEdit = lineEdit.reset;
   const [lineEditFeedback, setLineEditFeedback] = useState<LineEditFeedback | null>(null);
   const [picker, setPicker] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<StorePaymentMethod | null>(null);
@@ -268,13 +269,16 @@ function StoreOrderDetailContent({
       setReason("");
       setNote("");
       setDeliveryDate("");
+      resetLineEdit();
+      setLineEditFeedback(null);
+      setPicker(false);
       idempotencyKeys.current = new IdempotencyKeyStore();
       if (discardIntent) {
         controls.retire();
       }
       setReloadConflictGate(true);
     },
-    [cancelShare, controls, discardPendingReads],
+    [cancelShare, controls, discardPendingReads, resetLineEdit],
   );
 
   const load = useCallback(async () => {
@@ -703,6 +707,10 @@ function StoreOrderDetailContent({
     (pendingIntent ? !lineReplay : !lineEditing || !lineEdit.dirty || !lineEdit.body);
   const linePreviewProblem = previewError ? lineEditFeedbackFor(previewError, locale, t) : null;
   const lineProblem = lineEditFeedback ?? linePreviewProblem;
+  // A problem about a Product shows under its row, or under the list when no row has it.
+  const lineProblemRow =
+    lineProblem?.productId !== undefined &&
+    lineEdit.rows.some((row) => row.productId === lineProblem.productId);
 
   function editLines(change: () => void) {
     if (fieldsLocked) return;
@@ -960,9 +968,9 @@ function StoreOrderDetailContent({
                     rows: lineEdit.rows,
                     errors: lineEdit.errors,
                     preview: lineEdit.preview?.order,
-                    quotaEligible: lineEdit.preview?.quotaEligible,
+                    quotaEligible: lineEdit.quotaEligible,
                     productErrors:
-                      lineProblem?.productId !== undefined
+                      lineProblem?.productId !== undefined && lineProblemRow
                         ? new Map([[lineProblem.productId, lineProblem.message]])
                         : undefined,
                     disabled: fieldsLocked,
@@ -986,7 +994,7 @@ function StoreOrderDetailContent({
                               )}
                           </Text>
                         )}
-                        {lineProblem && lineProblem.productId === undefined && (
+                        {lineProblem && !lineProblemRow && (
                           <Text size="sm" c="danger" role="alert">
                             {lineProblem.message}
                           </Text>
@@ -1164,12 +1172,15 @@ function StoreOrderDetailContent({
             ) : action === "deliver" ? (
               <RecordDetailField label={c.quantity}>
                 {order.lines.some((line) => line.sale_mode === "weight")
-                  ? order.lines.map((line) => (
-                      <Text key={line.id}>
-                        {line.name} ·{" "}
-                        {formatCommerceQuantity(line.quantity, line.sale_mode, locale)}
-                      </Text>
-                    ))
+                  ? // A line removed while preparing is not delivered.
+                    order.lines
+                      .filter((line) => line.quantity > 0)
+                      .map((line) => (
+                        <Text key={line.id}>
+                          {line.name} ·{" "}
+                          {formatCommerceQuantity(line.quantity, line.sale_mode, locale)}
+                        </Text>
+                      ))
                   : String(order.lines.reduce((total, line) => total + line.quantity, 0))}
               </RecordDetailField>
             ) : (
@@ -1184,8 +1195,10 @@ function StoreOrderDetailContent({
             </Text>
           )}
           {preview?.rows.some(
+            // Raised above the saved line (what was ordered until an edit) on a points line.
             ({ line, quantity }) =>
-              line.ordered_quota_quantity > 0 && quantity > line.ordered_quantity,
+              (line.ordered_quota_quantity > 0 || line.quota_quantity > 0) &&
+              quantity > line.quantity,
           ) && (
             <Text size="sm" c="dimmed">
               {c.prepareRaisedQuotaNote}

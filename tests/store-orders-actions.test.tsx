@@ -244,6 +244,46 @@ describe("Store order actions", () => {
     expect(within(dialog).getByText(/15\.000.*→.*45\.000/)).toBeVisible();
   });
 
+  it("does not note points for units already saved above the order", async () => {
+    const [line] = storeOrderFixture().lines;
+    // Saved at 4 while preparing; Core paid the extra unit in points then.
+    const saved = {
+      ...line,
+      quota_group_id: "77777777-7777-4777-8777-777777777777",
+      quota_cost: 1,
+      quantity: 4,
+      quota_quantity: 4,
+      quota_units: 4,
+      cash_quantity: 0,
+      cash_subtotal_vnd: "0",
+      ordered_quota_quantity: 3,
+      ordered_cash_quantity: 0,
+      ordered_cash_subtotal_vnd: "0",
+    };
+    const base = preparing({
+      lines: [saved],
+      subtotal_vnd: "0",
+      ordered_subtotal_vnd: "0",
+      total_vnd: "15000",
+      ordered_total_vnd: "15000",
+      updated_at: "2026-10-31T09:00:00Z",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const item = {
+      ...base,
+      source_inventory: {
+        ...base.source_inventory,
+        lines: base.source_inventory.lines.map((row) => ({
+          ...row,
+          farms: row.farms.map((farm) => ({ ...farm, available_quantity: 5 })),
+        })),
+      },
+    };
+    view(item);
+    const dialog = await open("Chuẩn bị hàng");
+    expect(within(dialog).queryByText(/trừ điểm trước nếu khách còn điểm/)).toBeNull();
+  });
+
   it.each(["0", "1000", ""])("blocks preparing a line with the quantity %j", async (raw) => {
     view(preparing());
     const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
@@ -380,6 +420,45 @@ describe("Store order actions", () => {
     expect(await within(dialog).findByText(/lines/)).toBeVisible();
     expect(within(dialog).queryByRole("button", { name: "Tải trạng thái mới" })).toBeNull();
     expect(within(dialog).getByLabelText("Lý do hủy")).toHaveValue("Hết hàng");
+  });
+
+  it("leaves a line removed while preparing out of the weights to deliver", async () => {
+    const [line] = storeOrderFixture().lines;
+    const item = storeOrderFixture({
+      status: "shipping",
+      payment_status: "received",
+      lines: [
+        {
+          ...line,
+          sale_mode: "weight",
+          price_basis_quantity: 1000,
+          name: "Cà chua",
+          quantity: 800,
+          cash_quantity: 800,
+          cash_subtotal_vnd: "24000",
+          ordered_quantity: 800,
+          ordered_cash_quantity: 800,
+          ordered_cash_subtotal_vnd: "24000",
+        },
+        {
+          ...line,
+          id: "55555555-5555-4555-8555-555555555555",
+          product_id: "66666666-6666-4666-8666-666666666666",
+          name: "Cải ngọt",
+          quantity: 0,
+          cash_quantity: 0,
+          cash_subtotal_vnd: "0",
+        },
+      ],
+      subtotal_vnd: "24000",
+      ordered_subtotal_vnd: "114000",
+      total_vnd: "39000",
+      ordered_total_vnd: "129000",
+    });
+    view(item);
+    const dialog = await open("Xác nhận đã giao");
+    expect(within(dialog).getByText(/Cà chua/)).toBeVisible();
+    expect(within(dialog).queryByText(/Cải ngọt/)).toBeNull();
   });
 
   it("delivers a shipping order and reloads intentionally on a 409 conflict", async () => {
@@ -705,6 +784,46 @@ describe("Editing lines while preparing", () => {
     expect(await within(item2).findByRole("alert")).toHaveTextContent(text);
     expect(quantity).toHaveValue("9");
     expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
+  });
+
+  it("shows a problem about a Product no row holds under the list", async () => {
+    const item = editable();
+    view(item);
+    const quantity = (
+      await screen.findAllByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" })
+    )[0];
+    vi.mocked(api).mockRejectedValueOnce(
+      Object.assign(new Error("store_stock_changed"), {
+        status: 409,
+        payload: {
+          errors: [
+            {
+              code: "store_stock_changed",
+              context: { product_id: "99999999-9999-4999-8999-999999999999" },
+            },
+          ],
+        },
+      }),
+    );
+    fireEvent.change(quantity, { target: { value: "9" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Kho không còn đủ cho số lượng này.",
+    );
+  });
+
+  it("drops the edits when the order is withdrawn and read again", async () => {
+    const item = editable();
+    view(item);
+    vi.mocked(api).mockImplementation((path) =>
+      String(path).endsWith("/preview")
+        ? Promise.reject(Object.assign(new Error("store_order_not_found"), { status: 404 }))
+        : Promise.resolve(item),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Cải ngọt" }));
+    const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
+    fireEvent.click(within(alert).getByRole("button", { name: "Thử lại" }));
+    expect(await screen.findByRole("button", { name: "Xóa Cải ngọt" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeDisabled();
   });
 
   it("keeps a line another Admin added when a refresh lands on edits", async () => {

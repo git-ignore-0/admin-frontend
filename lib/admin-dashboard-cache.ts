@@ -13,13 +13,15 @@ export function captureDashboardChange(binding = pageSessionBinding()) {
 }
 
 // Both imperative writes and TanStack mutations pass through the Admin BFF client.
-export function affectsDashboard([scope, resource, id, action]: string[]) {
+export function affectsDashboard([scope, resource, id, action, step]: string[]) {
   if (scope !== "admin" || id === "media") return false;
   switch (resource) {
     case "store-orders":
       return (
         !["quote", "farm-options", "close-creation"].includes(id) &&
-        !["share", "edit-note"].includes(action)
+        !["share", "edit-note"].includes(action) &&
+        // A preview of line edits saves nothing.
+        !(action === "edit-lines" && step === "preview")
       );
     case "users":
       return !id || !action || action === "suspend" || action === "reactivate";

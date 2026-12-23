@@ -6,6 +6,7 @@ import {
   commerceOrderLimit,
   formatCommercePrice,
   formatCommerceQuantity,
+  formatWeightKg,
   weightDraftText,
 } from "@/lib/commerce-quantity";
 import {
@@ -35,7 +36,11 @@ import { MAX_ORDER_LINES } from "@/lib/backend-target";
 import { formatAdminDate } from "@/lib/admin-date";
 import type { AdminLocale } from "@/lib/admin-i18n";
 import { formatDecimalInput } from "@/lib/numeric-input";
-import type { StoreLineEditDraft, StoreLineEditRow } from "@/lib/store-line-edit";
+import {
+  storeLineEditMinimum,
+  type StoreLineEditDraft,
+  type StoreLineEditRow,
+} from "@/lib/store-line-edit";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
 import { storeOrderProductName } from "@/lib/store-order-draft";
 import {
@@ -203,12 +208,15 @@ function PrepareQuantity({
   line,
   entry,
   error,
+  min = 1,
   disabled,
   onChange,
 }: {
   line: Pick<OrderLine, "name" | "sale_mode">;
   entry: { quantity: string; locale: AdminLocale };
   error?: "outOfRange";
+  /** The lightest weight accepted, in grams: a Product added keeps its purchase minimum. */
+  min?: number;
   disabled: boolean;
   onChange: (change: { quantity: string; locale: AdminLocale }) => void;
 }) {
@@ -224,7 +232,10 @@ function PrepareQuantity({
       error={
         error
           ? weighted
-            ? commerceWeightCopy(locale).prepareRange
+            ? commerceWeightCopy(locale).prepareRange.replace(
+                "{min}",
+                formatWeightKg(min, locale, false),
+              )
             : c.prepareQuantityRange.replace("{max}", String(commerceOrderLimit()))
           : undefined
       }
@@ -296,7 +307,8 @@ function LineSummary({
           ? `${formatDecimalInput(product.unit_size)} ${locale === "vi" ? product.unit_label_vi : product.unit_label_en}`
           : "";
   const removed = !restored && line?.quantity === 0;
-  const added = !restored && (!line || line.ordered_quantity === 0);
+  // A row with neither a line nor a Product lost its line meanwhile: it was not added.
+  const added = !restored && (line ? line.ordered_quantity === 0 : Boolean(product));
   const figures = restored ? undefined : line;
   const price = line?.unit_price_vnd ?? product?.retail_price_vnd;
   const changed = figures && figures.ordered_quantity !== figures.quantity;
@@ -487,6 +499,7 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                         line={{ name, sale_mode: row.saleMode }}
                         entry={row}
                         error={editError === "outOfRange" ? editError : undefined}
+                        min={storeLineEditMinimum(row)}
                         disabled={edit.disabled}
                         onChange={(change) => edit.onEdit(key, change)}
                       />

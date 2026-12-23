@@ -45,24 +45,9 @@ export function invoiceLineLabels(line: StoreOrderLine, locale: AdminLocale) {
   return { name, secondaryName, unit, secondaryUnit };
 }
 
-/**
- * What the sheet asks for: the saved lines while the order is being prepared (Admin may
- * have edited them), then what the customer ordered, since the invoice shows what went out.
- * A Product added while preparing was never ordered, so it keeps its saved quantity.
- */
-function sheetQuantity(line: StoreOrderLine, status: StoreOrder["status"]) {
-  return status === "preparing" || line.ordered_quantity === 0
-    ? line.quantity
-    : line.ordered_quantity;
-}
-
-function formatSheetQuantity(
-  line: StoreOrderLine,
-  status: StoreOrder["status"],
-  unit: string,
-  locale: AdminLocale,
-) {
-  const quantity = formatCommerceQuantity(sheetQuantity(line, status), line.sale_mode, locale);
+/** The sheet shows the order as it stands when printed: saved, then prepared quantities. */
+function formatSheetQuantity(line: StoreOrderLine, unit: string, locale: AdminLocale) {
+  const quantity = formatCommerceQuantity(line.quantity, line.sale_mode, locale);
   if (line.sale_mode === "weight") return quantity;
 
   const size = formatDecimalInput(line.unit_size);
@@ -93,7 +78,7 @@ export function buildOrderSheet(
         return {
           id: line.id,
           name,
-          quantity: formatSheetQuantity(line, order.status, unit, locale),
+          quantity: formatSheetQuantity(line, unit, locale),
         };
       }),
   };

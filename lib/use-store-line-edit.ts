@@ -2,7 +2,7 @@
 
 import { useDebouncedValue } from "@mantine/hooks";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import type { AdminLocale } from "@/lib/admin-i18n";
 import {
@@ -60,6 +60,15 @@ export function useStoreLineEdit(order: StoreOrder | null, locale: AdminLocale) 
       : skipToken,
   });
   const preview = settledKey && previewQuery.isSuccess ? previewQuery.data : undefined;
+  // The last answer about points stays while the next preview runs or fails, so the CSA
+  // choice of a Product added does not blink away.
+  const [eligible, setEligible] = useState<{ orderId: string; ids: Set<string> } | null>(null);
+  if (preview && (eligible?.orderId !== orderId || eligible.ids !== preview.quotaEligible))
+    setEligible({ orderId, ids: preview.quotaEligible });
+  const quotaEligible =
+    preview?.quotaEligible ?? (eligible?.orderId === orderId ? eligible.ids : undefined);
+
+  const reset = useCallback(() => setDraft(null), []);
 
   function change(update: (rows: StoreLineEditDraft<StoreProduct>) => typeof rows) {
     if (!order) return;
@@ -77,6 +86,8 @@ export function useStoreLineEdit(order: StoreOrder | null, locale: AdminLocale) 
     dirty: Boolean(inspection?.dirty),
     errors: inspection?.errors ?? new Map<string, "outOfRange" | "missing">(),
     preview,
+    /** The Products a line added may pay for with points, as Core last said. */
+    quotaEligible,
     previewPending: Boolean(bodyKey && !preview && !previewQuery.isError),
     previewError: settledKey && previewQuery.isError ? previewQuery.error : null,
     add(products: StoreProduct[]) {
@@ -89,8 +100,6 @@ export function useStoreLineEdit(order: StoreOrder | null, locale: AdminLocale) 
       change((current) => current.filter((row) => row.key !== key));
     },
     /** After a save, or to drop the edits: follow the order again. */
-    reset() {
-      setDraft(null);
-    },
+    reset,
   };
 }

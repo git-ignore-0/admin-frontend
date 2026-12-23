@@ -372,6 +372,82 @@ describe("Store order products and sources", () => {
     expect(screen.getByRole("button", { name: "Thêm sản phẩm" })).toBeEnabled();
   });
 
+  it("tells a weighed Product added below its minimum the weight it starts from", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const product = {
+      id: "44444444-4444-4444-8444-444444444444",
+      retail_price_vnd: "80000",
+      sale_mode: "weight",
+      min_order_quantity: 500,
+      translations: [{ locale: "vi", name: "Cà chua", description: "", short_description: "" }],
+    } as StoreProduct;
+    const row = {
+      key: product.id,
+      lineId: null,
+      productId: product.id,
+      saleMode: "weight" as const,
+      quantity: "0,2",
+      locale: "vi" as const,
+      useQuota: false,
+      product,
+    };
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows: [row],
+            errors: new Map([[row.key, "outOfRange" as const]]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    expect(screen.getByText("Nhập khối lượng từ 0,5 kg, tối đa 3 chữ số thập phân.")).toBeVisible();
+  });
+
+  it("does not call a row whose line went meanwhile added", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const gone = {
+      key: "99999999-9999-4999-8999-999999999999",
+      lineId: "99999999-9999-4999-8999-999999999999",
+      productId: "88888888-8888-4888-8888-888888888888",
+      saleMode: "unit" as const,
+      quantity: "2",
+      locale: "vi" as const,
+      useQuota: false,
+      product: null,
+      name: "Mồng tơi",
+    };
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows: [gone],
+            errors: new Map([[gone.key, "missing" as const]]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    const [item] = screen.getAllByRole("listitem");
+    expect(within(item).getByText("Mồng tơi")).toBeVisible();
+    expect(within(item).queryByText("Thêm khi chuẩn bị")).toBeNull();
+  });
+
   it("shows a removed line picked again as coming back, not as removed", () => {
     const [line] = storeOrderFixture().lines;
     const order = storeOrderFixture({

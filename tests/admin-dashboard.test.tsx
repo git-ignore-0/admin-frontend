@@ -659,7 +659,7 @@ it("reuses fresh results on remount, focus and reconnect but refreshes when stal
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
-it.each(["success", "timeout", "invalid", "quote", "unrelated"])(
+it.each(["success", "timeout", "invalid", "quote", "unrelated", "preview"])(
   "handles inactive Dashboard after %s",
   async (mode) => {
     fetcher.mockResolvedValueOnce(ok());
@@ -676,7 +676,9 @@ it.each(["success", "timeout", "invalid", "quote", "unrelated"])(
         ? "admin/store-orders/quote"
         : mode === "unrelated"
           ? "admin/site-settings"
-          : "admin/store-orders/id/confirm";
+          : mode === "preview"
+            ? "admin/store-orders/id/edit-lines/preview"
+            : "admin/store-orders/id/confirm";
     const write = api(path, { method: "POST" });
     if (mode === "timeout" || mode === "invalid") await expect(write).rejects.toThrow();
     else await write;

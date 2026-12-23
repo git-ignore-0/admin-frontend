@@ -200,7 +200,7 @@ describe("Store order invoice", () => {
     expect(screen.queryByText("Cải ngọt")).toBeNull();
   });
 
-  it("prints the saved lines on the sheet while the order is being prepared", () => {
+  it("prints the order's lines as they stand when the sheet is printed", () => {
     const [line] = storeOrderFixture().lines;
     const added = {
       ...line,
@@ -235,9 +235,8 @@ describe("Store order invoice", () => {
       ["Rau muống", "5 bó"],
       ["Cải ngọt", "2 × 0,5 kg"],
     ]);
-    // Once prepared, the sheet keeps what was asked for and the invoice shows what went out.
     expect(rows("pending_delivery")).toEqual([
-      ["Rau muống", "3 bó"],
+      ["Rau muống", "5 bó"],
       ["Cải ngọt", "2 × 0,5 kg"],
     ]);
   });
@@ -459,7 +458,7 @@ describe("Store order print dialog", () => {
     expect(invoicePanel).toBeEmptyDOMElement();
   });
 
-  it("uses the original weight on the sheet and removes the invoice from the print DOM", async () => {
+  it("uses the current weight on the sheet and removes the invoice from the print DOM", async () => {
     const order = storeOrderFixture({ status: "pending_delivery", payment_qr: qr });
     order.lines[0] = {
       ...order.lines[0],
@@ -482,7 +481,7 @@ describe("Store order print dialog", () => {
     expect(body.scrollTop).toBe(0);
     expect(screen.getByRole("radio", { name: "English" })).toBeChecked();
     expect(screen.getByRole("heading", { name: "Order Sheet" })).toBeVisible();
-    expect(screen.getByRole("cell", { name: "10 kg" })).toBeVisible();
+    expect(screen.getByRole("cell", { name: "8 kg" })).toBeVisible();
     expect(screen.getByRole("article")).toHaveTextContent(order.reference_code);
     expect(dialog.querySelectorAll("article")).toHaveLength(1);
     expect(dialog.querySelectorAll("table")).toHaveLength(1);
@@ -490,7 +489,7 @@ describe("Store order print dialog", () => {
     expect(dialog).toHaveTextContent("Water spinach");
     expect(dialog).toHaveTextContent("Nguyễn An");
     expect(dialog).toHaveTextContent("Đường Vườn, Phường Bến Nghé, Thành phố Hồ Chí Minh");
-    expect(dialog).not.toHaveTextContent(/Rau muống|8 kg|Total/);
+    expect(dialog).not.toHaveTextContent(/Rau muống|10 kg|Total/);
 
     fireEvent.keyDown(screen.getByRole("tab", { name: "Phiếu đặt hàng" }), { key: "ArrowRight" });
     expect(screen.getByRole("heading", { name: "Invoice (Hóa đơn)" })).toBeVisible();

@@ -8,7 +8,7 @@ import { discountedOrderFields, storeOrderFixture } from "@/tests/store-orders-f
 afterEach(cleanup);
 
 describe("Store order sheet data", () => {
-  it("keeps the original weight and full CSA quantity in the saved line order", () => {
+  it("prints the current weight and full CSA quantity in the saved line order", () => {
     const [line] = storeOrderFixture().lines;
     const order = storeOrderFixture({
       reference_code: "SO261212AB123",
@@ -45,7 +45,7 @@ describe("Store order sheet data", () => {
       referenceCode: "SO261212AB123",
       recipient: { name: "Nguyễn An", phone: "0901234567", address: "1 Đường Vườn" },
       rows: [
-        { id: "weight", name: "Cà chua", quantity: "10 kg" },
+        { id: "weight", name: "Cà chua", quantity: "8 kg" },
         { id: "csa", name: "Rau muống", quantity: "10 bó" },
       ],
     });
