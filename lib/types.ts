@@ -921,6 +921,19 @@ export type StoreSourceCandidate = {
 /** One line of the prepare request: the quantity actually prepared and the Farm it comes from. */
 export type StorePrepareLine = { line_id: string; quantity: number; farm_id: string };
 
+/** One line of an `edit_lines` request: a line already on the order, or a Product added. */
+export type StoreEditLine =
+  | { line_id: string; quantity: number }
+  | {
+      product_id: string;
+      quantity: number;
+      use_quota: boolean;
+      expected_unit_price_vnd: number;
+      sale_mode: CommerceSaleMode;
+      /** The Farm the Admin chose for a Product added; a line brought back keeps its own. */
+      farm_id?: string;
+    };
+
 export type StoreSourceFarm = {
   farm_id: string;
   farm_name: string;
@@ -1104,7 +1117,8 @@ export type StoreOrderAction =
   | "edit_note"
   | "change_delivery_date"
   | "approve_return"
-  | "reject_return";
+  | "reject_return"
+  | "edit_lines";
 
 export type MediaAsset = {
   id: string;

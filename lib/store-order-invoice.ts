@@ -45,8 +45,9 @@ export function invoiceLineLabels(line: StoreOrderLine, locale: AdminLocale) {
   return { name, secondaryName, unit, secondaryUnit };
 }
 
-function formatOrderedQuantity(line: StoreOrderLine, unit: string, locale: AdminLocale) {
-  const quantity = formatCommerceQuantity(line.ordered_quantity, line.sale_mode, locale);
+/** The sheet shows the order as it stands when printed: saved, then prepared quantities. */
+function formatSheetQuantity(line: StoreOrderLine, unit: string, locale: AdminLocale) {
+  const quantity = formatCommerceQuantity(line.quantity, line.sale_mode, locale);
   if (line.sale_mode === "weight") return quantity;
 
   const size = formatDecimalInput(line.unit_size);
@@ -69,10 +70,17 @@ export function buildOrderSheet(
       phone: formatVietnamPhone(phone_number) ?? "",
       address: [address, location].filter(Boolean).join(", "),
     },
-    rows: order.lines.map((line) => {
-      const { name, unit } = productPrintLabels(line, locale);
-      return { id: line.id, name, quantity: formatOrderedQuantity(line, unit, locale) };
-    }),
+    // A line removed while preparing is not packed.
+    rows: order.lines
+      .filter((line) => line.quantity > 0)
+      .map((line) => {
+        const { name, unit } = productPrintLabels(line, locale);
+        return {
+          id: line.id,
+          name,
+          quantity: formatSheetQuantity(line, unit, locale),
+        };
+      }),
   };
 }
 

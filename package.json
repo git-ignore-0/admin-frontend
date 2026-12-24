@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@9.15.9",
   "engines": {
-    "node": ">=20.17"
+    "node": "^20.19.0 || ^22.13.0 || >=24"
   },
   "pnpm": {
     "overrides": {
@@ -24,7 +24,8 @@
     "format:check:code": "prettier --check . \"!**/*.md\"",
     "format:check:docs": "prettier --check \"**/*.md\"",
     "format:docs": "prettier --write \"**/*.md\"",
-    "format:staged": "lint-staged",
+    "format:staged": "GIT_NOGLOB_PATHSPECS=1 lint-staged",
+    "check:commit": "script=$(git show HEAD:scripts/check-commit.sh) && test -n \"$script\" && bash -c \"$script\" check:commit",
     "hooks:install": "git config --local core.hooksPath .githooks"
   },
   "dependencies": {
@@ -40,7 +41,7 @@
     "@tiptap/react": "^2.11.5",
     "@tiptap/starter-kit": "^2.11.5",
     "dayjs": "^1.11.13",
-    "next": "15.5.20",
+    "next": "15.5.29",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "styled-jsx": "5.1.6"
@@ -52,7 +53,7 @@
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "eslint": "^8.57.1",
-    "eslint-config-next": "15.5.20",
+    "eslint-config-next": "15.5.29",
     "jsdom": "^26.0.0",
     "lint-staged": "16.2.7",
     "prettier": "^3.5.3",

@@ -18,6 +18,8 @@ type Props = {
   onAlternate?: () => void;
   error?: string;
   footerSummary?: ReactNode;
+  /** A close button beside the title, as form dialogs have; it follows the busy state. */
+  closeButtonLabel?: string;
   fallbackFocusRef?: RefObject<HTMLElement | null>;
   returnFocusRef?: RefObject<HTMLElement | null>;
   onCancel: () => void;
@@ -44,6 +46,7 @@ export function ConfirmationDialog({
   onAlternate,
   error,
   footerSummary,
+  closeButtonLabel,
   fallbackFocusRef,
   returnFocusRef,
   onCancel,
@@ -64,6 +67,7 @@ export function ConfirmationDialog({
       dismissDisabled={busy}
       onClose={onCancel}
       closeOnEscape={closeOnEscape}
+      closeButtonLabel={closeButtonLabel}
       returnFocusRef={returnFocusRef}
       fallbackFocusRef={fallbackFocusRef}
       footer={

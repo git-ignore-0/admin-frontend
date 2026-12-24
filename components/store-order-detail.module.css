@@ -42,3 +42,8 @@
 .source {
   border-inline-start: 1px solid var(--border);
 }
+
+/* Wide enough for the short label "Actual quantity (kg)" beside the Farm. */
+.prepareQuantity {
+  inline-size: 10rem;
+}

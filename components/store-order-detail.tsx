@@ -25,6 +25,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 
 import { AdminBreadcrumbForRoute } from "@/components/admin-breadcrumb-context";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
+import type { AdminDictionary, AdminLocale } from "@/lib/admin-i18n";
 import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { AdminDateInput } from "@/components/admin-date-input";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
@@ -34,6 +35,7 @@ import { StoreOrderDelete, useStoreOrderDeleteIntent } from "@/components/store-
 import { FormSelect } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
+import { StoreOrderProductPicker } from "@/components/store-order-product-picker";
 import { StoreOrderProducts } from "@/components/store-order-products";
 import {
   StoreOrderPrintDialog,
@@ -53,8 +55,15 @@ import {
   isoDateToAdminInput,
 } from "@/lib/admin-date";
 import { useStoreOrderMutation } from "@/lib/use-store-order-mutation";
+import { useStoreLineEdit } from "@/lib/use-store-line-edit";
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
-import { isProtectedDataError, requestErrorMessage } from "@/lib/client-error";
+import {
+  apiErrorContext,
+  isApiObject,
+  isProtectedDataError,
+  requestErrorMessage,
+  type ClientApiError,
+} from "@/lib/client-error";
 import { formatCommerceQuantity } from "@/lib/commerce-quantity";
 import {
   duplicateStoreOrderHref,
@@ -77,6 +86,7 @@ import {
 } from "@/lib/store-orders";
 import {
   storeCancellationReason,
+  storeLineEditProblem,
   storeOrderActionLabel,
   storeOrderActionTitle,
   storeOrderConflictMessage,
@@ -98,6 +108,21 @@ import {
   type StoreOrderActionPayload,
 } from "@/lib/store-order-action";
 import styles from "./store-order-detail.module.css";
+
+type DialogAction = Exclude<StoreOrderAction, "edit_lines">;
+/** Why the last save or preview of the lines failed; about one Product when Core names it. */
+type LineEditFeedback = { message: string; productId?: string };
+
+function lineEditFeedbackFor(error: ClientApiError, locale: AdminLocale, t: AdminDictionary) {
+  const context = apiErrorContext<unknown>(error);
+  return {
+    message: storeLineEditProblem(error, locale, t),
+    productId:
+      isApiObject(context) && typeof context.product_id === "string"
+        ? context.product_id.toLowerCase()
+        : undefined,
+  };
+}
 
 export function StoreOrderDetail({
   orderId,
@@ -183,7 +208,12 @@ function StoreOrderDetailContent({
   const initialRead = useRef(false);
   const submitting = useRef(false);
   const idempotencyKeys = useRef(new IdempotencyKeyStore());
-  const [action, setAction] = useState<StoreOrderAction | null>(null);
+  // Lines are saved from the products list, never through the action dialog.
+  const [action, setAction] = useState<DialogAction | null>(null);
+  const lineEdit = useStoreLineEdit(order, locale);
+  const resetLineEdit = lineEdit.reset;
+  const [lineEditFeedback, setLineEditFeedback] = useState<LineEditFeedback | null>(null);
+  const [picker, setPicker] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<StorePaymentMethod | null>(null);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
@@ -239,13 +269,16 @@ function StoreOrderDetailContent({
       setReason("");
       setNote("");
       setDeliveryDate("");
+      resetLineEdit();
+      setLineEditFeedback(null);
+      setPicker(false);
       idempotencyKeys.current = new IdempotencyKeyStore();
       if (discardIntent) {
         controls.retire();
       }
       setReloadConflictGate(true);
     },
-    [cancelShare, controls, discardPendingReads],
+    [cancelShare, controls, discardPendingReads, resetLineEdit],
   );
 
   const load = useCallback(async () => {
@@ -362,6 +395,18 @@ function StoreOrderDetailContent({
     if (!loading && !actionBusy && !readController.current) void load();
   };
 
+  const previewError = lineEdit.previewError as ClientApiError | null;
+  useEffect(() => {
+    if (!previewError || !isMounted()) return;
+    if (isProtectedDataError(previewError) || previewError.status === 404) {
+      retireOrder(true);
+      setError(requestErrorMessage(previewError, latestCopy.current.t));
+    } else if (previewError.message === "store_order_state_conflict") {
+      // The order moved on: read it again and keep the edits for the new version.
+      void load();
+    }
+  }, [isMounted, load, previewError, retireOrder]);
+
   if (!order) {
     return (
       <Stack gap="md" miw={0} ref={layoutRef}>
@@ -411,7 +456,10 @@ function StoreOrderDetailContent({
 
   const currentOrder = order;
   const actions = getStoreOrderActions(currentOrder);
-  const visibleActions = actions.filter((item) => item !== "edit_note");
+  const visibleActions = actions.filter(
+    (item): item is Exclude<DialogAction, "edit_note"> =>
+      item !== "edit_note" && item !== "edit_lines",
+  );
   // An unresolved request may be replayed, but is not a new permission on this snapshot.
   const recoveryAction =
     pendingIntent && !actions.includes(pendingIntent.action) ? pendingIntent.action : null;
@@ -484,7 +532,7 @@ function StoreOrderDetailContent({
     disposition: item.can_restock ? dispositions[item.allocation_id] : ("discard" as const),
   }));
 
-  function openAction(next: StoreOrderAction) {
+  function openAction(next: DialogAction) {
     if (
       !isMounted() ||
       currentOrder.id.toLowerCase() !== orderId ||
@@ -647,6 +695,93 @@ function StoreOrderDetailContent({
     }
   }
 
+  const lineReplay =
+    pendingIntent?.orderId === orderId && pendingIntent.action === "edit_lines"
+      ? pendingIntent
+      : null;
+  const lineEditing = lineEdit.enabled && !prepareInFlight;
+  const linesUnsaved = lineEditing && lineEdit.dirty;
+  const saveLinesDisabled =
+    actionLocked ||
+    deleteLocked ||
+    (pendingIntent ? !lineReplay : !lineEditing || !lineEdit.dirty || !lineEdit.body);
+  const linePreviewProblem = previewError ? lineEditFeedbackFor(previewError, locale, t) : null;
+  const lineProblem = lineEditFeedback ?? linePreviewProblem;
+  // A problem about a Product shows under its row, or under the list when no row has it.
+  const lineProblemRow =
+    lineProblem?.productId !== undefined &&
+    lineEdit.rows.some((row) => row.productId === lineProblem.productId);
+
+  function editLines(change: () => void) {
+    if (fieldsLocked) return;
+    setLineEditFeedback(null);
+    change();
+  }
+
+  async function saveLines() {
+    if (
+      !isMounted() ||
+      currentOrder.id.toLowerCase() !== orderId ||
+      submitting.current ||
+      saveLinesDisabled
+    )
+      return;
+    const body = lineEdit.body;
+    const intent =
+      lineReplay ??
+      (body && {
+        orderId,
+        action: "edit_lines" as const,
+        payload: {
+          idempotency_key: idempotencyKeys.current.forPayload("edit_lines", body),
+          ...body,
+        },
+        confirmation: { action: "edit_lines" as const },
+      });
+    if (!intent) return;
+    let reload = false;
+    try {
+      const result = await mutation.submit(intent, isMounted, () => {
+        discardPendingReads();
+        submitting.current = true;
+        setLineEditFeedback(null);
+      });
+      if (!result || !isMounted()) return;
+      discardPendingReads();
+      const { t: dictionary, c: copy, locale: current } = latestCopy.current;
+      if (result.kind === "saved") {
+        idempotencyKeys.current.clear("edit_lines");
+        lineEdit.reset();
+        if (result.order) {
+          applyOrder(result.order);
+          setReloadConflictGate(false);
+          toast(copy.mutationSuccess);
+        }
+        return;
+      }
+      const { error: caught, kind } = result;
+      if (kind === "access" || kind === "missing") {
+        retireOrder(true);
+        setError(requestErrorMessage(caught, dictionary));
+        return;
+      }
+      // Another change won: read the order again and keep the edits for the new version.
+      reload =
+        caught.message === "store_order_state_conflict" ||
+        caught.message === "store_idempotency_conflict";
+      // A Farm short of stock or unusable: read the Farms again so the choice follows.
+      if (caught.message === "store_stock_changed" || caught.message === "store_farm_invalid")
+        lineEdit.refreshFarms();
+      const problem = lineEditFeedbackFor(caught, current, dictionary);
+      setLineEditFeedback(
+        kind === "unknown" ? { message: `${problem.message} ${copy.mutationUncertain}` } : problem,
+      );
+    } finally {
+      submitting.current = false;
+      if (reload) void load();
+    }
+  }
+
   async function reloadConflict() {
     setAction(null);
     setActionError("");
@@ -751,7 +886,9 @@ function StoreOrderDetailContent({
             <Button
               variant="default"
               disabled={actionLocked || deleteLocked}
-              onClick={() => openAction(recoveryAction)}
+              onClick={() =>
+                recoveryAction === "edit_lines" ? void saveLines() : openAction(recoveryAction)
+              }
               type="button"
             >
               {c.retryRequest}
@@ -769,7 +906,7 @@ function StoreOrderDetailContent({
                     actionLocked ||
                     deleteLocked ||
                     (pendingIntent !== null && pendingIntent.action !== item) ||
-                    (!unresolved && item === "prepare" && !prepareDraft?.lines)
+                    (!unresolved && item === "prepare" && (!prepareDraft?.lines || linesUnsaved))
                   }
                   key={item}
                   onClick={() => openAction(item)}
@@ -828,6 +965,69 @@ function StoreOrderDetailContent({
         <Grid.Col className={styles.products} miw={0}>
           <StoreOrderProducts
             order={order}
+            edit={
+              lineEditing
+                ? {
+                    rows: lineEdit.rows,
+                    errors: lineEdit.errors,
+                    preview: lineEdit.preview?.order,
+                    quotaEligible: lineEdit.quotaEligible,
+                    farmOptions: lineEdit.farmOptions,
+                    farmPending: lineEdit.farmPending,
+                    onStockReceived: lineEdit.refreshStock,
+                    productErrors:
+                      lineProblem?.productId !== undefined && lineProblemRow
+                        ? new Map([[lineProblem.productId, lineProblem.message]])
+                        : undefined,
+                    disabled: fieldsLocked,
+                    onAdd: () => !fieldsLocked && setPicker(true),
+                    onEdit: (key, values) => editLines(() => lineEdit.edit(key, values)),
+                    onRemove: (key) => editLines(() => lineEdit.remove(key)),
+                    footer: (
+                      <Stack gap="xs">
+                        {lineEdit.previewPending && (
+                          <Text size="sm" c="dimmed" role="status">
+                            {c.editLinesChecking}
+                          </Text>
+                        )}
+                        {lineEdit.preview && (
+                          <Text size="sm" fw={500} className={styles.numeric}>
+                            {c.editLinesTotal
+                              .replace("{before}", formatStoreMoney(order.total_vnd, locale))
+                              .replace(
+                                "{after}",
+                                formatStoreMoney(lineEdit.preview.order.total_vnd, locale),
+                              )}
+                          </Text>
+                        )}
+                        {lineProblem && !lineProblemRow && (
+                          <Text size="sm" c="danger" role="alert">
+                            {lineProblem.message}
+                          </Text>
+                        )}
+                        <Group justify="flex-end" gap="sm">
+                          {linesUnsaved && (
+                            <Text size="sm" c="dimmed">
+                              {c.editLinesSaveFirst}
+                            </Text>
+                          )}
+                          <Button
+                            type="button"
+                            disabled={saveLinesDisabled}
+                            loading={
+                              savedIntent?.phase === "pending" &&
+                              savedIntent.payload.action === "edit_lines"
+                            }
+                            onClick={() => void saveLines()}
+                          >
+                            {lineReplay ? c.retryRequest : c.editLinesSave}
+                          </Button>
+                        </Group>
+                      </Stack>
+                    ),
+                  }
+                : undefined
+            }
             prepare={
               prepareDraft
                 ? {
@@ -876,6 +1076,16 @@ function StoreOrderDetailContent({
         </Grid.Col>
       </Grid>
 
+      <StoreOrderProductPicker
+        opened={picker && lineEditing && !fieldsLocked}
+        status="preparing"
+        selected={lineEdit.rows.map((row) => ({ id: row.productId }))}
+        onClose={() => setPicker(false)}
+        onAdd={(products) => {
+          setPicker(false);
+          editLines(() => lineEdit.add(products));
+        }}
+      />
       {action === "edit_note" ? (
         <StoreOrderNoteDialog
           order={order}
@@ -968,12 +1178,15 @@ function StoreOrderDetailContent({
             ) : action === "deliver" ? (
               <RecordDetailField label={c.quantity}>
                 {order.lines.some((line) => line.sale_mode === "weight")
-                  ? order.lines.map((line) => (
-                      <Text key={line.id}>
-                        {line.name} ·{" "}
-                        {formatCommerceQuantity(line.quantity, line.sale_mode, locale)}
-                      </Text>
-                    ))
+                  ? // A line removed while preparing is not delivered.
+                    order.lines
+                      .filter((line) => line.quantity > 0)
+                      .map((line) => (
+                        <Text key={line.id}>
+                          {line.name} ·{" "}
+                          {formatCommerceQuantity(line.quantity, line.sale_mode, locale)}
+                        </Text>
+                      ))
                   : String(order.lines.reduce((total, line) => total + line.quantity, 0))}
               </RecordDetailField>
             ) : (
@@ -988,8 +1201,10 @@ function StoreOrderDetailContent({
             </Text>
           )}
           {preview?.rows.some(
+            // Raised above the saved line (what was ordered until an edit) on a points line.
             ({ line, quantity }) =>
-              line.ordered_quota_quantity > 0 && quantity > line.ordered_quantity,
+              (line.ordered_quota_quantity > 0 || line.quota_quantity > 0) &&
+              quantity > line.quantity,
           ) && (
             <Text size="sm" c="dimmed">
               {c.prepareRaisedQuotaNote}

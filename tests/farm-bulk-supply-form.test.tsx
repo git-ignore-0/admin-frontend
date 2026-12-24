@@ -759,3 +759,30 @@ it("puts a filter beside search and refresh, and says when a filter matches noth
   expect(toolbar).toContainElement(screen.getByRole("button", { name: "Refresh products" }));
   expect(screen.getByText("No eligible products match your search.")).toBeVisible();
 });
+
+it("opens in its wide layout at once when there is room, without a narrow first frame", () => {
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockReturnValue({ width: 1000 } as DOMRect);
+  try {
+    render(
+      <FarmSupplyForm
+        locale="en"
+        draft={draft}
+        onDraftChange={() => {}}
+        products={[product(1)]}
+        search=""
+        onSearch={() => {}}
+        onSubmit={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    // render returns after layout effects run: what the first paint shows. No resize came.
+    expect(screen.getByRole("region", { name: "Supply summary" })).toHaveAttribute(
+      "data-wide",
+      "true",
+    );
+  } finally {
+    rect.mockRestore();
+  }
+});

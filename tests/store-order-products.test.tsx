@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
@@ -9,10 +9,15 @@ import {
   reconcileStorePrepareDraft,
   type StorePrepareDraft,
 } from "@/lib/store-orders";
-import type { StoreOrder, StoreSourceCandidate } from "@/lib/types";
+import { addStoreLineEditProducts, storeLineEditDraftFromOrder } from "@/lib/store-line-edit";
+import type { StoreOrder, StoreProduct, StoreSourceCandidate } from "@/lib/types";
 import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
+import { deferred } from "@/tests/deferred";
+import { receivedFarmId } from "@/tests/stock-receipt-dialog-mock";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+// The dialog has its own tests; here only what the line hands it and does with its answer.
+vi.mock("@/components/stock-receipt-dialog", () => import("@/tests/stock-receipt-dialog-mock"));
 
 afterEach(cleanup);
 
@@ -41,6 +46,18 @@ function prepareProps(
     disabled: false,
   };
 }
+
+/** A Product added while editing a preparing order's lines. */
+const addedProduct = {
+  id: "44444444-4444-4444-8444-444444444444",
+  retail_price_vnd: "12000",
+  sale_mode: "unit",
+  min_order_quantity: 1,
+  unit_size: "1.0",
+  unit_label_vi: "bó",
+  unit_label_en: "bunch",
+  translations: [{ locale: "vi", name: "Cải ngọt", description: "", short_description: "" }],
+} as StoreProduct;
 
 describe("Store order products and sources", () => {
   it("loads in the products panel with grouped placeholders and a single announcement", () => {
@@ -158,7 +175,13 @@ describe("Store order products and sources", () => {
     expect(within(firstItem).getAllByRole("combobox")).toEqual([firstSelect]);
     expect(within(secondItem).getAllByRole("combobox")).toEqual([secondSelect]);
     expect(firstSelect).toHaveAccessibleName("Trang trại cung cấp Rau muống RAU-01");
-    expect(within(firstItem).getByText("Trang trại cung cấp")).not.toBeVisible();
+    // Quantity and Farm share a row, each with its short label shown.
+    expect(within(firstItem).getByText("Trang trại cung cấp")).toBeVisible();
+    expect(within(firstItem).getByText("Số lượng thực tế")).toBeVisible();
+    const row = within(firstItem)
+      .getByRole("textbox", { name: "Số lượng thực tế · Rau muống" })
+      .closest('[class*="controls"]');
+    expect(row).toContainElement(firstSelect);
     expect(firstSelect).toHaveValue("Cùng tên · Còn 4");
     expect(secondSelect).toHaveValue("Cùng tên · Còn 7");
     fireEvent.click(firstSelect);
@@ -274,5 +297,427 @@ describe("Store order products and sources", () => {
       expect(section.getByText(`Qty: ${index}`)).toBeVisible();
     }
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("labels the lines removed and added while preparing once saved", () => {
+    const [line] = storeOrderFixture().lines;
+    const order = storeOrderFixture({
+      status: "pending_delivery",
+      lines: [
+        { ...line, quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" },
+        {
+          ...line,
+          id: "55555555-5555-4555-8555-555555555555",
+          name: "Cải ngọt",
+          ordered_quantity: 0,
+          ordered_cash_quantity: 0,
+          ordered_cash_subtotal_vnd: "0",
+        },
+      ],
+    });
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts order={order} />
+      </AdminI18nProvider>,
+    );
+    const [removed, added] = screen.getAllByRole("listitem");
+    expect(within(removed).getByText("Rau muống")).toHaveStyle({ textDecoration: "line-through" });
+    expect(within(removed).getByText("Đã bỏ khi chuẩn bị")).toBeVisible();
+    expect(within(added).getByText("Thêm khi chuẩn bị")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("edits lines with a delete button each and a CSA choice only for a Product added", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const product: StoreProduct = {
+      id: "44444444-4444-4444-8444-444444444444",
+      category_id: "category",
+      category_slug: "vegetables",
+      sku: "CAI-01",
+      slug: "cai",
+      unit_size: "1.0",
+      unit_label_vi: "bó",
+      unit_label_en: "bunch",
+      retail_price_vnd: "12000",
+      csa_quota_group_id: "77777777-7777-4777-8777-777777777777",
+      csa_quota_group: null,
+      csa_quota_cost: 1,
+      primary_image_id: null,
+      primary_image: null,
+      status: "active",
+      sale_mode: "unit",
+      translations: [{ locale: "vi", name: "Cải ngọt", description: "", short_description: "" }],
+      created_at: "2026-07-20T00:00:00Z",
+      updated_at: "2026-07-20T00:00:00Z",
+    };
+    const rows = addStoreLineEditProducts(
+      storeLineEditDraftFromOrder<StoreProduct>(order, "vi"),
+      order,
+      [product],
+      "vi",
+    );
+    const onEdit = vi.fn();
+    const onRemove = vi.fn();
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          prepare={prepareProps(order, vi.fn())}
+          edit={{
+            rows,
+            errors: new Map(),
+            quotaEligible: new Set([product.id, order.lines[0].product_id]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit,
+            onRemove,
+            onStockReceived: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    const [kept, added] = screen.getAllByRole("listitem");
+    expect(within(kept).queryByRole("checkbox")).toBeNull();
+    expect(within(kept).getByRole("combobox")).toBeInTheDocument();
+    expect(within(added).getByText("Thêm khi chuẩn bị")).toBeVisible();
+    // A Product added picks its Farm here; a kept line picks it when prepared.
+    expect(
+      within(added).getByRole("combobox", { name: /Trang trại cung cấp · Cải ngọt/ }),
+    ).toBeDisabled();
+    fireEvent.click(within(added).getByRole("checkbox", { name: "Dùng điểm CSA · Cải ngọt" }));
+    expect(onEdit).toHaveBeenCalledWith(product.id, { useQuota: true });
+    fireEvent.change(within(kept).getByRole("textbox", { name: "Số lượng thực tế · Rau muống" }), {
+      target: { value: "2" },
+    });
+    expect(onEdit).toHaveBeenCalledWith(order.lines[0].id, { quantity: "2", locale: "vi" });
+    fireEvent.click(within(kept).getByRole("button", { name: "Xóa Rau muống" }));
+    expect(onRemove).toHaveBeenCalledWith(order.lines[0].id);
+    expect(screen.getByRole("button", { name: "Thêm sản phẩm" })).toBeEnabled();
+  });
+
+  it("tells a weighed Product added below its minimum the weight it starts from", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const product = {
+      id: "44444444-4444-4444-8444-444444444444",
+      retail_price_vnd: "80000",
+      sale_mode: "weight",
+      min_order_quantity: 500,
+      translations: [{ locale: "vi", name: "Cà chua", description: "", short_description: "" }],
+    } as StoreProduct;
+    const row = {
+      key: product.id,
+      lineId: null,
+      productId: product.id,
+      saleMode: "weight" as const,
+      quantity: "0,2",
+      locale: "vi" as const,
+      useQuota: false,
+      product,
+    };
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows: [row],
+            errors: new Map([[row.key, "outOfRange" as const]]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+            onStockReceived: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    expect(screen.getByText("Nhập khối lượng từ 0,5 kg, tối đa 3 chữ số thập phân.")).toBeVisible();
+  });
+
+  it("picks the Farm of a Product added and says when its stock fell short", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const product = {
+      id: "44444444-4444-4444-8444-444444444444",
+      retail_price_vnd: "12000",
+      sale_mode: "unit",
+      min_order_quantity: 1,
+      sku: "CAI-01",
+      unit_size: "1.0",
+      unit_label_vi: "bó",
+      unit_label_en: "bunch",
+      translations: [{ locale: "vi", name: "Cải ngọt", description: "", short_description: "" }],
+    } as StoreProduct;
+    const farmA = "55555555-5555-4555-8555-555555555555";
+    const farmB = receivedFarmId;
+    const row = {
+      key: product.id,
+      lineId: null,
+      productId: product.id,
+      saleMode: "unit" as const,
+      quantity: "5",
+      locale: "vi" as const,
+      useQuota: false,
+      product,
+      farmId: "",
+      rejectedFarmId: farmA,
+    };
+    const onEdit = vi.fn();
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows: [row],
+            errors: new Map([[row.key, "farm" as const]]),
+            farmOptions: new Map([
+              [
+                product.id,
+                {
+                  product_id: product.id,
+                  farms: [
+                    { farm_id: farmA, farm_name: "Farm A", available_quantity: 3 },
+                    { farm_id: farmB, farm_name: "Farm B", available_quantity: 10 },
+                  ],
+                  suggested_farm_id: farmB,
+                },
+              ],
+            ]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit,
+            onRemove: vi.fn(),
+            onStockReceived: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    expect(screen.getByText("Farm A còn 3, đơn cần 5.")).toBeVisible();
+    fireEvent.click(screen.getByRole("combobox", { name: /Trang trại cung cấp · Cải ngọt/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Farm B · còn 10" }));
+    expect(onEdit).toHaveBeenCalledWith(product.id, { farmId: farmB, rejectedFarmId: undefined });
+  });
+
+  it("receives stock from a line: an added Product beside its Farm, a kept line beside its quantity", async () => {
+    const [line] = storeOrderFixture().lines;
+    const farmA = "55555555-5555-4555-8555-555555555555";
+    const farmB = "66666666-6666-4666-8666-666666666666";
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+      allocations: [
+        {
+          id: "a1",
+          line_id: line.id,
+          batch_id: "b1",
+          quantity: 1,
+          product_id: line.product_id,
+          farm_id: farmA.toUpperCase(),
+          farm_name: "Farm A",
+          start_date: "2026-10-29",
+          end_date: "2026-11-01",
+        },
+      ],
+    });
+    const product = addedProduct;
+    const rows = addStoreLineEditProducts(
+      storeLineEditDraftFromOrder<StoreProduct>(order, "vi"),
+      order,
+      [product],
+      "vi",
+    ).map((row) =>
+      row.productId === product.id ? { ...row, quantity: "5", rejectedFarmId: farmA } : row,
+    );
+    const onEdit = vi.fn();
+    let farmsRead = deferred<boolean>();
+    const onStockReceived = vi.fn(() => farmsRead.promise);
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows,
+            errors: new Map(),
+            farmOptions: new Map([
+              [
+                product.id,
+                {
+                  product_id: product.id,
+                  farms: [
+                    { farm_id: farmA, farm_name: "Farm A", available_quantity: 3 },
+                    { farm_id: farmB, farm_name: "Farm B", available_quantity: 4 },
+                  ],
+                  suggested_farm_id: null,
+                },
+              ],
+            ]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit,
+            onRemove: vi.fn(),
+            onStockReceived,
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    const [kept, added] = screen.getAllByRole("listitem");
+
+    // An added Product: its quantity against each Farm's stock today, and the Farm it tried.
+    const addedReceive = within(added).getByRole("button", { name: "Nhập hàng cho Cải ngọt" });
+    expect(addedReceive).toHaveAttribute("data-variant", "filled");
+    fireEvent.click(addedReceive);
+    expect(
+      screen.getByText(`initial=${farmA} requested=5 available=${farmA}:3,${farmB}:4`),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Received some" }));
+    expect(onStockReceived).toHaveBeenCalledTimes(1);
+    await act(async () => farmsRead.resolve(true));
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Receipt" })).toBeNull();
+    farmsRead = deferred<boolean>();
+    fireEvent.click(addedReceive);
+    fireEvent.click(screen.getByRole("button", { name: "Received enough" }));
+    expect(onStockReceived).toHaveBeenCalledTimes(2);
+    // Not over the old stock: the line takes the Farm once the Farms are read again.
+    expect(onEdit).not.toHaveBeenCalled();
+    await act(async () => farmsRead.resolve(true));
+    expect(onEdit).toHaveBeenCalledWith(product.id, { farmId: farmB, rejectedFarmId: undefined });
+
+    // A kept line holds its stock where Core put it: nothing to choose, no quantity compared.
+    const keptReceive = within(kept).getByRole("button", { name: "Nhập hàng cho Rau muống" });
+    expect(keptReceive).not.toHaveAttribute("data-variant", "filled");
+    fireEvent.click(keptReceive);
+    expect(
+      screen.getByText(`initial=${farmA.toUpperCase()} requested= available=none`),
+    ).toBeInTheDocument();
+    onEdit.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Received enough" }));
+    expect(onStockReceived).toHaveBeenCalledTimes(3);
+    await act(async () => {});
+    expect(onEdit).not.toHaveBeenCalled();
+
+    // The Farms could not be read again: the added Product keeps the Farm it had.
+    farmsRead = deferred<boolean>();
+    fireEvent.click(addedReceive);
+    fireEvent.click(screen.getByRole("button", { name: "Received enough" }));
+    await act(async () => farmsRead.resolve(false));
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it("locks an added Product's receipt until its Farms are read", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const product = addedProduct;
+    const rows = addStoreLineEditProducts(
+      storeLineEditDraftFromOrder<StoreProduct>(order, "vi"),
+      order,
+      [product],
+      "vi",
+    );
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows,
+            errors: new Map(),
+            farmPending: true,
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+            onStockReceived: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Nhập hàng cho Cải ngọt" })).toBeDisabled();
+    // A kept line reads no Farms here.
+    expect(screen.getByRole("button", { name: "Nhập hàng cho Rau muống" })).toBeEnabled();
+  });
+
+  it("does not call a row whose line went meanwhile added", () => {
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const gone = {
+      key: "99999999-9999-4999-8999-999999999999",
+      lineId: "99999999-9999-4999-8999-999999999999",
+      productId: "88888888-8888-4888-8888-888888888888",
+      saleMode: "unit" as const,
+      quantity: "2",
+      locale: "vi" as const,
+      useQuota: false,
+      product: null,
+      name: "Mồng tơi",
+    };
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows: [gone],
+            errors: new Map([[gone.key, "missing" as const]]),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+            onStockReceived: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    const [item] = screen.getAllByRole("listitem");
+    expect(within(item).getByText("Mồng tơi")).toBeVisible();
+    expect(within(item).queryByText("Thêm khi chuẩn bị")).toBeNull();
+    expect(within(item).queryByRole("button", { name: "Nhập hàng cho Mồng tơi" })).toBeNull();
+  });
+
+  it("shows a removed line picked again as coming back, not as removed", () => {
+    const [line] = storeOrderFixture().lines;
+    const order = storeOrderFixture({
+      status: "preparing",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+      lines: [{ ...line, quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" }],
+    });
+    const rows = addStoreLineEditProducts(
+      storeLineEditDraftFromOrder<StoreProduct>(order, "vi"),
+      order,
+      [{ id: line.product_id } as StoreProduct],
+      "vi",
+    );
+    render(
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={{
+            rows,
+            errors: new Map(),
+            disabled: false,
+            onAdd: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+            onStockReceived: vi.fn(),
+          }}
+        />
+      </AdminI18nProvider>,
+    );
+    const [item] = screen.getAllByRole("listitem");
+    expect(within(item).getByText("Rau muống")).not.toHaveStyle({ textDecoration: "line-through" });
+    expect(within(item).queryByText("Đã bỏ khi chuẩn bị")).toBeNull();
+    expect(within(item).queryByRole("checkbox")).toBeNull();
+    expect(within(item).getByRole("textbox", { name: "Số lượng thực tế · Rau muống" })).toHaveValue(
+      "3",
+    );
   });
 });

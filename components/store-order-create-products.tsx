@@ -1,6 +1,6 @@
 "use client";
 
-import { formatCommerceQuantity, weightDraftText } from "@/lib/commerce-quantity";
+import { weightDraftText } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   ActionIcon,
@@ -20,10 +20,11 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useId, type ReactNode } from "react";
 
 import { AdminMoneyInput } from "@/components/admin-money-input";
-import { FormSelect } from "@/components/nfv-controls";
 import { AdminQuantityInput } from "@/components/admin-quantity-input";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { DataListPaper } from "@/components/data-list-paper";
+import { StockReceiptAction } from "@/components/stock-receipt-action";
+import { StoreOrderFarmSelect } from "@/components/store-order-farm-select";
 import { PaymentRow, StoreOrderPaymentStatus } from "@/components/store-order-summary";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import {
@@ -33,6 +34,7 @@ import {
   type StoreOrderLinePoints,
   type StoreOrderQuote,
 } from "@/lib/admin-store-order-api";
+import { storeOrderFarmAvailability } from "@/lib/store-order-farm-choice";
 import { formatDecimalInput } from "@/lib/numeric-input";
 import type { FieldError, LineFieldErrors } from "@/lib/store-order-field-errors";
 import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
@@ -48,6 +50,7 @@ import { formatStoreMoney } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreProduct } from "@/lib/types";
 import classes from "./store-order-create-products.module.css";
+import lineControls from "./store-order-line-controls.module.css";
 
 type Lines = StoreOrderDraft<StoreProduct>["lines"];
 type Preview = ReturnType<typeof validateStoreOrderDraft>;
@@ -90,6 +93,7 @@ export function StoreOrderCreateProducts({
   onPicker,
   onEdit,
   onRemove,
+  onStockReceived,
 }: {
   status: StoreOrderInitialStatus;
   lines: Lines;
@@ -108,6 +112,8 @@ export function StoreOrderCreateProducts({
   onPicker: () => void;
   onEdit: (id: string, values: Partial<Omit<Lines[number], "product">>) => void;
   onRemove: (id: string) => void;
+  /** Stock came in from a line's "+": read the Farms again; `false` when that read failed. */
+  onStockReceived: () => Promise<boolean>;
 }) {
   const heading = useId();
   const { locale, t } = useAdminI18n();
@@ -176,27 +182,6 @@ export function StoreOrderCreateProducts({
               const serverErrors = lineErrors?.[product.id];
               const suggested = suggestedLines.get(product.id);
               const requested = requestedQuantities.get(product.id);
-              const formatQuantity = (value: number) =>
-                formatCommerceQuantity(value, product.sale_mode, locale);
-              const hasEnoughStock = suggested?.farms.some(
-                (farm) => requested !== undefined && farm.available_quantity >= requested,
-              );
-              const rejectedFarm = suggested?.farms.find(
-                (farm) => farm.farm_id === line.rejectedFarmId,
-              );
-              let farmError: string | undefined;
-              if (
-                rejectedFarm &&
-                requested !== undefined &&
-                rejectedFarm.available_quantity < requested
-              ) {
-                farmError = copy.farmInsufficient
-                  .replace("{name}", rejectedFarm.farm_name)
-                  .replace("{available}", formatQuantity(rejectedFarm.available_quantity))
-                  .replace("{quantity}", formatQuantity(requested));
-              } else if (line.rejectedFarmId && suggested && !rejectedFarm) {
-                farmError = copy.farmInvalid;
-              }
               const byWeight = product.sale_mode === "weight";
               const weightCopy = commerceWeightCopy(locale);
               const quantityLabel = byWeight ? weightCopy.quantity : c.quantity;
@@ -265,9 +250,9 @@ export function StoreOrderCreateProducts({
                         {serverErrors?.product ?? copy.productUnavailable}
                       </Text>
                     )}
-                    <Box className={classes.productControls}>
+                    <Box className={lineControls.controls}>
                       <AdminQuantityInput
-                        className={`${classes.productField} ${classes.quantityField}`}
+                        className={`${lineControls.field} ${classes.quantityField}`}
                         label={quantityLabel}
                         aria-label={`${quantityLabel} · ${name}`}
                         inputWrapperOrder={["label", "input", "description", "error"]}
@@ -296,7 +281,7 @@ export function StoreOrderCreateProducts({
                         }
                       />
                       <AdminMoneyInput
-                        className={`${classes.productField} ${classes.priceField}`}
+                        className={`${lineControls.field} ${classes.priceField}`}
                         label={unitPriceLabel}
                         aria-label={`${unitPriceLabel} · ${name}`}
                         perKilogram={byWeight}
@@ -317,40 +302,38 @@ export function StoreOrderCreateProducts({
                         }
                       />
                       {!delivered && (
-                        <FormSelect
-                          className={classes.farmField}
-                          label={copy.farm}
-                          // Notes go under the field, so it stays level with quantity and price.
-                          inputWrapperOrder={["label", "input", "description", "error"]}
-                          aria-label={`${copy.farm} · ${name}`}
-                          required
-                          // Notes sit inside the empty field, so they never move the rows below.
-                          placeholder={
-                            suggested && !hasEnoughStock
-                              ? suggested.farms.some((farm) => farm.available_quantity > 0)
-                                ? copy.noFarmForQuantity
-                                : copy.noFarm
-                              : suggestionPending
-                                ? copy.farmWaiting
-                                : copy.farmPlaceholder
+                        <StoreOrderFarmSelect
+                          name={name}
+                          saleMode={product.sale_mode ?? "unit"}
+                          choice={line}
+                          options={suggested}
+                          requested={requested}
+                          pending={Boolean(suggestionPending)}
+                          disabled={disabled}
+                          error={serverErrors?.farm}
+                          missing={Boolean(showErrors && errors?.farm)}
+                          action={
+                            <StockReceiptAction
+                              product={{
+                                id: product.id,
+                                name,
+                                saleMode: product.sale_mode ?? "unit",
+                              }}
+                              requested={requested}
+                              available={storeOrderFarmAvailability(suggested)}
+                              initialFarmId={line.farmId || line.rejectedFarmId}
+                              // Until the Farms are read, the line's need has nothing to meet.
+                              disabled={disabled || Boolean(suggestionPending)}
+                              onSaved={async ({ farmId, covers }) => {
+                                // Chosen once the Farms show the new stock, not over the old.
+                                const read = await onStockReceived();
+                                if (read && covers)
+                                  onEdit(product.id, { farmId, rejectedFarmId: undefined });
+                              }}
+                            />
                           }
-                          disabled={disabled || !suggested}
-                          value={line.farmId || null}
-                          error={
-                            serverErrors?.farm ??
-                            farmError ??
-                            (showErrors && errors?.farm ? copy.farmRequired : undefined)
-                          }
-                          data={(suggested?.farms ?? []).map((farm) => ({
-                            value: farm.farm_id,
-                            disabled:
-                              requested === undefined || farm.available_quantity < requested,
-                            label: copy.farmOption
-                              .replace("{name}", farm.farm_name)
-                              .replace("{count}", formatQuantity(farm.available_quantity)),
-                          }))}
                           onChange={(farmId) =>
-                            onEdit(product.id, { farmId: farmId ?? "", rejectedFarmId: undefined })
+                            onEdit(product.id, { farmId, rejectedFarmId: undefined })
                           }
                         />
                       )}

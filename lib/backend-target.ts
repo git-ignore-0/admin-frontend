@@ -218,6 +218,8 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (action === undefined) return path.length === 3 && normalizedMethod === "GET";
     if (action === "return")
       return path.length === 5 && normalizedMethod === "POST" && /^(approve|reject)$/u.test(extra!);
+    if (action === "edit-lines" && path.length === 5)
+      return normalizedMethod === "POST" && extra === "preview";
     return (
       path.length === 4 &&
       normalizedMethod === "POST" &&
@@ -232,6 +234,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
         "delivery-date",
         "edit-note",
         "delete",
+        "edit-lines",
       ].includes(action)
     );
   }

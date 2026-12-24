@@ -25,7 +25,7 @@ import {
   useFarmAccess,
 } from "@/lib/farm-query";
 import { listAvailableFarmProducts, MAX_FARM_PRODUCT_LINKS } from "@/lib/farms-api";
-import { farmsCopy } from "@/lib/farms-copy";
+import { farmProductLinkIssue, farmsCopy } from "@/lib/farms-copy";
 import { formatDecimalInput } from "@/lib/numeric-input";
 import type { AvailableFarmProduct, LinkableFarmProduct, StoreCategory } from "@/lib/types";
 import type { FarmProductLinkWrite } from "@/lib/use-farm-product-link-write";
@@ -210,15 +210,6 @@ export function FarmProductPicker({
   }
 
   const displayedRows = reviewing ? [...selection.values()].map(({ row }) => row) : rows;
-  const reviewMessage = (code: string) => {
-    if (code === "farm_product_removed" || code === "farm_product_identity_changed")
-      return c.productSourceChanged;
-    if (code === "farm_product_version_conflict") return c.productSourceRevisionChanged;
-    if (code === "product_already_linked" || code === "farm_product_not_removed")
-      return c.alreadyLinked;
-    if (code === "product_inactive" || code === "product_not_selling") return c.productDeactivated;
-    return c.productUnavailable;
-  };
 
   const table = (
     <Table.ScrollContainer
@@ -282,7 +273,7 @@ export function FarmProductPicker({
                       </Text>
                       {issue && (
                         <Text id={describedBy} c="danger" size="sm">
-                          {reviewMessage(issue)}
+                          {farmProductLinkIssue(issue, locale)}
                         </Text>
                       )}
                     </ProductIdentity>

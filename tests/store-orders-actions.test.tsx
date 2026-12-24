@@ -244,6 +244,46 @@ describe("Store order actions", () => {
     expect(within(dialog).getByText(/15\.000.*→.*45\.000/)).toBeVisible();
   });
 
+  it("does not note points for units already saved above the order", async () => {
+    const [line] = storeOrderFixture().lines;
+    // Saved at 4 while preparing; Core paid the extra unit in points then.
+    const saved = {
+      ...line,
+      quota_group_id: "77777777-7777-4777-8777-777777777777",
+      quota_cost: 1,
+      quantity: 4,
+      quota_quantity: 4,
+      quota_units: 4,
+      cash_quantity: 0,
+      cash_subtotal_vnd: "0",
+      ordered_quota_quantity: 3,
+      ordered_cash_quantity: 0,
+      ordered_cash_subtotal_vnd: "0",
+    };
+    const base = preparing({
+      lines: [saved],
+      subtotal_vnd: "0",
+      ordered_subtotal_vnd: "0",
+      total_vnd: "15000",
+      ordered_total_vnd: "15000",
+      updated_at: "2026-10-31T09:00:00Z",
+      allowed_actions: ["prepare", "cancel", "edit_lines"],
+    });
+    const item = {
+      ...base,
+      source_inventory: {
+        ...base.source_inventory,
+        lines: base.source_inventory.lines.map((row) => ({
+          ...row,
+          farms: row.farms.map((farm) => ({ ...farm, available_quantity: 5 })),
+        })),
+      },
+    };
+    view(item);
+    const dialog = await open("Chuẩn bị hàng");
+    expect(within(dialog).queryByText(/trừ điểm trước nếu khách còn điểm/)).toBeNull();
+  });
+
   it.each(["0", "1000", ""])("blocks preparing a line with the quantity %j", async (raw) => {
     view(preparing());
     const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
@@ -380,6 +420,45 @@ describe("Store order actions", () => {
     expect(await within(dialog).findByText(/lines/)).toBeVisible();
     expect(within(dialog).queryByRole("button", { name: "Tải trạng thái mới" })).toBeNull();
     expect(within(dialog).getByLabelText("Lý do hủy")).toHaveValue("Hết hàng");
+  });
+
+  it("leaves a line removed while preparing out of the weights to deliver", async () => {
+    const [line] = storeOrderFixture().lines;
+    const item = storeOrderFixture({
+      status: "shipping",
+      payment_status: "received",
+      lines: [
+        {
+          ...line,
+          sale_mode: "weight",
+          price_basis_quantity: 1000,
+          name: "Cà chua",
+          quantity: 800,
+          cash_quantity: 800,
+          cash_subtotal_vnd: "24000",
+          ordered_quantity: 800,
+          ordered_cash_quantity: 800,
+          ordered_cash_subtotal_vnd: "24000",
+        },
+        {
+          ...line,
+          id: "55555555-5555-4555-8555-555555555555",
+          product_id: "66666666-6666-4666-8666-666666666666",
+          name: "Cải ngọt",
+          quantity: 0,
+          cash_quantity: 0,
+          cash_subtotal_vnd: "0",
+        },
+      ],
+      subtotal_vnd: "24000",
+      ordered_subtotal_vnd: "114000",
+      total_vnd: "39000",
+      ordered_total_vnd: "129000",
+    });
+    view(item);
+    const dialog = await open("Xác nhận đã giao");
+    expect(within(dialog).getByText(/Cà chua/)).toBeVisible();
+    expect(within(dialog).queryByText(/Cải ngọt/)).toBeNull();
   });
 
   it("delivers a shipping order and reloads intentionally on a 409 conflict", async () => {
@@ -608,5 +687,212 @@ it("enforces the record-payment note contract and submits its trimmed field only
     idempotency_key: expect.any(String),
     payment_method: "bank_transfer",
     note: text,
+  });
+});
+
+describe("Editing lines while preparing", () => {
+  const second = "55555555-5555-4555-8555-555555555555";
+
+  function editable(overrides: Partial<StoreOrder> = {}) {
+    const [line] = storeOrderFixture().lines;
+    return storeOrderFixture({
+      status: "preparing",
+      updated_at: "2026-10-31T09:00:00Z",
+      lines: [
+        line,
+        {
+          ...line,
+          id: second,
+          product_id: "66666666-6666-4666-8666-666666666666",
+          name: "Cải ngọt",
+        },
+      ],
+      allowed_actions: ["prepare", "cancel", "change_delivery_date", "edit_lines"],
+      ...overrides,
+    });
+  }
+
+  it("removes a line, previews the total and saves before preparing", async () => {
+    const item = editable();
+    view(item);
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Cải ngọt" }));
+    expect(screen.queryByText("Cải ngọt")).toBeNull();
+    expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
+    expect(screen.getByText("Lưu thay đổi trước khi chuẩn bị xong.")).toBeVisible();
+
+    const [kept, removed] = item.lines;
+    const saved = editable({
+      updated_at: "2026-10-31T09:05:00Z",
+      lines: [kept, { ...removed, quantity: 0, cash_quantity: 0, cash_subtotal_vnd: "0" }],
+      subtotal_vnd: "90000",
+      total_vnd: "105000",
+    });
+    vi.mocked(api).mockResolvedValueOnce({
+      data: saved,
+      meta: { quota_eligible_product_ids: [] },
+    });
+    expect(await screen.findByText(/Tổng tiền sau khi lưu: .* → 105\.000/)).toBeVisible();
+    expect(vi.mocked(api).mock.calls[1][0]).toBe(
+      `admin/store-orders/${item.id}/edit-lines/preview`,
+    );
+    const request = {
+      expected_updated_at: item.updated_at,
+      lines: [{ line_id: kept.id, quantity: 3 }],
+    };
+    expect(body(1)).toEqual(request);
+
+    vi.mocked(api).mockResolvedValueOnce(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(api).mock.calls[2][0]).toBe(`admin/store-orders/${item.id}/edit-lines`);
+    expect(body(2)).toEqual({ idempotency_key: expect.any(String), ...request });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled(),
+    );
+    expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeDisabled();
+    expect(screen.queryByText("Cải ngọt")).toBeNull();
+  });
+
+  it.each([
+    ["store_stock_changed", 409, "Kho không còn đủ cho số lượng này."],
+    [
+      "store_quantity_invalid",
+      400,
+      "Số lượng nằm ngoài mức mua tối thiểu hoặc tối đa của sản phẩm này.",
+    ],
+  ])("shows %s under the Product it concerns and keeps the edits", async (code, status, text) => {
+    const item = editable();
+    view(item);
+    const quantity = (
+      await screen.findAllByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" })
+    )[0];
+    vi.mocked(api).mockRejectedValueOnce(
+      Object.assign(new Error(code), {
+        status,
+        payload: {
+          errors: [
+            {
+              code,
+              context: { product_id: item.lines[1].product_id, available_quantity: 4 },
+            },
+          ],
+        },
+      }),
+    );
+    fireEvent.change(quantity, { target: { value: "9" } });
+    const item2 = screen.getAllByRole("listitem")[1];
+    expect(await within(item2).findByRole("alert")).toHaveTextContent(text);
+    expect(quantity).toHaveValue("9");
+    expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
+  });
+
+  it("shows a problem about a Product no row holds under the list", async () => {
+    const item = editable();
+    view(item);
+    const quantity = (
+      await screen.findAllByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" })
+    )[0];
+    vi.mocked(api).mockRejectedValueOnce(
+      Object.assign(new Error("store_stock_changed"), {
+        status: 409,
+        payload: {
+          errors: [
+            {
+              code: "store_stock_changed",
+              context: { product_id: "99999999-9999-4999-8999-999999999999" },
+            },
+          ],
+        },
+      }),
+    );
+    fireEvent.change(quantity, { target: { value: "9" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Kho không còn đủ cho số lượng này.",
+    );
+  });
+
+  it("keeps the last item: it cannot be removed", async () => {
+    const item = editable();
+    view(item);
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Cải ngọt" }));
+    const last = screen.getByRole("button", { name: "Xóa Rau muống" });
+    expect(last).toHaveAttribute("aria-disabled", "true");
+    expect(last).toHaveAccessibleDescription(
+      "Đơn phải còn ít nhất một món. Muốn bỏ hết thì hủy đơn.",
+    );
+    fireEvent.click(last);
+    expect(screen.getByText("Rau muống")).toBeVisible();
+  });
+
+  it("drops the edits when the order is withdrawn and read again", async () => {
+    const item = editable();
+    view(item);
+    vi.mocked(api).mockImplementation((path) =>
+      String(path).endsWith("/preview")
+        ? Promise.reject(Object.assign(new Error("store_order_not_found"), { status: 404 }))
+        : Promise.resolve(item),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Cải ngọt" }));
+    const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
+    fireEvent.click(within(alert).getByRole("button", { name: "Thử lại" }));
+    expect(await screen.findByRole("button", { name: "Xóa Cải ngọt" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeDisabled();
+  });
+
+  it("keeps a line another Admin added when a refresh lands on edits", async () => {
+    const item = editable();
+    view(item);
+    const quantity = await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" });
+    // The preview of the edit stays pending; only the refresh is answered.
+    vi.mocked(api).mockImplementation((path) =>
+      String(path).endsWith("/preview") ? new Promise(() => {}) : Promise.resolve(newer),
+    );
+    const newer = editable({
+      updated_at: "2026-10-31T09:10:00Z",
+      lines: [
+        ...item.lines,
+        {
+          ...item.lines[0],
+          id: "99999999-9999-4999-8999-999999999999",
+          product_id: "44444444-4444-4444-8444-444444444444",
+          name: "Mồng tơi",
+          ordered_quantity: 0,
+          ordered_cash_quantity: 0,
+          ordered_cash_subtotal_vnd: "0",
+        },
+      ],
+    });
+    fireEvent.change(quantity, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+    expect(await screen.findByText("Mồng tơi")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Số lượng thực tế · Rau muống" })).toHaveValue("5");
+    fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+    await waitFor(() =>
+      expect(vi.mocked(api).mock.calls.some(([path]) => String(path).endsWith("/edit-lines"))).toBe(
+        true,
+      ),
+    );
+    const save = vi
+      .mocked(api)
+      .mock.calls.findIndex(([path]) => String(path).endsWith("/edit-lines"));
+    expect(body(save)).toMatchObject({
+      expected_updated_at: newer.updated_at,
+      lines: [
+        { line_id: item.lines[0].id, quantity: 5 },
+        { line_id: item.lines[1].id, quantity: 3 },
+        { line_id: "99999999-9999-4999-8999-999999999999", quantity: 3 },
+      ],
+    });
+  });
+
+  it("keeps the customer's CSA round order to quantities and Farms", async () => {
+    const item = editable({ allowed_actions: ["prepare", "cancel"] });
+    view(item);
+    expect(
+      await screen.findByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Thêm sản phẩm" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Xóa Cải ngọt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lưu thay đổi" })).toBeNull();
   });
 });

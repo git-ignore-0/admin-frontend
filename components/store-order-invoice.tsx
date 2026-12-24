@@ -119,7 +119,9 @@ export function StoreOrderInvoice({
           </tr>
         </thead>
         <tbody>
-          {order.lines.map((line) => {
+          {order.lines.flatMap((line) => {
+            // A line removed while preparing was never delivered or charged.
+            if (line.quantity === 0) return [];
             const { name, secondaryName, unit, secondaryUnit } = invoiceLineLabels(line, locale);
             const { quota_quantity: used, quota_units: units, cash_quantity: charged } = line;
             return (
