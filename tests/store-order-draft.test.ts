@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   blankStoreOrderDraft,
+  blankStoreOrderGuest,
   changeStoreOrderBuyer,
   changeStoreOrderStatus,
   defaultStoreOrderPlacedAt,
+  giveStoreOrderAccount,
   storeOrderDeliveryMinimum,
+  storeOrderFeeAreaKey,
   storeOrderTakesCoupon,
   validateStoreOrderDraft,
   type StoreOrderDraft,
@@ -402,4 +405,52 @@ describe("buyer, prices and totals", () => {
 it("forgets the save-to-list tick when the buyer changes", () => {
   const draft = { ...blankStoreOrderDraft(), saveGuestContact: true };
   expect(changeStoreOrderBuyer(draft, { buyerType: "user" }).saveGuestContact).toBe(false);
+});
+
+describe("giving a guest an account", () => {
+  const guestArea = storeOrderFeeAreaKey("guest", null, guest.province_code, guest.ward_code);
+
+  it("keeps the order and its typed fee, and empties the guest fields", () => {
+    const typed = draft({
+      saveGuestContact: true,
+      guestPhoneEntry: "rejected",
+      customerNote: "Giao sau 17h",
+      adminNote: "Đã gọi",
+      shippingFeeAreaKey: guestArea,
+    });
+    expect(giveStoreOrderAccount(typed, userId)).toEqual({
+      ...typed,
+      buyerType: "user",
+      userId,
+      guest: blankStoreOrderGuest(),
+      guestPhoneEntry: "ready",
+      saveGuestContact: false,
+      shippingFeeAreaKey: storeOrderFeeAreaKey(
+        "user",
+        userId,
+        guest.province_code,
+        guest.ward_code,
+      ),
+    });
+  });
+
+  it("keeps the typed fee when an account was chosen before the guest", () => {
+    const previous = "55555555-5555-4555-8555-555555555555";
+    const area = [guest.province_code, guest.ward_code] as const;
+    const typed = draft({
+      userId: previous,
+      shippingFeeAreaKey: storeOrderFeeAreaKey("guest", previous, ...area),
+    });
+    expect(giveStoreOrderAccount(typed, userId).shippingFeeAreaKey).toBe(
+      storeOrderFeeAreaKey("user", userId, ...area),
+    );
+  });
+
+  it.each([undefined, storeOrderFeeAreaKey("guest", null, "01", "00004")])(
+    "does not carry a fee that was not typed for this area (%s)",
+    (shippingFeeAreaKey) => {
+      const next = giveStoreOrderAccount(draft({ shippingFeeAreaKey }), userId);
+      expect(next.shippingFeeAreaKey).toBeUndefined();
+    },
+  );
 });

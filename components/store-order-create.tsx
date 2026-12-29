@@ -68,9 +68,11 @@ import {
   blankStoreOrderDraft,
   changeStoreOrderBuyer,
   changeStoreOrderStatus,
+  giveStoreOrderAccount,
   MAX_ORDER_LINES,
   newStoreOrderProductLine,
   storeOrderDeliveryMinimum,
+  storeOrderFeeAreaKey,
   storeOrderPointsBuyer,
   storeOrderTakesCoupon,
   validateStoreOrderDraft,
@@ -155,9 +157,11 @@ function withSuggestedShippingFee(draft: OrderDraft, fee = ""): OrderDraft {
 export function StoreOrderCreate({
   initialDraft,
   prefillNotice,
+  publicOrigin = null,
 }: {
   initialDraft?: OrderDraft;
   prefillNotice?: ReactNode;
+  publicOrigin?: string | null;
 }) {
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
@@ -242,7 +246,12 @@ export function StoreOrderCreate({
   const shippingAddress = baseDraft.buyerType === "user" ? buyer.address : baseDraft.guest;
   const provinceCode = shippingAddress?.province_code ?? "";
   const wardCode = shippingAddress?.ward_code ?? "";
-  const shippingAreaKey = `${baseDraft.buyerType}:${baseDraft.userId ?? ""}:${provinceCode}:${wardCode}`;
+  const shippingAreaKey = storeOrderFeeAreaKey(
+    baseDraft.buyerType,
+    baseDraft.userId,
+    provinceCode,
+    wardCode,
+  );
   const hasManualFee = baseDraft.shippingFeeAreaKey === shippingAreaKey;
   const feeQuery = useQuery({
     queryKey: ["store-order-create", "shipping-fee", provinceCode, wardCode],
@@ -260,12 +269,14 @@ export function StoreOrderCreate({
     setReview((current) =>
       current && current.shippingAreaKey !== shippingAreaKey ? null : current,
     );
+    // A chosen account's area is unknown until the account is read.
+    if (buyer.unread) return;
     setDraft((current) =>
       current.shippingFeeAreaKey === undefined || current.shippingFeeAreaKey === shippingAreaKey
         ? current
         : withSuggestedShippingFee(current),
     );
-  }, [shippingAreaKey, editableDraft.shippingFeeAreaKey]);
+  }, [buyer.unread, shippingAreaKey, editableDraft.shippingFeeAreaKey]);
   const currentDraft = useRef({ draft, locale, shippingAreaKey });
   useLayoutEffect(() => {
     currentDraft.current = { draft, locale, shippingAreaKey };
@@ -874,6 +885,10 @@ export function StoreOrderCreate({
                     }
                     saveGuest={draft.saveGuestContact}
                     onSaveGuestChange={setSaveGuestContact}
+                    publicOrigin={publicOrigin}
+                    onAccount={(userId) =>
+                      update((previous) => giveStoreOrderAccount(previous, userId))
+                    }
                     lookup={buyer}
                     disabled={locked}
                     errors={fieldErrors.buyer}

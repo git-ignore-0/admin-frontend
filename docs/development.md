@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 
 Follow [Git checks](#git-checks) to enable the hook before your first commit.
 
-Fill in `.env.local` using the [example configuration](../.env.example). Set `AUTH_ORIGIN=http://127.0.0.1:8000` and `ADMIN_ORIGIN=http://localhost:3001`. Set `ADMIN_OAUTH_CLIENT_ID`, `ADMIN_OAUTH_CLIENT_SECRET`, and `ADMIN_SESSION_SECRET`, using at least 32 random characters for the session secret. Use HTTPS origins when deploying. Set `PUBLIC_FE_ORIGIN` to the storefront origin if you use order sharing.
+Fill in `.env.local` using the [example configuration](../.env.example). Set `AUTH_ORIGIN=http://127.0.0.1:8000` and `ADMIN_ORIGIN=http://localhost:3001`. Set `ADMIN_OAUTH_CLIENT_ID`, `ADMIN_OAUTH_CLIENT_SECRET`, and `ADMIN_SESSION_SECRET`, using at least 32 random characters for the session secret. Use HTTPS origins when deploying. Set `PUBLIC_FE_ORIGIN` to the storefront origin for order sharing links and the sign-in link in the message for a new customer; without it that message has no link.
 
 Create a confidential OAuth client in [Django Core](https://github.com/git-ignore-0/backend/blob/dev/docs/development.md) with the Authorization Code flow, PKCE S256, and callback `http://localhost:3001/api/auth/callback`. CMS Admin requests the `profile email content:manage` scopes. The test account must be active and belong to `website_admin`.
 

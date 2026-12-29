@@ -27,7 +27,13 @@ function duplicatedLines(order: StoreOrder) {
   return order.lines.filter((line) => line.quantity > 0);
 }
 
-export function StoreOrderDuplicate({ sourceOrderId }: { sourceOrderId: string }) {
+export function StoreOrderDuplicate({
+  sourceOrderId,
+  publicOrigin = null,
+}: {
+  sourceOrderId: string;
+  publicOrigin?: string | null;
+}) {
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
@@ -93,6 +99,7 @@ export function StoreOrderDuplicate({ sourceOrderId }: { sourceOrderId: string }
   return (
     <StoreOrderCreate
       initialDraft={draft}
+      publicOrigin={publicOrigin}
       prefillNotice={
         skipped.length > 0 && (
           <Alert color="neutral" title={copy.duplicateSkipped} role="note">

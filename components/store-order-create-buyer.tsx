@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Button,
   Checkbox,
   Divider,
   Group,
@@ -11,23 +12,30 @@ import {
   Title,
   VisuallyHidden,
 } from "@mantine/core";
-import { useId } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import type { useAddressFields } from "@/components/address-fields";
 import { UserPicker } from "@/components/admin-user-picker";
+import { GuestAccountDialog } from "@/components/guest-account-dialog";
 import { GuestContactPicker } from "@/components/guest-contact-picker";
 import { GuestDetailFields } from "@/components/guest-detail-fields";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import type { StoreOrderGuest, StoreOrderInitialStatus } from "@/lib/admin-store-order-api";
-import type { BuyerFieldErrors } from "@/lib/store-order-field-errors";
+import { guestMistakeText, type BuyerFieldErrors } from "@/lib/store-order-field-errors";
 import { useAdminUserDetail } from "@/lib/admin-users-query";
 import { requestErrorMessage } from "@/lib/client-error";
 import { guestContactsCopy } from "@/lib/guest-contacts-copy";
-import { useGuestPhoneSaved } from "@/lib/guest-contacts-query";
+import { useSavedGuest } from "@/lib/guest-contacts-query";
 import { formatVietnamPhone, normalizeVietnamPhone, type EditablePhone } from "@/lib/phone-number";
-import { editableStoreOrderGuest, type OrderBuyerType } from "@/lib/store-order-draft";
+import { storeOrderCreateCopy } from "@/lib/store-order-create-copy";
+import {
+  editableStoreOrderGuest,
+  storeOrderGuestPayload,
+  type GuestIssues,
+  type OrderBuyerType,
+} from "@/lib/store-order-draft";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { UserShippingAddress } from "@/lib/types";
 import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
@@ -74,6 +82,8 @@ export function useStoreOrderBuyer(userId: string | null) {
     address,
     userName: user?.name,
     eligible: Boolean(user && !issue && !query.error && !query.accessDenied),
+    /** Nothing is known of the chosen account yet, also after a failed or offline read. */
+    unread: Boolean(userId && !user),
     loading: Boolean(userId && !user && query.isFetching),
     refreshing: query.isFetching,
     issue,
@@ -97,6 +107,8 @@ export function StoreOrderBuyerFields({
   onGuestPhoneChange,
   saveGuest,
   onSaveGuestChange,
+  publicOrigin,
+  onAccount,
   lookup,
   disabled = false,
   errors = {},
@@ -113,12 +125,19 @@ export function StoreOrderBuyerFields({
   onGuestPhoneChange: (phone: EditablePhone) => void;
   saveGuest: boolean;
   onSaveGuestChange: (save: boolean) => void;
+  /** The website a new customer signs in to; `null` leaves it out of their message. */
+  publicOrigin: string | null;
+  /** The saved guest now buys with this account. */
+  onAccount: (userId: string) => void;
   lookup: ReturnType<typeof useStoreOrderBuyer>;
   disabled?: boolean;
   errors?: BuyerFieldErrors;
 }) {
   const { locale, t } = useAdminI18n();
   const copy = buyerCopy[locale];
+  const userRadio = useRef<HTMLInputElement>(null);
+  // Held here because the guest fields go away as soon as the account is chosen.
+  const [account, setAccount] = useState<{ contactId: string; guest: StoreOrderGuest }>();
   const detailError = lookup.accessDenied
     ? t.common.forbidden
     : lookup.error
@@ -147,7 +166,7 @@ export function StoreOrderBuyerFields({
         }}
       >
         <Group gap="md" mt="xs">
-          <Radio value="user" label={copy.user} disabled={disabled} />
+          <Radio ref={userRadio} value="user" label={copy.user} disabled={disabled} />
           <Radio value="guest" label={copy.guest} disabled={disabled} />
         </Group>
       </Radio.Group>
@@ -160,6 +179,7 @@ export function StoreOrderBuyerFields({
           onPhoneChange={onGuestPhoneChange}
           save={saveGuest}
           onSaveChange={onSaveGuestChange}
+          onCreateAccount={(contactId, guest) => setAccount({ contactId, guest })}
           disabled={disabled}
           errors={errors}
         />
@@ -189,6 +209,15 @@ export function StoreOrderBuyerFields({
           )}
           {userId && lookup.address && <BuyerAddress address={lookup.address} />}
         </>
+      )}
+      {account && (
+        <GuestAccountDialog
+          {...account}
+          publicOrigin={publicOrigin}
+          fallbackFocusRef={userRadio}
+          onAccount={onAccount}
+          onClose={() => setAccount(undefined)}
+        />
       )}
     </Stack>
   );
@@ -234,6 +263,7 @@ function GuestFields({
   onPhoneChange,
   save,
   onSaveChange,
+  onCreateAccount,
   disabled,
   errors,
 }: {
@@ -244,12 +274,36 @@ function GuestFields({
   onPhoneChange: (phone: EditablePhone) => void;
   save: boolean;
   onSaveChange: (save: boolean) => void;
+  onCreateAccount: (contactId: string, guest: StoreOrderGuest) => void;
   disabled: boolean;
   errors: BuyerFieldErrors;
 }) {
-  const { locale } = useAdminI18n();
+  const { locale, t } = useAdminI18n();
   const copy = guestContactsCopy(locale);
-  const saved = useGuestPhoneSaved(phone);
+  const createCopy = storeOrderCreateCopy(locale);
+  const saved = useSavedGuest(phone);
+  /** What an account still needs, told after the Admin asks for one. */
+  const [missing, setMissing] = useState<BuyerFieldErrors>({});
+
+  function createAccount(contactId: string) {
+    const mistakes: GuestIssues = {};
+    const details = storeOrderGuestPayload(guest, mistakes, phone.entry);
+    setMissing(
+      Object.fromEntries(
+        Object.entries(mistakes).map(([field, mistake]) => [
+          field,
+          guestMistakeText(mistake, createCopy),
+        ]),
+      ),
+    );
+    // The address fields already say when the area is not supported.
+    const unsupported = addressState.query.data && !addressState.ward;
+    if (details && !unsupported) onCreateAccount(contactId, details);
+  }
+  function changeDetails(change: GuestDetailsChange) {
+    setMissing({});
+    onChange(change);
+  }
 
   return (
     <Stack gap="sm">
@@ -257,7 +311,7 @@ function GuestFields({
         disabled={disabled}
         onPick={(contact) => {
           const { phone_number, ...details } = editableStoreOrderGuest(contact);
-          onChange(details);
+          changeDetails(details);
           onPhoneChange({ value: phone_number, entry: "ready" });
           onSaveChange(false);
         }}
@@ -265,17 +319,18 @@ function GuestFields({
       <GuestDetailFields
         guest={guest}
         addressState={addressState}
-        onChange={onChange}
+        onChange={changeDetails}
         phone={phone}
         onPhoneChange={(next) => {
+          setMissing({});
           // The tick was given for the previous number.
           if (next.value !== phone.value) onSaveChange(false);
           onPhoneChange(next);
         }}
         disabled={disabled}
-        errors={errors}
+        errors={{ ...errors, ...missing }}
       />
-      {saved === false && (
+      {saved === null && (
         <Checkbox
           label={copy.saveFromOrder}
           checked={save}
@@ -284,9 +339,20 @@ function GuestFields({
         />
       )}
       {saved && (
-        <Text c="dimmed" size="sm" role="status">
-          {copy.phoneExists}
-        </Text>
+        <Group gap="xs">
+          <Text c="dimmed" size="sm" role="status">
+            {copy.phoneExists}
+          </Text>
+          <Button
+            type="button"
+            variant="default"
+            size="compact-sm"
+            disabled={disabled}
+            onClick={() => createAccount(saved.id)}
+          >
+            {t.users.accountActions.create}
+          </Button>
+        </Group>
       )}
     </Stack>
   );

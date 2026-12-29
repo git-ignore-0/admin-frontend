@@ -161,6 +161,33 @@ export function changeStoreOrderBuyer<P extends DraftProduct>(
   };
 }
 
+/** The buyer and delivery area a shipping fee was typed for. */
+export function storeOrderFeeAreaKey(
+  buyerType: OrderBuyerType,
+  userId: string | null,
+  provinceCode: string,
+  wardCode: string,
+) {
+  return `${buyerType}:${userId ?? ""}:${provinceCode}:${wardCode}`;
+}
+
+/** The guest now has an account: the same person buys, so the order keeps their note and fee. */
+export function giveStoreOrderAccount<P extends DraftProduct>(
+  draft: StoreOrderDraft<P>,
+  userId: string,
+): StoreOrderDraft<P> {
+  const { province_code: province, ward_code: ward } = draft.guest;
+  const typedFee =
+    draft.shippingFeeAreaKey === storeOrderFeeAreaKey("guest", draft.userId, province, ward);
+  return {
+    ...changeStoreOrderBuyer(draft, { buyerType: "user", userId }),
+    customerNote: draft.customerNote,
+    guest: blankStoreOrderGuest(),
+    guestPhoneEntry: "ready",
+    shippingFeeAreaKey: typedFee ? storeOrderFeeAreaKey("user", userId, province, ward) : undefined,
+  };
+}
+
 /** Points belong to one buyer's waiting order, so a change of either unticks every line. */
 export function withoutStoreOrderPoints<L extends { useQuota?: boolean }>(lines: L[]) {
   return lines.map((line) => ({ ...line, useQuota: undefined }));
@@ -199,7 +226,7 @@ function validStoreOrderDeliveryDate(
   return day && day >= storeOrderDeliveryMinimum(draft, now) ? day : null;
 }
 
-type GuestIssues = Partial<Record<keyof StoreOrderGuest, "required" | "invalid">>;
+export type GuestIssues = Partial<Record<keyof StoreOrderGuest, "required" | "invalid">>;
 type LineIssues = { quantity?: boolean; unitPrice?: boolean; farm?: boolean; product?: boolean };
 type DraftIssues = {
   placedAt?: boolean;

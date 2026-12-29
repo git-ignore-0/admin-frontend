@@ -64,6 +64,7 @@ admin/csa-purchase-requests/{request}/payments/{sequence}/confirm	POST	no
 admin/csa-purchase-requests/{request}/payments/{sequence}/reject	POST	no
 admin/store-guest-contacts	GET,POST	no
 admin/store-guest-contacts/{contact}	PATCH,DELETE	no
+admin/store-guest-contacts/{contact}/account	POST	no
 admin/store-orders	GET,POST	no
 admin/store-orders/quote	POST	no
 admin/store-orders/farm-options	POST	no
