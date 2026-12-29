@@ -204,11 +204,9 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
   }
   if (resource === "store-guest-contacts") {
     if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);
-    return (
-      path.length === 3 &&
-      UUID_PATH_SEGMENT.test(id) &&
-      ["PATCH", "DELETE"].includes(normalizedMethod)
-    );
+    if (!UUID_PATH_SEGMENT.test(id)) return false;
+    if (action === "account") return path.length === 4 && normalizedMethod === "POST";
+    return path.length === 3 && ["PATCH", "DELETE"].includes(normalizedMethod);
   }
   if (resource === "store-orders") {
     if (id === undefined) return path.length === 2 && CRUD_COLLECTION.has(normalizedMethod);

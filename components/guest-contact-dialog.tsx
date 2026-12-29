@@ -16,10 +16,9 @@ import {
   blankStoreOrderGuest,
   editableStoreOrderGuest,
   storeOrderGuestPayload,
+  type GuestIssues,
 } from "@/lib/store-order-draft";
 import { guestMistakeText } from "@/lib/store-order-field-errors";
-
-type Issues = Parameters<typeof storeOrderGuestPayload>[1];
 
 /** Add or edit one saved guest; a new one has no `contact`. */
 export function GuestContactDialog({
@@ -42,12 +41,12 @@ export function GuestContactDialog({
     contact ? editableStoreOrderGuest(contact) : blankStoreOrderGuest(),
   );
   const [phoneEntry, setPhoneEntry] = useState<EditablePhone["entry"]>("ready");
-  const [issues, setIssues] = useState<Issues>({});
+  const [issues, setIssues] = useState<GuestIssues>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const addressState = useAddressFields(guest);
   const code = error instanceof Error ? error.message : "";
-  const issueText = (field: keyof Issues) =>
+  const issueText = (field: keyof GuestIssues) =>
     issues[field] && guestMistakeText(issues[field], createCopy);
   const failure =
     !error || code === "store_guest_contact_exists"
@@ -65,7 +64,7 @@ export function GuestContactDialog({
   }
 
   async function save() {
-    const found: Issues = {};
+    const found: GuestIssues = {};
     const values = storeOrderGuestPayload(guest, found, phoneEntry);
     setIssues(found);
     if (!values || !addressState.valid) return;

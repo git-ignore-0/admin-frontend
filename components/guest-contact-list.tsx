@@ -15,6 +15,7 @@ import { IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import { AddressLine } from "@/components/address-line";
 import { useAdminI18n } from "@/components/admin-i18n-provider";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { DataListPaper } from "@/components/data-list-paper";
@@ -34,7 +35,6 @@ import {
 import { guestContactsCopy } from "@/lib/guest-contacts-copy";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
-import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names";
 import { usePaginatedList } from "@/lib/use-paginated-list";
 
 const path = "/guest-customers";
@@ -221,11 +221,6 @@ function ContactRow({
 }) {
   const { locale } = useAdminI18n();
   const copy = guestContactsCopy(locale);
-  const { provinceName, wardName } = useAdministrativeUnitNames(
-    contact.province_code,
-    contact.ward_code,
-    locale,
-  );
   const actions = [
     { label: copy.edit, Icon: IconPencil, color: "gray", onClick: onEdit },
     { label: copy.delete, Icon: IconTrash, color: "red", onClick: onDelete },
@@ -235,9 +230,7 @@ function ContactRow({
       <Table.Td>{contact.recipient_name}</Table.Td>
       <Table.Td>{formatVietnamPhone(contact.phone_number)}</Table.Td>
       <Table.Td>
-        {[contact.address, wardName ?? contact.ward_code, provinceName ?? contact.province_code]
-          .filter(Boolean)
-          .join(", ")}
+        <AddressLine address={contact} />
       </Table.Td>
       <Table.Td>
         <Group gap="xs" wrap="nowrap">

@@ -9,13 +9,17 @@ import {
   within,
 } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
 import { useAddressFields } from "@/components/address-fields";
 import { StoreOrderBuyerFields, useStoreOrderBuyer } from "@/components/store-order-create-buyer";
-import { blankStoreOrderDraft } from "@/lib/store-order-draft";
+import {
+  blankStoreOrderDraft,
+  changeStoreOrderBuyer,
+  giveStoreOrderAccount,
+} from "@/lib/store-order-draft";
 import { selectOption } from "./select-option";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -87,10 +91,8 @@ function BuyerHarness({
   status?: "preparing" | "delivered";
   errors?: { user?: string };
 }) {
-  const [buyerType, onBuyerTypeChange] = useState(type);
-  const [userId, onUserChange] = useState<string | null>(null);
-  const [{ guest, guestPhoneEntry, saveGuestContact }, setDraft] = useState(() =>
-    blankStoreOrderDraft(),
+  const [{ buyerType, userId, guest, guestPhoneEntry, saveGuestContact }, setDraft] = useState(
+    () => ({ ...blankStoreOrderDraft(), buyerType: type }),
   );
   const lookup = useStoreOrderBuyer(userId);
   const guestAddress = useAddressFields(guest, buyerType === "guest");
@@ -98,9 +100,13 @@ function BuyerHarness({
     <StoreOrderBuyerFields
       status={status}
       buyerType={buyerType}
-      onBuyerTypeChange={onBuyerTypeChange}
+      onBuyerTypeChange={(buyerType) =>
+        setDraft((draft) => changeStoreOrderBuyer(draft, { buyerType }))
+      }
       userId={userId}
-      onUserChange={onUserChange}
+      onUserChange={(userId) => setDraft((draft) => changeStoreOrderBuyer(draft, { userId }))}
+      publicOrigin={null}
+      onAccount={(userId) => setDraft((draft) => giveStoreOrderAccount(draft, userId))}
       guest={guest}
       guestAddress={guestAddress}
       onGuestChange={(change) =>
@@ -542,4 +548,158 @@ it("offers to save only a complete phone number that the list does not hold", as
   // The tick belonged to the previous number.
   fireEvent.change(input, { target: { value: "0987654321" } });
   expect(await screen.findByRole("checkbox", { name: "Save to the list" })).not.toBeChecked();
+});
+
+describe("creating an account for a saved guest", () => {
+  const contact = {
+    id: primary,
+    recipient_name: "Lan Tran",
+    phone_number: phone,
+    province_code: "01",
+    ward_code: "00004",
+    address: "5 Le Loi",
+    updated_at: timestamp,
+  };
+  const createButton = () => screen.queryByRole("button", { name: "Create account" });
+  const typePhone = (value: string) =>
+    fireEvent.change(screen.getByRole("textbox", { name: "Phone number" }), { target: { value } });
+
+  const ward = { ward_code: "00004", ward_name: "Ba Dinh", shipping_fee_vnd: "12000" };
+  const areas = [{ province_code: "01", province_name: "Ha Noi", wards: [ward] }];
+
+  function stub({ listFails = false, areas: supported = areas } = {}) {
+    const requests: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path.endsWith("/account")) {
+          requests.push(JSON.parse(String(init?.body)));
+          return Response.json({ data: { id: secondary, status: "active" } }, { status: 201 });
+        }
+        if (path.includes("store-guest-contacts")) {
+          if (listFails) return Response.json({}, { status: 500 });
+          const data = /search=(0912345678|Lan)/.test(path) ? [contact] : [];
+          return Response.json({ data, meta: { page: 1, page_size: 20, total: data.length } });
+        }
+        if (path.includes(`admin/users/${secondary}`))
+          return Response.json({ data: detail(secondary, "Lan Tran") });
+        return Response.json({ data: path.includes("shipping-areas") ? supported : [] });
+      }),
+    );
+    return requests;
+  }
+
+  async function pickGuest() {
+    const search = screen.getByRole("combobox", { name: "Search the saved list" });
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: "Lan" } });
+    fireEvent.click(await screen.findByRole("option", { name: /Lan Tran/ }));
+    return screen.findByRole("button", { name: "Create account" });
+  }
+
+  it("is offered only while the typed number belongs to a saved guest", async () => {
+    stub();
+    render(<BuyerHarness type="guest" />, { wrapper });
+    expect(createButton()).not.toBeInTheDocument();
+    typePhone("0912345678");
+    expect(await screen.findByRole("button", { name: "Create account" })).toBeVisible();
+    typePhone("0987654321");
+    expect(await screen.findByRole("checkbox", { name: "Save to the list" })).toBeVisible();
+    expect(createButton()).not.toBeInTheDocument();
+  });
+
+  it("is not offered when the list cannot be read", async () => {
+    stub({ listFails: true });
+    render(<BuyerHarness type="guest" />, { wrapper });
+    typePhone("0912345678");
+    expect(await screen.findByRole("checkbox", { name: "Save to the list" })).toBeVisible();
+    expect(createButton()).not.toBeInTheDocument();
+  });
+
+  it("points at the missing detail instead of opening", async () => {
+    stub();
+    render(<BuyerHarness type="guest" />, { wrapper });
+    const button = await pickGuest();
+    const name = screen.getByRole("textbox", { name: "Recipient name" });
+    fireEvent.change(name, { target: { value: " " } });
+    fireEvent.click(button);
+    expect(name).toBeInvalid();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.change(name, { target: { value: "Lan" } });
+    expect(name).toBeValid();
+  });
+
+  it("does not open for an address the form already marks as unsupported", async () => {
+    stub({ areas: [{ ...areas[0], wards: [{ ...ward, ward_code: "00008" }] }] });
+    render(<BuyerHarness type="guest" />, { wrapper });
+    const button = await pickGuest();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Ward/Commune" })).toBeInvalid(),
+    );
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("forgets the missing detail once another number is typed", async () => {
+    stub();
+    render(<BuyerHarness type="guest" />, { wrapper });
+    const button = await pickGuest();
+    const name = screen.getByRole("textbox", { name: "Recipient name" });
+    fireEvent.change(name, { target: { value: " " } });
+    fireEvent.click(button);
+    expect(name).toBeInvalid();
+    typePhone("0987654321");
+    expect(name).toBeValid();
+  });
+
+  it("uses the form's details, selects the account and returns focus to the buyer", async () => {
+    const requests = stub();
+    render(<BuyerHarness type="guest" />, { wrapper });
+    const button = await pickGuest();
+    fireEvent.change(screen.getByRole("textbox", { name: "Detailed address" }), {
+      target: { value: "9 Tran Phu" },
+    });
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Create account" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
+
+    const done = await screen.findByRole("dialog", { name: "Account created" });
+    expect(requests).toEqual([
+      expect.objectContaining({
+        recipient_name: "Lan Tran",
+        phone_number: phone,
+        address: "9 Tran Phu",
+      }),
+    ]);
+    const userRadio = screen.getByRole("radio", { name: "System user", hidden: true });
+    expect(userRadio).toBeChecked();
+    fireEvent.click(within(done).getByRole("button", { name: "Continue order" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(userRadio).toHaveFocus());
+    expect(await screen.findByText("Lan Tran Street")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Guest" }));
+    expect(screen.getByRole("textbox", { name: "Recipient name" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Phone number" })).toHaveValue("");
+  });
+});
+
+it("counts a chosen account as unread until a read succeeds, even after a failed one", async () => {
+  let fails = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      fails
+        ? Response.json({}, { status: 500 })
+        : Response.json({ data: detail(secondary, "Lan Tran") }),
+    ),
+  );
+  const { result } = renderHook(() => useStoreOrderBuyer(secondary), { wrapper });
+  expect(result.current).toMatchObject({ loading: true, unread: true });
+  await waitFor(() => expect(result.current.error).not.toBeNull());
+  expect(result.current).toMatchObject({ loading: false, unread: true, address: null });
+  fails = false;
+  await act(async () => void (await result.current.refetch()));
+  await waitFor(() => expect(result.current.unread).toBe(false));
+  expect(result.current.address?.ward_code).toBe("00004");
 });

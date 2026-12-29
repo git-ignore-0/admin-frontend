@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminI18nProvider, useAdminI18n } from "@/components/admin-i18n-provider";
 import { AdminQueryProvider } from "@/components/admin-query-provider";
@@ -32,7 +32,11 @@ vi.mock("@/components/store-order-create-buyer", async (importOriginal) => {
   return {
     useStoreOrderBuyer: (selectedUserId: string | null) => ({
       eligible: selectedUserId === userId,
-      address: selectedUserId === userId ? { ...savedUserAddress, is_supported: true } : null,
+      address:
+        selectedUserId === userId && !savedUserUnread
+          ? { ...savedUserAddress, is_supported: true }
+          : null,
+      unread: Boolean(selectedUserId) && savedUserUnread,
       refetch: refetchSavedAddress,
     }),
     StoreOrderBuyerFields: (props: Parameters<typeof StoreOrderBuyerFields>[0]) =>
@@ -40,6 +44,7 @@ vi.mock("@/components/store-order-create-buyer", async (importOriginal) => {
         <StoreOrderBuyerFields {...props} />
       ) : (
         <>
+          <p>Message link: {props.publicOrigin}</p>
           <button type="button" onClick={() => props.onUserChange(userId)}>
             Choose Taylor
           </button>
@@ -80,6 +85,13 @@ const address = {
   address: "12 Nguyen Hue",
 };
 let savedUserAddress = address;
+let savedUserUnread = false;
+const accountCreated = () =>
+  Response.json({ data: { id: userId, status: "active" } }, { status: 201 });
+/** Core's answer to a request for a saved guest's account. */
+let accountAnswer = accountCreated;
+/** Saved guests the list answers with. */
+let savedGuests: (typeof address & { id: string; updated_at: string })[] = [];
 const refetchSavedAddress = vi.fn();
 const product: StoreProduct = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -154,6 +166,9 @@ function quotaFields(line: { quantity: number; use_quota?: boolean }) {
   return { quota_eligible: pointUnits !== null, quota_quantity: units, quota_units: units * 2 };
 }
 afterEach(() => {
+  savedUserUnread = false;
+  accountAnswer = accountCreated;
+  savedGuests = [];
   pointUnits = null;
 });
 function farmOptions(init: RequestInit | undefined) {
@@ -180,7 +195,12 @@ function stubOrderFetch(
     if (path.startsWith(shippingAreasPath)) return getAreas();
     if (path.includes("admin/store-guest-contacts"))
       return Promise.resolve(
-        Response.json({ data: [], meta: { page: 1, page_size: 20, total: 0 } }),
+        path.endsWith("/account")
+          ? accountAnswer()
+          : Response.json({
+              data: savedGuests,
+              meta: { page: 1, page_size: 20, total: savedGuests.length },
+            }),
       );
     if (path === shippingQuotePath) {
       const { ward_code } = readBody(init) as typeof address;
@@ -329,7 +349,11 @@ function tree(
             <AcknowledgeDetail id={loadedOrderId} />
             {show &&
               (sourceOrderId ? (
-                <StoreOrderDuplicate key={sourceOrderId} sourceOrderId={sourceOrderId} />
+                <StoreOrderDuplicate
+                  key={sourceOrderId}
+                  sourceOrderId={sourceOrderId}
+                  publicOrigin="https://nfv.example"
+                />
               ) : (
                 <StoreOrderCreate />
               ))}
@@ -2494,4 +2518,117 @@ it("keeps the review being loaded when the save box is ticked", async () => {
   fireEvent.click(save);
   await act(async () => quote.resolve(makeQuote(input!)));
   expect(await screen.findByRole("dialog", { name: "Review order details" })).toBeVisible();
+});
+
+describe("giving the guest an account", () => {
+  const feeField = () => screen.getByRole("textbox", { name: /Delivery fee/i });
+
+  beforeEach(() => {
+    savedGuests = [
+      {
+        ...address,
+        id: "24803641-2dce-4cac-8fc4-91e55f03e95f",
+        updated_at: "2026-12-19T00:00:00Z",
+      },
+    ];
+  });
+
+  async function createAccount() {
+    fireEvent.click(await screen.findByRole("button", { name: "Create account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create account" });
+    const password = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Password" });
+    const { value } = password;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
+    await screen.findByRole("button", { name: "Choose Taylor" });
+    return value;
+  }
+
+  it("keeps the lines, the order note and the typed fee, and never stores the password", async () => {
+    const orderFetch = vi.fn(async (path: string, init: RequestInit) => {
+      const input = readBody(init) as StoreOrderCreateInput;
+      // An unknown result keeps the draft in localStorage for recovery.
+      return path === quotePath ? makeQuote(input) : Promise.reject(new TypeError("offline"));
+    });
+    stubOrderFetch(orderFetch);
+    render(tree());
+    await setupDraft("preparing", "guest");
+    fireEvent.change(screen.getByRole("textbox", { name: /Order note/i }), {
+      target: { value: "Deliver after 5pm" },
+    });
+    const password = await createAccount();
+    expect(feeField()).toHaveValue("7.000");
+    // Stock is read again for the new buyer before the order can be reviewed.
+    expect(screen.getByRole("combobox", { name: /Farm · / })).toHaveValue("Farm A · 10 left");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create order" })).toBeEnabled());
+    submitDraft();
+    await approveQuote();
+    await waitFor(() => expect(orderFetch.mock.calls.at(-1)?.[0]).toBe(collection));
+    const body = readBody(orderFetch.mock.calls.at(-1)?.[1]) as StoreOrderCreateInput;
+    expect(body).toMatchObject({
+      buyer_user_id: userId,
+      customer_note: "Deliver after 5pm",
+      shipping_fee_vnd: "7000",
+      lines: [{ product_id: product.id, quantity: 2, unit_price_vnd: "34000", farm_id: farmId }],
+    });
+    expect(body).not.toHaveProperty("guest");
+    await waitFor(() => expect(window.localStorage.getItem(recoverySlot)).not.toBeNull());
+    expect(password).toMatch(/^NFV\d{6}$/);
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(password);
+  });
+
+  it("does not submit the order along with the password", async () => {
+    const orderFetch = vi.fn(async (_path: string, init: RequestInit) =>
+      makeQuote(readBody(init) as StoreOrderQuoteInput),
+    );
+    stubOrderFetch(orderFetch);
+    accountAnswer = () => businessError("store_guest_contact_changed", 409);
+    render(tree());
+    await setupDraft("preparing", "guest");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create order" })).toBeEnabled());
+    fireEvent.click(await screen.findByRole("button", { name: "Create account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create account" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create account" }));
+    expect(
+      await within(dialog).findByText("This guest's phone number was just changed in the list."),
+    ).toBeVisible();
+    // Long enough for a submitted order to check its area and ask for a quote.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(orderFetch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Review order details" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { area: "the same ward", saved: {}, fee: "7.000" },
+    { area: "another ward", saved: { province_code: "01", ward_code: "00004" }, fee: "15.000" },
+  ])("waits for the account's address, then shows the fee for $area", async ({ saved, fee }) => {
+    stubOrderFetch(async (_path, init) => makeQuote(readBody(init) as StoreOrderQuoteInput));
+    const view = render(tree());
+    await setupDraft("preparing", "guest");
+    savedUserUnread = true;
+    await createAccount();
+    savedUserAddress = { ...address, ...saved };
+    savedUserUnread = false;
+    view.rerender(tree());
+    await waitFor(() => expect(feeField()).toHaveValue(fee));
+  });
+
+  it("is offered on a copied guest order, with the website's link for the message", async () => {
+    const order = adminDeliveredStoreOrderFixture({
+      id: orderId,
+      buyer_user_id: null,
+      shipping_address: address,
+      lines: [{ ...storeOrderFixture().lines[0], product_id: product.id }],
+    });
+    stubOrderFetch(async (path) =>
+      path === duplicateReadPath
+        ? Response.json({ data: order })
+        : Response.json({
+            data: [catalogProduct(product, 2)],
+            meta: { page: 1, page_size: 50, total: 1 },
+          }),
+    );
+    render(tree(true, "one", undefined, undefined, orderId));
+    await createAccount();
+    expect(screen.getByText("Message link: https://nfv.example")).toBeInTheDocument();
+  });
 });

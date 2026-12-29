@@ -25,6 +25,9 @@ export function affectsDashboard([scope, resource, id, action, step]: string[]) 
       );
     case "users":
       return !id || !action || action === "suspend" || action === "reactivate";
+    case "store-guest-contacts":
+      // The list itself is not on the Dashboard; an account made from it is a new user.
+      return action === "account";
     case "farms":
       return !action || action === "products" || action === "stock-batches";
     default:
