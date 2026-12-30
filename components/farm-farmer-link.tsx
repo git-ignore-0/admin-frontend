@@ -53,6 +53,8 @@ const labels = {
     rotated: "Đã cập nhật link hiện tại.",
     unknown: "Chưa xác minh lần cập nhật link. Kiểm tra lại link hiện tại trước khi thao tác tiếp.",
     unchanged: "Lần kiểm tra gần nhất vẫn thấy link trước đó. Chưa xác minh được lần đổi link.",
+    unreadable:
+      "Không đọc được link đã lưu. Link nông dân đang giữ vẫn dùng được. Nếu cần lấy lại URL, hãy đổi link rồi gửi link mới cho nông dân.",
     read: "Kiểm tra link hiện tại",
   },
   en: {
@@ -69,6 +71,8 @@ const labels = {
     unknown:
       "The link update could not be confirmed. Check the current link before taking another action.",
     unchanged: "The last check still returned the previous link. Rotation remains unconfirmed.",
+    unreadable:
+      "The saved link could not be read. The link the farmer already has still works. To get a URL again, rotate the link and share the new one.",
     read: "Check current link",
   },
 };
@@ -76,9 +80,15 @@ const labels = {
 type LinkState = {
   revision?: number;
   url?: string | null;
+  /** A link exists, but Core can no longer decrypt it for display. */
+  unreadable?: boolean;
   error?: unknown;
   check?: "unchanged" | "create";
 };
+
+function isUnreadableLink(cause: unknown) {
+  return cause instanceof Error && cause.message === "farm_farmer_link_unreadable";
+}
 
 export function FarmFarmerLink({
   farmId,
@@ -97,7 +107,7 @@ export function FarmFarmerLink({
   const client = useQueryClient();
   const scope = useAdminRecordScope(farmId);
   const sessionCurrent = useIsAdminQueryScopeCurrent();
-  const { intent, controls } = useAdminMutationIntent<{ previousUrl: string }>(
+  const { intent, controls } = useAdminMutationIntent<{ previousUrl: string | null }>(
     farmFarmerLinkIntentKey[1],
     farmId.toLowerCase(),
   );
@@ -176,7 +186,14 @@ export function FarmFarmerLink({
         if (current() && farmAccessDenied(cause)) retire(cause);
         if (current()) {
           loaded.current = revision;
-          setState({ revision, error: cause, check: recoveringCreation ? "create" : undefined });
+          if (!isUnreadableLink(cause))
+            setState({ revision, error: cause, check: recoveringCreation ? "create" : undefined });
+          else if (attempt?.phase !== "unknown") setState({ revision, unreadable: true });
+          else
+            setState({
+              revision,
+              check: attempt.payload.previousUrl === null ? "unchanged" : undefined,
+            });
         }
       } finally {
         if (operation.current() && farmCurrent()) setBusy(false);
@@ -199,7 +216,7 @@ export function FarmFarmerLink({
 
   async function update(action: "create" | "rotate") {
     const current = scope.capture();
-    const before = state.url;
+    const { url: before, unreadable } = state;
     if (
       pendingWrite.current ||
       busy ||
@@ -207,13 +224,13 @@ export function FarmFarmerLink({
       !current() ||
       !farmCurrent() ||
       controls.read() ||
-      (action === "rotate" && !before) ||
+      (action === "rotate" && !before && !unreadable) ||
       farmDeleteBlocksWrite(client, farmId)
     )
       return;
     const release = claimWrite();
     if (!release) return;
-    const attempt = action === "rotate" && before ? controls.begin({ previousUrl: before }) : null;
+    const attempt = action === "rotate" ? controls.begin({ previousUrl: before ?? null }) : null;
     if (action === "rotate" && !attempt) {
       release();
       return;
@@ -236,9 +253,7 @@ export function FarmFarmerLink({
       }
       if (!farmCurrent()) return;
       const uncertain =
-        isUncertainMutationError(cause) ||
-        farmNotFound(cause) ||
-        (cause instanceof Error && cause.message === "farm_farmer_link_unreadable");
+        isUncertainMutationError(cause) || farmNotFound(cause) || isUnreadableLink(cause);
       if (attempt && !controls.settle(attempt, uncertain ? { ...attempt, phase: "unknown" } : null))
         return;
       if (!current()) return;
@@ -247,7 +262,7 @@ export function FarmFarmerLink({
         setState({ revision });
         if (action === "create") await read(true);
       } else {
-        setState({ revision, url: before, error: cause });
+        setState({ revision, url: before, unreadable, error: cause });
       }
     } finally {
       pendingWrite.current = false;
@@ -286,6 +301,20 @@ export function FarmFarmerLink({
       : state.error
         ? requestErrorMessage(state.error, t)
         : "";
+  const notice = problem || (state.unreadable ? c.unreadable : "");
+  const rotateButton = (
+    <Button
+      variant="default"
+      type="button"
+      disabled={blocked}
+      onClick={() => {
+        setState({ revision, url: state.url, unreadable: state.unreadable });
+        setConfirm(true);
+      }}
+    >
+      {c.rotate}
+    </Button>
+  );
   return (
     <Paper component="section" aria-labelledby={headingId} p="md" withBorder miw={0}>
       <Stack gap="sm">
@@ -305,10 +334,10 @@ export function FarmFarmerLink({
             {c.description}
           </Text>
         </Stack>
-        {!problem && !confirm && state.url === undefined && busy && <Skeleton h={36} />}
-        {problem && !confirm && (
+        {!notice && !confirm && state.url === undefined && busy && <Skeleton h={36} />}
+        {notice && !confirm && (
           <RecoveryAlert
-            message={problem}
+            message={notice}
             retryLabel={c.read}
             loading={active === "read" && busy}
             onRetry={() => {
@@ -328,6 +357,7 @@ export function FarmFarmerLink({
             </Button>
           </Group>
         )}
+        {!intent && state.unreadable && <Group>{rotateButton}</Group>}
         {absoluteUrl && (
           <Group align="center" gap="xs">
             <TextInput
@@ -349,17 +379,7 @@ export function FarmFarmerLink({
                   <IconCopy size={18} aria-hidden />
                 </ActionIcon>
               </Tooltip>
-              <Button
-                variant="default"
-                type="button"
-                disabled={blocked}
-                onClick={() => {
-                  setState({ revision, url: state.url });
-                  setConfirm(true);
-                }}
-              >
-                {c.rotate}
-              </Button>
+              {rotateButton}
             </Group>
           </Group>
         )}

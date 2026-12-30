@@ -26,6 +26,7 @@ const route = (character: string) => ({
 });
 const missing = () =>
   Object.assign(new Error("request_failed"), { status: 404, payload: { detail: "Not found." } });
+const unreadable = () => Object.assign(new Error("farm_farmer_link_unreadable"), { status: 409 });
 
 function mount(farm = farmId) {
   const onAccessLost = vi.fn();
@@ -342,4 +343,72 @@ it("ignores a clipboard completion once another link is being verified", async (
   await screen.findByRole("button", { name: "Kiểm tra link hiện tại" });
   await act(async () => copied());
   expect(screen.queryByText("Đã sao chép URL.")).not.toBeInTheDocument();
+});
+
+it("explains an unreadable link and replaces it only after confirmation", async () => {
+  link.mockRejectedValueOnce(unreadable()).mockResolvedValueOnce(route("B"));
+  mount();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Không đọc được link đã lưu.");
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Tạo link" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Đổi link" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).queryByText(/Không đọc được link đã lưu/u)).not.toBeInTheDocument();
+  expect(link).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Đổi link" }));
+  expect(await screen.findByRole("textbox")).toHaveValue(
+    `${window.location.origin}${route("B").url}`,
+  );
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(link.mock.calls.map((parts) => parts[1])).toEqual(["read", "rotate"]);
+});
+
+it("can retry replacing an unreadable link after a rejected rotation", async () => {
+  link
+    .mockRejectedValueOnce(unreadable())
+    .mockRejectedValueOnce(Object.assign(new Error("validation_error"), { status: 400 }))
+    .mockResolvedValueOnce(route("B"));
+  mount();
+  await screen.findByRole("alert");
+  confirmRotation();
+  const dialog = screen.getByRole("dialog");
+  expect(await within(dialog).findByText(/Dữ liệu chưa hợp lệ/u)).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Đổi link" }));
+  expect(await screen.findByRole("textbox")).toHaveValue(
+    `${window.location.origin}${route("B").url}`,
+  );
+});
+
+it("keeps an uncertain replacement unconfirmed while the link is still unreadable", async () => {
+  link
+    .mockRejectedValueOnce(unreadable())
+    .mockRejectedValueOnce(new Error("network_error"))
+    .mockRejectedValueOnce(unreadable())
+    .mockResolvedValueOnce(route("B"));
+  mount();
+  await screen.findByRole("alert");
+  confirmRotation();
+  await waitFor(() => expect(link).toHaveBeenCalledTimes(3));
+  const check = await screen.findByRole("button", { name: "Kiểm tra link hiện tại" });
+  await waitFor(() => expect(check).toBeEnabled());
+  expect(screen.getByRole("alert")).toHaveTextContent("Chưa xác minh được lần đổi link.");
+  expect(screen.queryByRole("button", { name: "Đổi link" })).not.toBeInTheDocument();
+  fireEvent.click(check);
+  expect(await screen.findByRole("textbox")).toHaveValue(
+    `${window.location.origin}${route("B").url}`,
+  );
+  expect(link.mock.calls.filter((parts) => parts[1] === "rotate")).toHaveLength(1);
+});
+
+it("offers replacement when creation finds an existing unreadable link", async () => {
+  link
+    .mockRejectedValueOnce(missing())
+    .mockRejectedValueOnce(unreadable())
+    .mockRejectedValueOnce(unreadable());
+  readFarm.mockResolvedValue({ id: farmId });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Tạo link" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Đổi link" })).toBeEnabled());
+  expect(screen.getByRole("alert")).toHaveTextContent("Không đọc được link đã lưu.");
+  expect(link.mock.calls.map((parts) => parts[1])).toEqual(["read", "create", "read"]);
 });
