@@ -15,6 +15,7 @@ import type {
   StoreOrderQuoteInput,
 } from "@/lib/admin-store-order-api";
 import { formatStoreMoney } from "@/lib/store-orders";
+import { formatXu } from "@/lib/commerce-quantity";
 import type { StoreProduct } from "@/lib/types";
 import { useAcknowledgeStoreOrderCreation } from "@/lib/use-store-order-creation";
 import { deferred } from "./deferred";
@@ -86,6 +87,8 @@ const address = {
 };
 let savedUserAddress = address;
 let savedUserUnread = false;
+/** Coins Core says the chosen user has; null when that read fails. */
+let coinBalance: number | null = 0;
 const accountCreated = () =>
   Response.json({ data: { id: userId, status: "active" } }, { status: 201 });
 /** Core's answer to a request for a saved guest's account. */
@@ -167,6 +170,7 @@ function quotaFields(line: { quantity: number; use_quota?: boolean }) {
 }
 afterEach(() => {
   savedUserUnread = false;
+  coinBalance = 0;
   accountAnswer = accountCreated;
   savedGuests = [];
   pointUnits = null;
@@ -187,12 +191,22 @@ function farmOptions(init: RequestInit | undefined) {
   });
 }
 
+const coinsPath = `/api/backend/admin/users/${userId}/coins?page=1`;
+function coinHistory() {
+  if (coinBalance === null) return businessError("server_error", 500);
+  return Response.json({
+    data: [],
+    meta: { page: 1, page_size: 20, total: 0, balance: coinBalance },
+  });
+}
+
 function stubOrderFetch(
   orderFetch: (path: string, init: RequestInit) => Promise<Response>,
   getAreas = async () => Response.json({ data: supportedShippingAreas }),
 ) {
   vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
     if (path.startsWith(shippingAreasPath)) return getAreas();
+    if (path === coinsPath) return Promise.resolve(coinHistory());
     if (path.includes("admin/store-guest-contacts"))
       return Promise.resolve(
         path.endsWith("/account")
@@ -280,6 +294,9 @@ function makeQuote(
       shipping_fee_vnd: String(shipping),
       suggested_shipping_fee_vnd: suggestedShippingFee,
       total_vnd: String(subtotal - discount + shipping),
+      ...(input.use_coins && {
+        coins_used: String(Math.min(coinBalance ?? 0, subtotal - discount + shipping)),
+      }),
       lines,
       confirmation,
     },
@@ -2630,5 +2647,115 @@ describe("giving the guest an account", () => {
     render(tree(true, "one", undefined, undefined, orderId));
     await createAccount();
     expect(screen.getByText("Message link: https://nfv.example")).toBeInTheDocument();
+  });
+});
+
+describe("the buyer's coins", () => {
+  // The draft: 2 × 34,000 of goods and 7,000 of delivery.
+  const coinsBox = () => screen.queryByRole("checkbox", { name: /Use the customer's xu/ });
+  const coinsAmount = (value: string) => `−${formatXu(value, "en")}`;
+
+  it("are offered unticked and lower what is left to collect", async () => {
+    coinBalance = 60_000;
+    const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
+      makeQuote(readBody(init) as StoreOrderQuoteInput),
+    );
+    stubOrderFetch(fetcher);
+    render(tree());
+    await setupDraft();
+    const box = await screen.findByRole("checkbox", {
+      name: "Use the customer's xu (60,000 xu available)",
+    });
+    expect(box).not.toBeChecked();
+    expect(screen.queryByText("Left to collect")).not.toBeInTheDocument();
+    fireEvent.click(box);
+    expect(screen.getByText(coinsAmount("60000"))).toBeVisible();
+    expect(screen.getByText("Left to collect").parentElement).toHaveTextContent(
+      formatStoreMoney("15000", "en"),
+    );
+    // Core counts again: the balance may have changed since the form read it.
+    coinBalance = 40_000;
+    submitDraft();
+    const review = await screen.findByRole("dialog", { name: "Review order details" });
+    expect(readBody(fetcher.mock.calls[0][1])).toMatchObject({ use_coins: true });
+    expect(review).toHaveTextContent(coinsAmount("40000"));
+    expect(within(review).getByText("Left to collect").parentElement).toHaveTextContent(
+      formatStoreMoney("35000", "en"),
+    );
+  });
+
+  it("complete a delivered order when they cover it", async () => {
+    coinBalance = 500_000;
+    stubOrderFetch(
+      vi.fn(async (_path: string, init: RequestInit) =>
+        makeQuote(readBody(init) as StoreOrderQuoteInput),
+      ),
+    );
+    render(tree());
+    await setupDraft("delivered");
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Use the customer's xu/ }));
+    submitDraft();
+    const review = await screen.findByRole("dialog", { name: "Review order details" });
+    expect(within(review).getByText("Expected status").parentElement).toHaveTextContent(
+      "Completed",
+    );
+    expect(within(review).getByText("Payment status").parentElement).toHaveTextContent("Paid");
+  });
+
+  it("are not offered without any, or to a guest", async () => {
+    stubOrderFetch(vi.fn());
+    render(tree());
+    await setupDraft();
+    expect(coinsBox()).not.toBeInTheDocument();
+    cleanup();
+    coinBalance = 60_000;
+    render(tree());
+    await setupDraft("preparing", "guest");
+    expect(coinsBox()).not.toBeInTheDocument();
+  });
+
+  it("can be read again after a failure, which never blocks the order", async () => {
+    coinBalance = null;
+    const fetcher = vi.fn(async (_path: string, init: RequestInit) =>
+      makeQuote(readBody(init) as StoreOrderQuoteInput),
+    );
+    stubOrderFetch(fetcher);
+    render(tree());
+    await setupDraft();
+    const alert = (await screen.findByText("Could not load the customer's xu balance.")).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
+    expect(coinsBox()).not.toBeInTheDocument();
+    submitDraft();
+    await screen.findByRole("dialog", { name: "Review order details" });
+    expect(readBody(fetcher.mock.calls[0][1])).not.toHaveProperty("use_coins");
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
+    );
+    coinBalance = 60_000;
+    fireEvent.click(within(alert).getByRole("button"));
+    expect(await screen.findByRole("checkbox", { name: /Use the customer's xu/ })).toBeVisible();
+  });
+
+  it("are read and reviewed again when the balance changed before the order was saved", async () => {
+    coinBalance = 60_000;
+    let writes = 0;
+    stubOrderFetch(
+      vi.fn(async (path: string, init: RequestInit) => {
+        if (path === quotePath) return makeQuote(readBody(init) as StoreOrderQuoteInput);
+        writes++;
+        coinBalance = 20_000;
+        return businessError("store_requote_required", 409);
+      }),
+    );
+    render(tree());
+    await setupDraft();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Use the customer's xu/ }));
+    submitDraft();
+    await approveQuote();
+    expect(await screen.findByText(/Get a new quote and confirm it again/)).toBeVisible();
+    expect(await screen.findByRole("checkbox", { name: /20,000 xu available/ })).toBeChecked();
+    expect(screen.getByText(coinsAmount("20000"))).toBeVisible();
+    expect(writes).toBe(1);
   });
 });

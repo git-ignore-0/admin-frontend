@@ -26,6 +26,8 @@ import type {
   StoreOrderSort,
   StoreOrderStatus,
   StorePaymentStatus,
+  StoreReturnLine,
+  StoreReturnPreview,
   StoreSourceLine,
 } from "@/lib/types";
 
@@ -78,6 +80,7 @@ const paymentStatuses: StorePaymentStatus[] = [
   "received",
   "refunded",
 ];
+/** What an Admin can record; coins are recorded by Core. */
 export const storePaymentMethods = ["cash", "bank_transfer"] as const;
 
 export type StoreOrderListContext = {
@@ -167,7 +170,9 @@ function hasStoreOrderSummary(order: StoreOrder) {
     typeof order.is_overdue === "boolean" &&
     typeof order.created_at === "string" &&
     typeof order.placed_at === "string" &&
-    (order.payment_method === null || storePaymentMethods.includes(order.payment_method)) &&
+    (order.payment_method === null ||
+      order.payment_method === "coins" ||
+      storePaymentMethods.includes(order.payment_method)) &&
     typeof order.server_time === "string" &&
     isApiObject(order.shipping_address) &&
     typeof order.shipping_address.recipient_name === "string" &&
@@ -380,12 +385,12 @@ function hasSourceLines(value: unknown, orderLines: StoreOrder["lines"]) {
   });
 }
 
-/** The QR exists only while money is due, and must describe exactly the order's total. */
+/** The QR exists only while money is due, and must ask exactly for that money. */
 function hasPaymentQr(order: StoreOrder) {
   const qr = order.payment_qr;
   if (qr === undefined || qr === null) return true;
   const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
-  const total = Number(order.total_vnd);
+  const due = Number(order.amount_due_vnd);
   return (
     order.payment_status === "unconfirmed" &&
     isApiObject(qr) &&
@@ -394,13 +399,47 @@ function hasPaymentQr(order: StoreOrder) {
     text(qr.account_number) &&
     text(qr.account_name) &&
     text(qr.transfer_content) &&
-    qr.amount_vnd === total &&
+    qr.amount_vnd === due &&
     isApiObject(qr.qr_payload) &&
     qr.qr_payload.acqId === qr.bank_bin &&
     qr.qr_payload.accountNo === qr.account_number &&
     qr.qr_payload.accountName === qr.account_name &&
-    qr.qr_payload.amount === total &&
+    qr.qr_payload.amount === due &&
     qr.qr_payload.addInfo === qr.transfer_content
+  );
+}
+
+function hasCoins(order: StoreOrder) {
+  return (
+    isVnd(order.coins_used) &&
+    isVnd(order.amount_due_vnd) &&
+    BigInt(order.coins_used) + BigInt(order.amount_due_vnd) === BigInt(order.total_vnd)
+  );
+}
+
+/** The money still to collect on an order part-paid in coins, null when there is none to ask for. */
+export function storeCoinOrderDue(order: StoreOrder) {
+  return order.coins_used !== "0" &&
+    order.payment_status === "unconfirmed" &&
+    order.status !== "cancelled"
+    ? order.amount_due_vnd
+    : null;
+}
+
+/** What the order's coins become at another total: they never pay above it, and take no more. */
+export function storeCoinsAtTotal(order: Pick<StoreOrder, "coins_used">, total: bigint) {
+  const used = BigInt(order.coins_used);
+  const kept = used < total ? used : total;
+  return { due: total - kept, returned: used - kept };
+}
+
+/** True when nothing was paid back by hand. */
+export function isRefundedInCoins(
+  order: Pick<StoreOrder, "payment_status" | "payment_method" | "return_request">,
+) {
+  return (
+    order.payment_status === "refunded" &&
+    (order.payment_method === "coins" || Number(order.return_request?.refund_coins ?? 0) > 0)
   );
 }
 
@@ -414,24 +453,18 @@ function hasReturnRequest(value: unknown) {
       optionalText(value.rejection_reason) &&
       optionalText(value.decided_at) &&
       isVnd(value.refund_vnd) &&
+      isVnd(value.refund_coins) &&
+      Array.isArray(value.lines) &&
+      value.lines.every(
+        (row) =>
+          isApiObject(row) &&
+          isUuid(row.line_id) &&
+          count(row.requested_quantity) &&
+          (row.approved_quantity === null || count(row.approved_quantity)) &&
+          (row.refund_vnd === null || isVnd(row.refund_vnd)),
+      ) &&
       Array.isArray(value.images) &&
       value.images.every((image) => isApiObject(image) && typeof image.url === "string"))
-  );
-}
-
-function hasReturnPreview(value: unknown) {
-  return (
-    value === undefined ||
-    value === null ||
-    (isApiObject(value) &&
-      isVnd(value.refund_vnd) &&
-      typeof value.quota_units === "string" &&
-      count(value.referral_points) &&
-      Array.isArray(value.allocations) &&
-      value.allocations.every(
-        (row) =>
-          isApiObject(row) && isUuid(row.allocation_id) && typeof row.can_restock === "boolean",
-      ))
   );
 }
 
@@ -455,6 +488,7 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
       order.ordered_total_vnd,
     ].every(isVnd) ||
     !hasOrderDiscount(order) ||
+    !hasCoins(order) ||
     ![
       "delivery_date",
       "shipping_discount_reason",
@@ -476,7 +510,6 @@ function requireStoreOrderDetail(order: StoreOrder, orderId: string): StoreOrder
     (order.csa !== undefined && !hasOrderCSA(order.csa, orderId)) ||
     !hasPaymentQr(order) ||
     !hasReturnRequest(order.return_request) ||
-    !hasReturnPreview(order.return_preview) ||
     !hasOrderLines(order.lines)
   )
     throw invalidApiResponse();
@@ -693,6 +726,40 @@ export async function previewStoreLineEdit(
   };
 }
 
+/** What taking these lines back would refund, computed by Core and never saved. */
+export async function previewStoreReturn(
+  id: string,
+  lines: readonly StoreReturnLine[],
+  signal?: AbortSignal,
+) {
+  if (!isUuid(id)) throw invalidApiResponse();
+  const { data } = await apiEnvelope<StoreReturnPreview>(
+    `admin/store-orders/${id.toLowerCase()}/return/preview`,
+    { method: "POST", body: JSON.stringify({ lines }), signal },
+  );
+  if (
+    !isApiObject(data) ||
+    !isVnd(data.refund_vnd) ||
+    (data.refund_method !== "coins" && data.refund_method !== "manual") ||
+    !count(data.referral_points) ||
+    !Array.isArray(data.lines) ||
+    data.lines.length !== lines.length ||
+    !lines.every(({ line_id, quantity }) =>
+      data.lines.some(
+        (row) =>
+          isApiObject(row) &&
+          row.line_id === line_id &&
+          row.quantity === quantity &&
+          isVnd(row.refund_vnd) &&
+          typeof row.takes_stock === "boolean" &&
+          typeof row.can_restock === "boolean",
+      ),
+    )
+  )
+    throw invalidApiResponse();
+  return data;
+}
+
 export type StoreOrderConfirmation = {
   action: StoreOrderAction;
   /** The delivery date a `change_delivery_date` request asked for. */
@@ -776,14 +843,18 @@ export function reconcileStorePrepareDraft(
     (order.source_inventory?.lines ?? []).map(({ line_id, suggested_farm_id }) => {
       const id = line_id.toLowerCase();
       const line = order.lines.find((item) => item.id.toLowerCase() === id);
+      const suggested = suggested_farm_id?.toLowerCase() ?? null;
       const kept = previous?.get(id);
       return [
         id,
-        kept ?? {
-          farmId: suggested_farm_id?.toLowerCase() ?? null,
-          quantity: line ? storeQuantityText(line.quantity, line.sale_mode, locale) : "",
-          locale,
-        },
+        // Only a Farm already set is kept: Core suggests none until the order is confirmed.
+        kept
+          ? { ...kept, farmId: kept.farmId ?? suggested }
+          : {
+              farmId: suggested,
+              quantity: line ? storeQuantityText(line.quantity, line.sale_mode, locale) : "",
+              locale,
+            },
       ];
     }),
   );

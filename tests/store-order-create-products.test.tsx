@@ -377,7 +377,7 @@ it("shows the typed amounts and the expected payment of each starting status", (
   expect(within(row).getByText("TOMATO · 1.5 kg")).toBeVisible();
   expect(within(row).queryByText("Line total")).not.toBeInTheDocument();
   const payment = screen.getByRole("region", { name: "Payment" });
-  expect(within(payment).getByText("Amount due")).toBeVisible();
+  expect(within(payment).getByText("Total")).toBeVisible();
   expect(within(payment).getByText("Preparing")).toBeVisible();
   expect(within(payment).getByText("Not yet paid")).toBeVisible();
   expect(within(payment).getByText(formatStoreMoney("610", "en"))).toBeVisible();
@@ -385,7 +385,7 @@ it("shows the typed amounts and the expected payment of each starting status", (
   view.rerender(<EditableOrder key="delivered" status="delivered" />);
   const delivered = screen.getByRole("region", { name: "Payment" });
   expect(within(delivered).getByText("Total to record")).toBeVisible();
-  expect(within(delivered).queryByText("Amount due")).not.toBeInTheDocument();
+  expect(within(delivered).queryByText("Total")).not.toBeInTheDocument();
   expect(within(delivered).getByText("Delivered · Awaiting payment")).toBeVisible();
   expect(within(delivered).getByText("Not yet paid")).toBeVisible();
   expect(within(delivered).getByText(formatStoreMoney("610", "en"))).toBeVisible();

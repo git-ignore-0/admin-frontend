@@ -42,7 +42,12 @@ import {
   StoreOrderPrintButton,
 } from "@/components/store-order-print-dialog";
 import { StoreOrderShareButton, useStoreOrderShare } from "@/components/store-order-share";
-import { StoreOrderReturnFields, StoreOrderReturnPanel } from "@/components/store-order-return";
+import {
+  storeReturnConfirmation,
+  StoreOrderReturnFields,
+  StoreOrderReturnPanel,
+  type StoreReturnRefund,
+} from "@/components/store-order-return";
 import { StoreOrderStatusBadge } from "@/components/store-order-status";
 import { StoreOrderSummary } from "@/components/store-order-summary";
 import { useToast } from "@/components/toast-provider";
@@ -64,7 +69,7 @@ import {
   requestErrorMessage,
   type ClientApiError,
 } from "@/lib/client-error";
-import { formatCommerceQuantity } from "@/lib/commerce-quantity";
+import { formatCommerceQuantity, formatXu } from "@/lib/commerce-quantity";
 import {
   duplicateStoreOrderHref,
   formatStoreDeliveryDate,
@@ -83,6 +88,7 @@ import {
   storeOrderListHref,
   storePaymentMethods,
   type StorePrepareDraft,
+  storeCoinsAtTotal,
 } from "@/lib/store-orders";
 import {
   storeCancellationReason,
@@ -97,8 +103,16 @@ import type {
   StoreOrder,
   StoreOrderAction,
   StorePaymentMethod,
-  StoreReturnDisposition,
+  StoreReturnLineChoice,
+  StoreReturnPreview,
 } from "@/lib/types";
+import {
+  inspectStoreReturnDraft,
+  storeReturnDraftFromChoices,
+  storeReturnDraftFromOrder,
+  type StoreReturnDraft,
+} from "@/lib/store-return-draft";
+import { useStoreReturnPreview } from "@/lib/use-store-return-preview";
 import { StoreOrderNoteDialog } from "@/components/store-order-note-dialog";
 import {
   actionTextError,
@@ -217,9 +231,11 @@ function StoreOrderDetailContent({
   const [paymentMethod, setPaymentMethod] = useState<StorePaymentMethod | null>(null);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
-  const [dispositions, setDispositions] = useState<Record<string, StoreReturnDisposition>>({});
+  const [returnEdits, setReturnEdits] = useState<StoreReturnDraft>({});
   const [deliveryDate, setDeliveryDate] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  // The answer from Core that the tick on a return was given for.
+  const [confirmedReturn, setConfirmedReturn] = useState<StoreReturnPreview | null>(null);
   const [actionError, setActionError] = useState("");
   const [actionConflict, setActionConflict] = useState(false);
   const [reloadConflictGate, setReloadConflictGate] = useState(false);
@@ -227,6 +243,21 @@ function StoreOrderDetailContent({
   const intentRetired = savedIntent?.phase === "retired";
   const reloadRequired = reloadConflictGate || confirmedAction !== null || intentRetired;
   const actionBusy = savedIntent?.phase === "pending";
+  // A sent approval is shown as it was sent; it is replayed, not previewed again.
+  const sentReturn = pendingIntent?.action === "approve_return" ? pendingIntent.payload : null;
+  const returnDraft =
+    order && sentReturn
+      ? storeReturnDraftFromChoices(
+          order,
+          (sentReturn.lines ?? []) as StoreReturnLineChoice[],
+          locale,
+        )
+      : returnEdits;
+  const returnInspection =
+    order && action === "approve_return" && !sentReturn
+      ? inspectStoreReturnDraft(order, returnDraft, locale)
+      : null;
+  const returnPreview = useStoreReturnPreview(orderId, returnInspection?.lines ?? null);
 
   const applyOrder = useCallback((next: StoreOrder) => {
     const selection = next.csa?.selection;
@@ -396,16 +427,17 @@ function StoreOrderDetailContent({
   };
 
   const previewError = lineEdit.previewError as ClientApiError | null;
+  const previewProblem = previewError ?? returnPreview.error;
   useEffect(() => {
-    if (!previewError || !isMounted()) return;
-    if (isProtectedDataError(previewError) || previewError.status === 404) {
+    if (!previewProblem || !isMounted()) return;
+    if (isProtectedDataError(previewProblem) || previewProblem.status === 404) {
       retireOrder(true);
-      setError(requestErrorMessage(previewError, latestCopy.current.t));
-    } else if (previewError.message === "store_order_state_conflict") {
+      setError(requestErrorMessage(previewProblem, latestCopy.current.t));
+    } else if (previewProblem.message === "store_order_state_conflict") {
       // The order moved on: read it again and keep the edits for the new version.
       void load();
     }
-  }, [isMounted, load, previewError, retireOrder]);
+  }, [isMounted, load, previewProblem, retireOrder]);
 
   if (!order) {
     return (
@@ -475,7 +507,7 @@ function StoreOrderDetailContent({
   const actionLocked =
     loading || Boolean(error) || reloadRequired || actionBusy || Boolean(deleteReread);
   const fieldsLocked = actionLocked || unresolved;
-  // A guest sends no request, so the Admin states why the order comes back.
+  // Without the buyer's request, the Admin states why the products come back.
   const reasonField =
     action === "cancel"
       ? { label: c.cancelReason, required: c.cancelReasonRequired }
@@ -485,10 +517,38 @@ function StoreOrderDetailContent({
           ? { label: c.returnReason, required: c.returnReasonRequired }
           : undefined;
   const reasonRequired = reasonField?.required;
-  // Money already received must be paid back by the Admin before the order is cancelled.
+  // Money already received must be paid back by the Admin before the order is cancelled; Core
+  // gives coins back itself.
   const refundNeeded =
-    (action === "cancel" && currentOrder.payment_status === "received") ||
-    (action === "approve_return" && (currentOrder.return_preview?.refund_vnd ?? "0") !== "0");
+    action === "cancel" &&
+    currentOrder.payment_status === "received" &&
+    currentOrder.payment_method !== "coins";
+  const coinsUsed = currentOrder.coins_used !== "0";
+  const returnRefund: StoreReturnRefund | null = sentReturn
+    ? { vnd: sentReturn.expected_refund_vnd ?? "0", coins: !sentReturn.refund_confirmed }
+    : returnPreview.preview
+      ? {
+          vnd: returnPreview.preview.refund_vnd,
+          coins: returnPreview.preview.refund_method === "coins",
+        }
+      : null;
+  // Reading the preview again keeps the same object unless Core's answer changed.
+  const ticked =
+    confirmed &&
+    (action !== "approve_return" ||
+      sentReturn !== null ||
+      confirmedReturn === (returnPreview.preview ?? null));
+  const confirmationLabel =
+    action === "approve_return"
+      ? returnRefund &&
+        storeReturnConfirmation(returnRefund, currentOrder.shipping_address.recipient_name, locale)
+      : refundNeeded
+        ? c.refundConfirm
+        : action === "record_payment"
+          ? c.paymentConfirm
+          : action === "deliver"
+            ? c.deliveredConfirm
+            : null;
   const reasonError = reasonRequired
     ? actionTextError(reason, STORE_REASON_MAX_LENGTH, c, reasonRequired)
     : undefined;
@@ -509,6 +569,14 @@ function StoreOrderDetailContent({
       : [];
   const preview =
     action === "prepare" ? previewStorePreparedTotals(currentOrder, previewLines) : null;
+  const preparedCoins =
+    preview && currentOrder.coins_used !== "0"
+      ? storeCoinsAtTotal(currentOrder, preview.total)
+      : null;
+  const editedCoins =
+    lineEdit.preview && currentOrder.coins_used !== "0"
+      ? storeCoinsAtTotal(currentOrder, BigInt(lineEdit.preview.order.total_vnd))
+      : null;
   const timeline = [
     { label: c.placedAt, value: order.placed_at },
     { label: c.confirmedAt, value: order.confirmed_at },
@@ -519,17 +587,21 @@ function StoreOrderDetailContent({
     { label: c.cancelledAt, value: order.cancelled_at },
     {
       label: c.returnedAt,
-      value: order.status === "returned" ? order.return_request?.decided_at : null,
+      value: order.return_request?.status === "approved" ? order.return_request.decided_at : null,
     },
   ]
     .filter((event) => event.value)
     .sort((a, b) => Date.parse(a.value!) - Date.parse(b.value!));
 
-  const returnPreview = action === "approve_return" ? currentOrder.return_preview : null;
   // Goods of a closed batch can only be written off; the others wait for the Admin's choice.
-  const returnChoices = returnPreview?.allocations.map((item) => ({
-    allocation_id: item.allocation_id,
-    disposition: item.can_restock ? dispositions[item.allocation_id] : ("discard" as const),
+  const returnChoices = returnPreview.preview?.lines.map((row) => ({
+    line_id: row.line_id,
+    quantity: row.quantity,
+    ...(row.takes_stock && {
+      disposition: row.can_restock
+        ? (returnDraft[row.line_id]?.disposition ?? null)
+        : ("discard" as const),
+    }),
   }));
 
   function openAction(next: DialogAction) {
@@ -547,14 +619,6 @@ function StoreOrderDetailContent({
     if (pendingIntent) {
       if (pendingIntent.orderId !== orderId || pendingIntent.action !== next) return;
       const { reason: sentReason, note: sentNote, payment_method } = pendingIntent.payload;
-      setDispositions(
-        Object.fromEntries(
-          (pendingIntent.payload.allocations ?? []).map((item) => [
-            item.allocation_id,
-            item.disposition,
-          ]),
-        ),
-      );
       setReason(sentReason ?? "");
       setNote(sentNote ?? "");
       setPaymentMethod(payment_method ?? null);
@@ -568,7 +632,7 @@ function StoreOrderDetailContent({
     setPaymentMethod(null);
     setReason("");
     setNote("");
-    setDispositions({});
+    setReturnEdits(storeReturnDraftFromOrder(currentOrder, locale));
     setDeliveryDate(isoDateToAdminInput(currentOrder.delivery_date));
     setConfirmed(false);
     setActionError("");
@@ -588,14 +652,16 @@ function StoreOrderDetailContent({
       return newDeliveryDate ? { delivery_date: newDeliveryDate } : null;
     if (action === "reject_return") return { reason: trimActionText(reason) };
     if (action === "approve_return") {
-      const allocations = returnChoices?.flatMap(({ allocation_id, disposition }) =>
-        disposition ? [{ allocation_id, disposition }] : [],
+      if (!returnRefund || !returnChoices) return null;
+      const lines = returnChoices.flatMap(({ disposition, ...line }) =>
+        disposition === null ? [] : [{ ...line, ...(disposition && { disposition }) }],
       );
-      if (!allocations || allocations.length !== returnChoices?.length) return null;
+      if (lines.length !== returnChoices.length) return null;
       return {
-        allocations,
+        lines,
+        expected_refund_vnd: returnRefund.vnd,
         ...(reasonRequired && { reason: trimActionText(reason) }),
-        ...(refundNeeded && { refund_confirmed: true }),
+        ...(!returnRefund.coins && returnRefund.vnd !== "0" && { refund_confirmed: true }),
       };
     }
     return {};
@@ -607,7 +673,9 @@ function StoreOrderDetailContent({
       return reasonError ?? noteError ?? deliveryDateError;
     if (action === "prepare" && !prepareDraft?.lines) return c.prepareInvalid;
     if (action === "record_payment" && !paymentMethod) return c.paymentMethodRequired;
-    if (returnChoices?.some((item) => !item.disposition)) return c.returnDispositionRequired;
+    if (returnInspection && !returnInspection.lines) return c.returnLinesRequired;
+    if (returnChoices?.some((item) => item.disposition === null))
+      return c.returnDispositionRequired;
   }
 
   function actionDisabled() {
@@ -615,7 +683,8 @@ function StoreOrderDetailContent({
       return true;
     if (replaying) return false;
     return Boolean(
-      ((action === "record_payment" || action === "deliver" || refundNeeded) && !confirmed) ||
+      (confirmationLabel && !ticked) ||
+      (action === "approve_return" && !returnRefund) ||
       validateActionInput(),
     );
   }
@@ -707,7 +776,7 @@ function StoreOrderDetailContent({
     (pendingIntent ? !lineReplay : !lineEditing || !lineEdit.dirty || !lineEdit.body);
   const linePreviewProblem = previewError ? lineEditFeedbackFor(previewError, locale, t) : null;
   const lineProblem = lineEditFeedback ?? linePreviewProblem;
-  // A problem about a Product shows under its row, or under the list when no row has it.
+  // A problem about a Product shows under its row, or above the list when no row has it.
   const lineProblemRow =
     lineProblem?.productId !== undefined &&
     lineEdit.rows.some((row) => row.productId === lineProblem.productId);
@@ -914,7 +983,7 @@ function StoreOrderDetailContent({
                 >
                   {item === "prepare" && pendingIntent?.action === "prepare"
                     ? c.retryRequest
-                    : storeOrderActionLabel(item, locale)}
+                    : storeOrderActionLabel(item, currentOrder, locale)}
                 </Button>
               ))}
             </Group>
@@ -974,7 +1043,11 @@ function StoreOrderDetailContent({
                     quotaEligible: lineEdit.quotaEligible,
                     farmOptions: lineEdit.farmOptions,
                     farmPending: lineEdit.farmPending,
-                    onStockReceived: lineEdit.refreshStock,
+                    onStockReceived: () => {
+                      // The order itself carries the Farms' stock for the lines it already has.
+                      void load();
+                      return lineEdit.refreshStock();
+                    },
                     productErrors:
                       lineProblem?.productId !== undefined && lineProblemRow
                         ? new Map([[lineProblem.productId, lineProblem.message]])
@@ -983,7 +1056,24 @@ function StoreOrderDetailContent({
                     onAdd: () => !fieldsLocked && setPicker(true),
                     onEdit: (key, values) => editLines(() => lineEdit.edit(key, values)),
                     onRemove: (key) => editLines(() => lineEdit.remove(key)),
-                    footer: (
+                    save: (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={saveLinesDisabled}
+                        loading={
+                          savedIntent?.phase === "pending" &&
+                          savedIntent.payload.action === "edit_lines"
+                        }
+                        onClick={() => void saveLines()}
+                      >
+                        {lineReplay ? c.retryRequest : c.editLinesSave}
+                      </Button>
+                    ),
+                    saveNote: linesUnsaved ? c.editLinesSaveFirst : undefined,
+                    error: lineProblem && !lineProblemRow ? lineProblem.message : undefined,
+                    // Nothing at all while nothing changed, so it leaves no empty row.
+                    footer: (lineEdit.previewPending || lineEdit.preview) && (
                       <Stack gap="xs">
                         {lineEdit.previewPending && (
                           <Text size="sm" c="dimmed" role="status">
@@ -1000,29 +1090,16 @@ function StoreOrderDetailContent({
                               )}
                           </Text>
                         )}
-                        {lineProblem && !lineProblemRow && (
-                          <Text size="sm" c="danger" role="alert">
-                            {lineProblem.message}
+                        {editedCoins && (
+                          <Text size="sm" className={styles.numeric}>
+                            {c.amountDue}: {formatStoreMoney(String(editedCoins.due), locale)}
                           </Text>
                         )}
-                        <Group justify="flex-end" gap="sm">
-                          {linesUnsaved && (
-                            <Text size="sm" c="dimmed">
-                              {c.editLinesSaveFirst}
-                            </Text>
-                          )}
-                          <Button
-                            type="button"
-                            disabled={saveLinesDisabled}
-                            loading={
-                              savedIntent?.phase === "pending" &&
-                              savedIntent.payload.action === "edit_lines"
-                            }
-                            onClick={() => void saveLines()}
-                          >
-                            {lineReplay ? c.retryRequest : c.editLinesSave}
-                          </Button>
-                        </Group>
+                        {editedCoins && editedCoins.returned > 0n && (
+                          <Text size="sm" className={styles.numeric}>
+                            {c.coinsReturned}: {formatXu(String(editedCoins.returned), locale)}
+                          </Text>
+                        )}
                       </Stack>
                     ),
                   }
@@ -1114,7 +1191,9 @@ function StoreOrderDetailContent({
           busyLabel={c.saving}
           cancelLabel={c.cancelButton}
           confirmDisabled={actionDisabled()}
-          confirmLabel={recoveryDialog ? c.retryRequest : storeOrderActionLabel(action, locale)}
+          confirmLabel={
+            recoveryDialog ? c.retryRequest : storeOrderActionLabel(action, currentOrder, locale)
+          }
           danger={action === "cancel"}
           error={actionError}
           fallbackFocusRef={refreshControl}
@@ -1127,7 +1206,7 @@ function StoreOrderDetailContent({
               ? c.prepareSubmitting
               : recoveryDialog
                 ? c.retryRequest
-                : storeOrderActionTitle(action, locale)
+                : storeOrderActionTitle(action, currentOrder, locale)
           }
         >
           {loading ? (
@@ -1170,6 +1249,16 @@ function StoreOrderDetailContent({
                     ? formatStoreMoney(order.ordered_total_vnd, locale)
                     : `${formatStoreMoney(order.ordered_total_vnd, locale)} → ${formatStoreMoney(preview.total.toString(), locale)}`}
                 </RecordDetailField>
+                {preparedCoins && (
+                  <RecordDetailField label={c.amountDue}>
+                    {formatStoreMoney(String(preparedCoins.due), locale)}
+                  </RecordDetailField>
+                )}
+                {preparedCoins && preparedCoins.returned > 0n && (
+                  <RecordDetailField label={c.coinsReturned}>
+                    {formatXu(String(preparedCoins.returned), locale)}
+                  </RecordDetailField>
+                )}
               </>
             ) : action === "change_delivery_date" ? (
               <RecordDetailField label={c.deliveryDate}>
@@ -1192,6 +1281,21 @@ function StoreOrderDetailContent({
             ) : (
               <RecordDetailField label={c.total}>
                 {formatStoreMoney(order.total_vnd, locale)}
+              </RecordDetailField>
+            )}
+            {coinsUsed && action === "record_payment" && (
+              <RecordDetailField label={c.amountDue}>
+                {formatStoreMoney(order.amount_due_vnd, locale)}
+              </RecordDetailField>
+            )}
+            {coinsUsed && action === "cancel" && (
+              <RecordDetailField label={c.coinsReturned}>
+                {formatXu(order.coins_used, locale)}
+              </RecordDetailField>
+            )}
+            {coinsUsed && refundNeeded && (
+              <RecordDetailField label={c.moneyReturned}>
+                {formatStoreMoney(order.amount_due_vnd, locale)}
               </RecordDetailField>
             )}
           </RecordDetailFields>
@@ -1255,16 +1359,40 @@ function StoreOrderDetailContent({
               }))}
             />
           )}
-          {returnPreview && (
+          {action === "approve_return" && (
             <StoreOrderReturnFields
               order={order}
-              preview={returnPreview}
-              dispositions={dispositions}
+              draft={returnDraft}
+              errors={returnInspection?.errors ?? {}}
+              preview={returnPreview.preview}
+              latest={sentReturn ? undefined : returnPreview.latest}
+              refund={returnRefund}
               disabled={fieldsLocked}
-              onChange={(allocationId, disposition) => {
-                setDispositions((previous) => ({ ...previous, [allocationId]: disposition }));
+              onChange={(lineId, change) => {
+                setReturnEdits((previous) => ({
+                  ...previous,
+                  [lineId]: { ...previous[lineId], ...change },
+                }));
+                // The tick was given for the previous products.
+                setConfirmed(false);
                 setActionError("");
               }}
+            />
+          )}
+          {returnInspection && !returnInspection.lines && (
+            <Text size="sm" c="dimmed" role="status">
+              {c.returnLinesRequired}
+            </Text>
+          )}
+          {returnPreview.error && !loading && !error && (
+            <RecoveryAlert
+              message={
+                returnPreview.error.status === 408
+                  ? t.common.requestTimeout
+                  : requestErrorMessage(returnPreview.error, t)
+              }
+              retryLabel={t.common.retry}
+              onRetry={returnPreview.retry}
             />
           )}
           {reasonField && (
@@ -1293,20 +1421,15 @@ function StoreOrderDetailContent({
               }}
             />
           )}
-          {(action === "record_payment" || action === "deliver" || refundNeeded) && (
+          {confirmationLabel && (
             <Checkbox
-              label={
-                refundNeeded
-                  ? action === "approve_return"
-                    ? c.returnRefundConfirm
-                    : c.refundConfirm
-                  : action === "record_payment"
-                    ? c.paymentConfirm
-                    : c.deliveredConfirm
-              }
-              checked={confirmed}
+              label={confirmationLabel}
+              checked={ticked}
               disabled={fieldsLocked}
-              onChange={(event) => setConfirmed(event.currentTarget.checked)}
+              onChange={(event) => {
+                setConfirmed(event.currentTarget.checked);
+                setConfirmedReturn(returnPreview.preview ?? null);
+              }}
             />
           )}
         </ConfirmationDialog>

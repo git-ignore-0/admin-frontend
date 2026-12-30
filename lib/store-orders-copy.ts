@@ -4,6 +4,7 @@ import type {
   StoreOrderAction,
   StoreOrderSource,
   StorePaymentMethod,
+  StoreOrder,
   StoreOrderStatus,
   StorePaymentStatus,
 } from "@/lib/types";
@@ -35,12 +36,18 @@ const copy = {
     orderColumn: "Đơn hàng",
     reference: "Mã đơn",
     recipient: "Người nhận",
-    total: "Tổng phải trả",
+    total: "Tổng cộng",
+    coinsUsed: "Đã dùng xu",
+    amountDue: "Còn phải thu",
+    coinsReturned: "Xu trả lại khách",
+    refundedInCoins: "Đã hoàn xu",
+    moneyReturned: "Tiền trả lại khách",
     placedAt: "Ngày đặt",
     overdue: "Quá ngày giao",
     paymentMethod: "Phương thức thanh toán",
     paymentMethodBankTransfer: "Chuyển khoản",
     paymentMethodCash: "Tiền mặt",
+    paymentMethodCoins: "Xu",
     adminNote: "Ghi chú nội bộ",
     customerNote: "Ghi chú đơn hàng",
     emptyAdminNote: "Chưa có ghi chú",
@@ -96,8 +103,6 @@ const copy = {
     prepareChanges: "Thay đổi so với đơn khách đặt",
     editLinesSave: "Lưu thay đổi",
     editLinesSaveFirst: "Lưu thay đổi trước khi chuẩn bị xong.",
-    editLinesHint:
-      "Thêm, xóa hoặc sửa số lượng rồi bấm Lưu thay đổi. Món thêm tính theo giá hiện tại; món xóa được trừ tiền và hoàn điểm.",
     editLinesEmpty: "Đơn cần ít nhất một sản phẩm. Không còn gì để giao thì hủy đơn.",
     editLinesChecking: "Đang tính lại đơn…",
     editLinesTotal: "Tổng tiền sau khi lưu: {before} → {after}",
@@ -153,21 +158,34 @@ const copy = {
     returnPending: "Chờ xác nhận trả hàng",
     returnRejected: "Đã từ chối trả hàng",
     returnTitle: "Yêu cầu trả hàng",
+    /** The Admin takes goods back without a request from the buyer. */
+    returnDirect: "Trả hàng",
+    returnSent: "Gửi lúc",
     returnReason: "Lý do trả hàng",
     returnReasonRequired: "Nhập lý do trả hàng.",
     rejectReason: "Lý do từ chối",
     rejectReasonRequired: "Nhập lý do từ chối.",
     returnPhoto: "Ảnh {number}",
     returnRefund: "Số tiền hoàn",
-    returnQuota: "Điểm CSA trả lại",
+    returnPartly: "Đã trả một phần",
+    returnTaken: "Nhận lại",
+    returnRefused: "Không nhận trả",
+    returnAsked: "Khách báo {requested} / {bought}",
+    returnBought: "Đã mua {bought}",
+    returnCoins: "Hoàn xu cho khách",
+    returnManual: "Trả tiền ngoài cho khách",
+    returnLinesRequired: "Chọn món trả và số lượng.",
+    returnQuantityRange: "Nhập số lượng, tối đa {max}.",
     returnReferral: "Điểm giới thiệu thu hồi",
     returnDisposition: "Xử lý hàng",
     returnRestock: "Nhập lại kho",
     returnDiscard: "Xuất hủy",
-    returnDispositionRequired: "Chọn cách xử lý cho từng lô.",
+    returnDispositionRequired: "Chọn cách xử lý cho từng món.",
     returnBlockedExpired: "Lô đã hết hạn, chỉ xuất hủy.",
     returnBlockedCancelled: "Lô đã hủy, chỉ xuất hủy.",
-    returnRefundConfirm: "Tôi đã hoàn tiền cho khách. Hệ thống không chuyển tiền.",
+    returnCoinsConfirm: "Hoàn {amount} vào tài khoản khách. Không thể hoàn tác.",
+    returnManualConfirm: "Tôi đã trả {amount} cho {name}. Không thể hoàn tác.",
+    returnFreeConfirm: "Nhận lại hàng, không hoàn tiền. Không thể hoàn tác.",
     cancellationReason: "Lý do hủy",
     orderedTotal: "Tổng khách đặt",
     batchQuantity: "SL: {count}",
@@ -293,12 +311,18 @@ const copy = {
     orderColumn: "Order",
     reference: "Order code",
     recipient: "Recipient",
-    total: "Amount due",
+    total: "Total",
+    coinsUsed: "Xu used",
+    amountDue: "Left to collect",
+    coinsReturned: "Xu returned to the customer",
+    refundedInCoins: "Refunded in xu",
+    moneyReturned: "Money returned to the customer",
     placedAt: "Placed",
     overdue: "Past delivery date",
     paymentMethod: "Payment method",
     paymentMethodBankTransfer: "Bank transfer",
     paymentMethodCash: "Cash",
+    paymentMethodCoins: "Xu",
     adminNote: "Internal note",
     customerNote: "Order note",
     emptyAdminNote: "No notes yet",
@@ -354,8 +378,6 @@ const copy = {
     prepareChanges: "Changes from the customer's order",
     editLinesSave: "Save changes",
     editLinesSaveFirst: "Save the changes before marking the order prepared.",
-    editLinesHint:
-      "Add, remove or change quantities, then select Save changes. Added products take today's price; removed ones are refunded in cash and points.",
     editLinesEmpty:
       "An order needs at least one product. If nothing is left to deliver, cancel the order.",
     editLinesChecking: "Recalculating the order…",
@@ -413,21 +435,33 @@ const copy = {
     returnPending: "Return awaiting confirmation",
     returnRejected: "Return declined",
     returnTitle: "Return request",
+    returnDirect: "Return products",
+    returnSent: "Sent",
     returnReason: "Reason for the return",
     returnReasonRequired: "Enter the reason for the return.",
     rejectReason: "Reason for declining",
     rejectReasonRequired: "Enter the reason for declining.",
     returnPhoto: "Photo {number}",
     returnRefund: "Refund",
-    returnQuota: "CSA points returned",
+    returnPartly: "Partly returned",
+    returnTaken: "Taken back",
+    returnRefused: "Not accepted",
+    returnAsked: "Asked {requested} / {bought}",
+    returnBought: "Bought {bought}",
+    returnCoins: "Xu for the customer",
+    returnManual: "Paid to the customer by hand",
+    returnLinesRequired: "Choose the products and quantities.",
+    returnQuantityRange: "Enter a quantity, at most {max}.",
     returnReferral: "Referral points taken back",
     returnDisposition: "Goods",
     returnRestock: "Back into stock",
     returnDiscard: "Write off",
-    returnDispositionRequired: "Choose what happens to every batch.",
+    returnDispositionRequired: "Choose what happens to every product.",
     returnBlockedExpired: "The batch has expired; write it off.",
     returnBlockedCancelled: "The batch was cancelled; write it off.",
-    returnRefundConfirm: "I have refunded the customer. The system moves no money.",
+    returnCoinsConfirm: "Give {amount} to the customer's account. This cannot be undone.",
+    returnManualConfirm: "I have paid {amount} to {name}. This cannot be undone.",
+    returnFreeConfirm: "Take the goods back with no refund. This cannot be undone.",
     cancellationReason: "Cancellation reason",
     orderedTotal: "Total ordered",
     batchQuantity: "Qty: {count}",
@@ -547,17 +581,37 @@ export function storeOrderStatusLabel(status: StoreOrderStatus, locale: AdminLoc
   return storeOrdersCopy(locale).statuses[status];
 }
 
-export function storeOrderActionLabel(action: WorkflowAction, locale: AdminLocale) {
-  return storeOrdersCopy(locale).actionLabels[action];
+type ActionOrder = Pick<StoreOrder, "return_request">;
+
+/** There is only something to approve once the buyer has asked. */
+const returnsDirectly = (action: WorkflowAction, order: ActionOrder) =>
+  action === "approve_return" && !order.return_request;
+
+export function storeOrderActionLabel(
+  action: WorkflowAction,
+  order: ActionOrder,
+  locale: AdminLocale,
+) {
+  const c = storeOrdersCopy(locale);
+  return returnsDirectly(action, order) ? c.returnDirect : c.actionLabels[action];
 }
 
-export function storeOrderActionTitle(action: WorkflowAction, locale: AdminLocale) {
-  return storeOrdersCopy(locale).actionTitles[action];
+export function storeOrderActionTitle(
+  action: WorkflowAction,
+  order: ActionOrder,
+  locale: AdminLocale,
+) {
+  const c = storeOrdersCopy(locale);
+  return returnsDirectly(action, order) ? c.returnDirect : c.actionTitles[action];
 }
 
 export function storePaymentMethodLabel(method: StorePaymentMethod, locale: AdminLocale) {
   const c = copy[locale];
-  return method === "cash" ? c.paymentMethodCash : c.paymentMethodBankTransfer;
+  return {
+    cash: c.paymentMethodCash,
+    bank_transfer: c.paymentMethodBankTransfer,
+    coins: c.paymentMethodCoins,
+  }[method];
 }
 
 function translatedReason(reasons: Record<string, string>, reason: string): string {

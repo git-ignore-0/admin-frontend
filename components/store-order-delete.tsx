@@ -17,7 +17,7 @@ import {
   isUncertainMutationError,
   requestErrorMessage,
 } from "@/lib/client-error";
-import { formatCommerceQuantity } from "@/lib/commerce-quantity";
+import { formatCommerceQuantity, formatXu } from "@/lib/commerce-quantity";
 import { reconcileDeletedStoreOrderCache } from "@/lib/store-order-delete-cache";
 import {
   readStoreOrderDeleteRecovery,
@@ -408,7 +408,8 @@ export function StoreOrderDelete({
   const deletable = canDeleteStoreOrder(order);
   const locked = disabled || !deletable || Boolean(mutation.intent);
   const unavailable =
-    order.payment_status === "received" || order.payment_status === "refunded"
+    order.payment_method !== "coins" &&
+    (order.payment_status === "received" || order.payment_status === "refunded")
       ? c.deletePaid
       : c.deleteUnavailable;
 
@@ -467,6 +468,11 @@ export function StoreOrderDelete({
               </>
             ) : (
               <Text size="sm">{c.deleteNoStock}</Text>
+            )}
+            {order.coins_used !== "0" && order.status !== "cancelled" && (
+              <Text size="sm">
+                {c.coinsReturned}: {formatXu(order.coins_used, locale)}
+              </Text>
             )}
           </Stack>
         </ConfirmationDialog>

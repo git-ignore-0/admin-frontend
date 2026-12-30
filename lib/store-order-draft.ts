@@ -49,6 +49,8 @@ export type StoreOrderDraft<P extends DraftProduct = DraftProduct> = {
   customerNote: string;
   /** Waiting orders of a system user only: the code Core checks as at the website checkout. */
   couponCode: string;
+  /** System users only: spend as many of the buyer's coins as the order takes. */
+  useCoins: boolean;
   buyerType: OrderBuyerType;
   userId: string | null;
   guest: StoreOrderGuest;
@@ -97,6 +99,7 @@ export function blankStoreOrderDraft<P extends DraftProduct = DraftProduct>(
     adminNote: "",
     customerNote: "",
     couponCode: "",
+    useCoins: false,
     buyerType: "user",
     userId: null,
     guest: blankStoreOrderGuest(),
@@ -146,7 +149,7 @@ export function changeStoreOrderStatus<P extends DraftProduct>(
   };
 }
 
-/** The order note, the code and the points belong to one buyer, so a different buyer starts without them. */
+/** The order note, the code, the coins and the points belong to one buyer, so a different buyer starts without them. */
 export function changeStoreOrderBuyer<P extends DraftProduct>(
   draft: StoreOrderDraft<P>,
   buyer: Partial<Pick<StoreOrderDraft, "userId" | "buyerType">>,
@@ -157,6 +160,7 @@ export function changeStoreOrderBuyer<P extends DraftProduct>(
     saveGuestContact: false,
     customerNote: "",
     couponCode: "",
+    useCoins: false,
     lines: withoutStoreOrderPoints(draft.lines),
   };
 }
@@ -445,6 +449,7 @@ export function validateStoreOrderDraft(
       ...(adminNote && { admin_note: adminNote }),
       ...(customerNote && { customer_note: customerNote }),
       ...(couponCode && { coupon_code: couponCode }),
+      ...(draft.useCoins && buyer.buyer_user_id && { use_coins: true as const }),
       ...(withFee !== null && { shipping_fee_vnd: withFee.toString() }),
       locale,
       include_line_snapshot: true,

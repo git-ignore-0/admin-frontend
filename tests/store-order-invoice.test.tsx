@@ -12,6 +12,7 @@ import { formatStoreMoney } from "@/lib/store-orders";
 import type { StoreOrder } from "@/lib/types";
 import {
   adminDeliveredStoreOrderFixture,
+  coinOrderFields,
   discountedOrderFields,
   storeOrderFixture,
 } from "@/tests/store-orders-fixture";
@@ -288,6 +289,36 @@ describe("Store order invoice", () => {
     expectTranslation("Quyền lợi CSA", "vi");
     expectTranslation("lượt", "vi");
     expect(row).toHaveTextContent("Charged (Tính tiền) 1 item (sản phẩm)");
+  });
+
+  it("says a cancelled order gave its coins back", () => {
+    invoice(
+      storeOrderFixture({
+        ...coinOrderFields,
+        status: "cancelled",
+        payment_status: "refunded",
+        payment_method: "coins",
+        prepared_at: "2026-10-31T09:50:00Z",
+      }),
+    );
+    expect(screen.getByText("Đã hoàn xu")).toBeInTheDocument();
+    expect(screen.getByText("Xu trả lại khách").closest("tr")).toHaveTextContent(/25\.000 xu$/u);
+    expect(screen.queryByText("Đã dùng xu")).not.toBeInTheDocument();
+  });
+
+  it("prints the coins used and asks only for the rest", () => {
+    invoice(storeOrderFixture({ ...coinOrderFields, status: "pending_delivery" }));
+    const row = (label: string) => screen.getByText(label).closest("tr")!;
+    expect(row("Tổng cộng")).toHaveTextContent(/105.000/);
+    expect(row("Đã dùng xu")).toHaveTextContent("−25.000 xu");
+    expect(row("Còn phải thu")).toHaveTextContent(/80.000/);
+    expect(plain(document.querySelector("footer")!.textContent)).toContain(money("80000"));
+  });
+
+  it("prints no coin rows for other orders", () => {
+    invoice(storeOrderFixture({ status: "pending_delivery" }));
+    expect(screen.queryByText("Đã dùng xu")).not.toBeInTheDocument();
+    expect(plain(document.querySelector("footer")!.textContent)).toContain(money("105000"));
   });
 
   it("prints the payment QR only while Core sends one", () => {

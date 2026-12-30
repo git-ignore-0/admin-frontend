@@ -1,6 +1,6 @@
 "use client";
 
-import { weightDraftText } from "@/lib/commerce-quantity";
+import { formatXu, weightDraftText } from "@/lib/commerce-quantity";
 import { commerceWeightCopy } from "@/lib/commerce-weight-copy";
 import {
   ActionIcon,
@@ -58,6 +58,17 @@ type Amount = bigint | string | null;
 
 function money(value: Amount | undefined, locale: "vi" | "en") {
   return value == null ? "—" : formatStoreMoney(String(value), locale);
+}
+
+/** Spend all the coins, up to the total. */
+function storeOrderCoins(balance: number, total: bigint | string) {
+  const [has, needs] = [BigInt(balance), BigInt(total)];
+  return has < needs ? has : needs;
+}
+
+/** What is left to pay in money; null while either part is unknown. */
+function amountDue(total: Amount, coins: Amount = 0n) {
+  return total === null || coins === null ? null : BigInt(total) - BigInt(coins);
 }
 
 function isOrderAmount(value: string) {
@@ -380,6 +391,9 @@ export function StoreOrderCreatePricing({
   couponCode,
   couponInvalid,
   onCouponChange,
+  coinBalance,
+  useCoins = false,
+  onUseCoinsChange,
 }: {
   status: StoreOrderInitialStatus;
   rawShipping: string;
@@ -395,12 +409,24 @@ export function StoreOrderCreatePricing({
   couponCode?: string;
   couponInvalid?: boolean;
   onCouponChange?: (code: string) => void;
+  /** The buyer's coins; absent for a guest and until they are read. */
+  coinBalance?: number;
+  useCoins?: boolean;
+  onUseCoinsChange?: (use: boolean) => void;
 }) {
   const heading = useId();
   const { locale, t } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
   const total = quote?.total_vnd ?? (preview.errors.total ? null : preview.total);
+  // Core counts the coins in a quote; until then the form shows what the known balance gives.
+  const coins = quote
+    ? quote.coins_used
+    : !useCoins
+      ? undefined
+      : coinBalance === undefined || total === null
+        ? null
+        : storeOrderCoins(coinBalance, total);
 
   return (
     <Paper component="section" aria-labelledby={heading} p="md">
@@ -431,6 +457,17 @@ export function StoreOrderCreatePricing({
           }
           shipping={quote?.shipping_fee_vnd ?? preview.fee}
           total={total}
+          coins={coins}
+          coinsEditor={
+            quote || coinBalance === undefined || (coinBalance === 0 && !useCoins) ? undefined : (
+              <Checkbox
+                label={copy.useCoinsBalance.replace("{xu}", formatXu(String(coinBalance), locale))}
+                checked={useCoins}
+                disabled={disabled}
+                onChange={(event) => onUseCoinsChange?.(event.currentTarget.checked)}
+              />
+            )
+          }
           shippingEditor={
             quote ? undefined : (
               <AdminMoneyInput
@@ -455,7 +492,7 @@ export function StoreOrderCreatePricing({
             )
           }
         />
-        <StoreOrderProspectiveStatus status={status} total={total} />
+        <StoreOrderProspectiveStatus status={status} total={total} coins={coins} />
         {preview.errors.total && (
           <Text size="sm" c="danger" role="alert" tabIndex={-1} data-order-field-error>
             {copy.totalError}
@@ -474,6 +511,8 @@ export function StoreOrderAmounts({
   couponEditor,
   shipping,
   total,
+  coins,
+  coinsEditor,
   shippingEditor,
 }: {
   status: StoreOrderInitialStatus;
@@ -485,6 +524,10 @@ export function StoreOrderAmounts({
   couponEditor?: ReactNode;
   shipping: Amount;
   total: Amount;
+  /** Absent when the order uses none; null while the count is unknown. */
+  coins?: Amount;
+  /** The tick that uses them, while the Admin is still editing. */
+  coinsEditor?: ReactNode;
   shippingEditor?: ReactNode;
 }) {
   const { locale } = useAdminI18n();
@@ -516,6 +559,18 @@ export function StoreOrderAmounts({
           </Text>
         </PaymentRow>
       </Box>
+      {(coinsEditor || coins !== undefined) && (
+        <Stack component="dl" m={0} gap="xs">
+          <PaymentRow label={coinsEditor ?? copy.useCoins}>
+            {coins !== undefined && (coins === null ? "—" : `−${formatXu(String(coins), locale)}`)}
+          </PaymentRow>
+          {coins !== undefined && (
+            <PaymentRow label={c.amountDue} emphasis>
+              {money(amountDue(total, coins), locale)}
+            </PaymentRow>
+          )}
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -523,15 +578,25 @@ export function StoreOrderAmounts({
 export function StoreOrderProspectiveStatus({
   status,
   total,
+  coins,
 }: {
   status: StoreOrderInitialStatus;
   total: Amount;
+  coins?: Amount;
 }) {
   const { locale } = useAdminI18n();
   const c = storeOrdersCopy(locale);
   const copy = storeOrderCreateCopy(locale);
+  const delivered = status === "delivered";
+  // Coins covering a waiting order count as payment once its quantities are prepared.
   const paymentStatus =
-    total === null ? null : BigInt(total) === 0n ? "not_required" : "unconfirmed";
+    total === null
+      ? null
+      : BigInt(total) === 0n
+        ? "not_required"
+        : delivered && amountDue(total, coins) === 0n
+          ? "received"
+          : "unconfirmed";
 
   return (
     <Stack component="dl" m={0} gap="xs">
@@ -539,7 +604,7 @@ export function StoreOrderProspectiveStatus({
         <StoreOrderStatusBadge
           order={{
             status:
-              status === "delivered" && paymentStatus === "not_required" ? "completed" : status,
+              delivered && paymentStatus && paymentStatus !== "unconfirmed" ? "completed" : status,
             payment_status: paymentStatus ?? "unconfirmed",
           }}
         />

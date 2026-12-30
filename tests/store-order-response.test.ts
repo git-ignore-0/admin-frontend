@@ -77,6 +77,7 @@ it("accepts a line prepared above the ordered quantity", async () => {
     ],
     subtotal_vnd: "120000",
     total_vnd: "135000",
+    amount_due_vnd: "135000",
     source_inventory: {
       ...order.source_inventory!,
       lines: order.source_inventory!.lines.map((line) => ({ ...line, required_quantity: 4 })),
@@ -367,5 +368,46 @@ it.each([
   { coupon: { ...discountedOrderFields.coupon, discount_value: "ten" } },
 ])("rejects a malformed discount %o", async (bad) => {
   vi.mocked(api).mockResolvedValueOnce({ ...order, ...discountedOrderFields, ...bad });
+  await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
+});
+
+it("reads coins only when they add up with the money due", async () => {
+  const paid = { ...order, payment_status: "received", payment_method: "coins" };
+  const covered = { coins_used: order.total_vnd, amount_due_vnd: "0" };
+  vi.mocked(api).mockResolvedValueOnce({ ...paid, ...covered });
+  await expect(getStoreOrder(order.id)).resolves.toMatchObject({ payment_method: "coins" });
+
+  for (const bad of [
+    { coins_used: "1" },
+    { coins_used: "-1", amount_due_vnd: (BigInt(order.total_vnd) + 1n).toString() },
+    { coins_used: undefined },
+    { amount_due_vnd: undefined },
+  ]) {
+    vi.mocked(api).mockResolvedValueOnce({ ...order, ...bad });
+    await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
+  }
+});
+
+it("matches the payment QR against the money due, not the total", async () => {
+  const qr = (amount: number) => ({
+    bank_bin: "970436",
+    bank_name: "Vietcombank",
+    account_number: "123456789",
+    account_name: "NATURAL FARMING VIETNAM",
+    amount_vnd: amount,
+    transfer_content: "SO261209AB12CD34",
+    qr_payload: {
+      acqId: "970436",
+      accountNo: "123456789",
+      accountName: "NATURAL FARMING VIETNAM",
+      amount,
+      addInfo: "SO261209AB12CD34",
+    },
+  });
+  const total = Number(order.total_vnd);
+  const part = { ...order, coins_used: "1000", amount_due_vnd: String(total - 1000) };
+  vi.mocked(api).mockResolvedValueOnce({ ...part, payment_qr: qr(total - 1000) });
+  await expect(getStoreOrder(order.id)).resolves.toMatchObject({ coins_used: "1000" });
+  vi.mocked(api).mockResolvedValueOnce({ ...part, payment_qr: qr(total) });
   await expect(getStoreOrder(order.id)).rejects.toThrow("invalid_response");
 });

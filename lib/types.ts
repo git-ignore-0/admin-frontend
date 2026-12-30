@@ -464,6 +464,21 @@ export type InvitedAdminUser = {
   referred_at: string;
 };
 
+/** One change of a user's coins. `kind` may be newer than this CMS. */
+export type CoinTransaction = {
+  id: string;
+  kind: string;
+  /** Positive when coins were added, negative when they were spent. */
+  amount: number;
+  /** `id` is null once the order was deleted. */
+  order: { id: string | null; reference_code: string };
+  by_shop: boolean;
+  actor: { id: string; name: string } | null;
+  created_at: string;
+};
+
+export type CoinHistoryMeta = PaginationMeta & { balance: number };
+
 export type AdminUserAccountAction = "suspend" | "reactivate" | "reset-password";
 
 export type UserShippingAddress = {
@@ -848,7 +863,8 @@ export type StoreOrderSource = "customer" | "admin" | "csa_round";
 
 export type StorePaymentStatus = "not_required" | "unconfirmed" | "received" | "refunded";
 
-export type StorePaymentMethod = "cash" | "bank_transfer";
+/** Core records "coins" itself when they cover the whole order. */
+export type StorePaymentMethod = "cash" | "bank_transfer" | "coins";
 
 export type SortDirection = "asc" | "desc";
 export type ListSort<C extends string = string> = `${C}_${SortDirection}`;
@@ -990,12 +1006,13 @@ export type StoreOrderCoupon = Pick<
 
 export type StoreReturnDisposition = "restock" | "discard";
 
-export type StoreReturnAllocationChoice = {
-  allocation_id: string;
-  disposition: StoreReturnDisposition;
-};
+/** Units, or grams for a weighed product, of one order line. */
+export type StoreReturnLine = { line_id: string; quantity: number };
 
-/** The buyer's (or the Admin's, for a guest) one request to return an order. */
+/** `disposition` is left out for goods that never came from a Farm's stock. */
+export type StoreReturnLineChoice = StoreReturnLine & { disposition?: StoreReturnDisposition };
+
+/** An order's one return request, sent by the buyer or recorded by the Admin. */
 export type StoreReturnRequest = {
   status: "pending" | "approved" | "rejected";
   reason: string;
@@ -1003,24 +1020,37 @@ export type StoreReturnRequest = {
   created_at: string;
   decided_at: string | null;
   refund_vnd: string;
+  /** The part of `refund_vnd` given as xu; the rest was paid by hand. */
+  refund_coins: string;
+  /** The amount is null until decided, and on returns made before products were chosen. */
+  lines: Array<{
+    line_id: string;
+    requested_quantity: number;
+    approved_quantity: number | null;
+    refund_vnd: string | null;
+  }>;
   images: Array<{ url: string }>;
 };
 
-/** What approving would do; Core sends it only while approval is possible. */
+/** What approving these lines would do, computed by Core and never saved. */
 export type StoreReturnPreview = {
   refund_vnd: string;
-  quota_units: string;
+  refund_method: "coins" | "manual";
   referral_points: number;
-  allocations: Array<{
-    allocation_id: string;
-    can_restock: boolean;
-    blocked_reason: "expired" | "cancelled" | null;
-  }>;
+  lines: Array<
+    StoreReturnLine & {
+      refund_vnd: string;
+      takes_stock: boolean;
+      can_restock: boolean;
+      blocked_reason: "expired" | "cancelled" | null;
+    }
+  >;
 };
 
 export type StoreOrder = {
   return_request?: StoreReturnRequest | null;
-  return_preview?: StoreReturnPreview | null;
+  /** Some products came back; the order itself stays completed. */
+  partially_returned?: boolean;
   buyer_user_id?: string | null;
   /** Present on Admin-created orders only. */
   creation?: { actor_id: string | null };
@@ -1074,6 +1104,10 @@ export type StoreOrder = {
   shipping_discount_reason: string | null;
   total_vnd: string;
   ordered_total_vnd: string;
+  /** Coins paying part of the total. A cancelled order keeps the count it gave back. */
+  coins_used: string;
+  /** The total less the coins: what the buyer pays in money, whether or not they have. */
+  amount_due_vnd: string;
   server_time: string;
   confirmed_at: string | null;
   confirmed_by: string | null;

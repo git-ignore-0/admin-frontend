@@ -76,6 +76,7 @@ admin/store-orders/{order}/start-delivery	POST	no
 admin/store-orders/{order}/cancel	POST	no
 admin/store-orders/{order}/record-payment	POST	no
 admin/store-orders/{order}/deliver	POST	no
+admin/store-orders/{order}/return/preview	POST	no
 admin/store-orders/{order}/delivery-date	POST	no
 admin/store-orders/{order}/delete	POST	no
 admin/site-settings	GET,PATCH	no
@@ -100,6 +101,7 @@ admin/testimonials/{testimonial}/unpublish	POST	yes
 admin/users	GET,POST	no
 admin/users/{user}	GET	no
 admin/users/{user}/invited-users	GET	no
+admin/users/{user}/coins	GET	no
 admin/users/{user}/points	GET,POST	no
 admin/users/{user}/suspend	POST	no
 admin/users/{user}/reactivate	POST	no

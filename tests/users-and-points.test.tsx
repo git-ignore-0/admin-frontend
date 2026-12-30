@@ -31,6 +31,8 @@ const router = vi.hoisted(() => ({
   prefetch: vi.fn(),
 }));
 vi.mock("@/lib/client-api", () => ({ api: vi.fn(), apiEnvelope: vi.fn() }));
+// It reads on its own; user-coins.test.tsx covers it inside the user detail.
+vi.mock("@/components/user-coins", () => ({ UserCoinsSection: () => null }));
 vi.mock("next/navigation", async () => {
   const { useMemo, useSyncExternalStore } = await import("react");
   const subscribe = (notify: () => void) => {

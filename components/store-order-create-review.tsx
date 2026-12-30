@@ -162,8 +162,13 @@ export function OrderReviewFields({
           discount={quote.discount_amount_vnd}
           shipping={quote.shipping_fee_vnd}
           total={quote.total_vnd}
+          coins={quote.coins_used}
         />
-        <StoreOrderProspectiveStatus status={status} total={quote.total_vnd} />
+        <StoreOrderProspectiveStatus
+          status={status}
+          total={quote.total_vnd}
+          coins={quote.coins_used}
+        />
       </Stack>
     </Stack>
   );

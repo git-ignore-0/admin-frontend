@@ -9,9 +9,13 @@ import type { StoreOrder } from "@/lib/types";
 export function StoreOrderStatusBadge({
   order,
 }: {
-  order: Pick<StoreOrder, "status" | "csa" | "payment_status" | "return_request">;
+  order: Pick<
+    StoreOrder,
+    "status" | "csa" | "payment_status" | "return_request" | "partially_returned"
+  >;
 }) {
   const { locale } = useAdminI18n();
+  const c = storeOrdersCopy(locale);
   const status = order.status;
   return (
     <>
@@ -22,8 +26,9 @@ export function StoreOrderStatusBadge({
         label={storeOrderStatusLabel(status, locale)}
       />
       {order.return_request?.status === "pending" && (
-        <Badge color="yellow">{storeOrdersCopy(locale).returnPending}</Badge>
+        <Badge color="yellow">{c.returnPending}</Badge>
       )}
+      {order.partially_returned && <Badge color="neutral">{c.returnPartly}</Badge>}
     </>
   );
 }

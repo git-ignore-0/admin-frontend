@@ -13,7 +13,11 @@ import { farmSupplyKey } from "@/lib/farm-query";
 import { stockReportKey } from "@/lib/stock-ledger-api";
 import { deleteStoreOrder } from "@/lib/store-orders";
 import type { StoreOrder } from "@/lib/types";
-import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
+import {
+  coinOrderFields,
+  sourceLineFixture,
+  storeOrderFixture,
+} from "@/tests/store-orders-fixture";
 
 vi.mock("@/lib/client-api", async () => {
   const { createStoreOrderApiMock } = await import("@/tests/store-orders-fixture");
@@ -125,6 +129,20 @@ it("offers no delete for an order the customer placed", async () => {
   expect(screen.queryByRole("button", { name: "Xóa đơn" })).not.toBeInTheDocument();
 });
 
+it("does not blame a payment when an order paid only in coins cannot be deleted", async () => {
+  view(
+    adminOrder({
+      status: "completed",
+      payment_status: "received",
+      payment_method: "coins",
+      allowed_actions: [],
+    }),
+  );
+  const button = await screen.findByRole("button", { name: "Xóa đơn" });
+  fireEvent.mouseEnter(button.parentElement!);
+  expect(await screen.findByText("Đơn này không còn xóa được.")).toBeInTheDocument();
+});
+
 it("says where the stock goes, deletes, and leaves for the order list", async () => {
   const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
   const order = adminOrder();
@@ -145,6 +163,16 @@ it("says where the stock goes, deletes, and leaves for the order list", async ()
   expect(screen.queryByRole("button", { name: "Thử lại" })).not.toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: stockReportKey });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: farmSupplyKey(farmA) });
+});
+
+it.each([
+  ["preparing", true],
+  // Its coins went back when it was cancelled.
+  ["cancelled", false],
+] as const)("says a deleted %s order gives its coins back: %s", async (status, shown) => {
+  view(adminOrder({ ...coinOrderFields, status, allowed_actions: ["delete"] }));
+  const dialog = await openDelete();
+  expect(within(dialog).queryAllByText("Xu trả lại khách: 25.000 xu")).toHaveLength(shown ? 1 : 0);
 });
 
 it("says an order that never took stock leaves the stock alone", async () => {

@@ -9,8 +9,13 @@ import type { AdminLocale } from "@/lib/admin-i18n";
 import { api } from "@/lib/client-api";
 import type { StoreOrder } from "@/lib/types";
 import { selectOption } from "@/tests/select-option";
-import { sourceLineFixture, storeOrderFixture } from "@/tests/store-orders-fixture";
+import {
+  coinOrderFields,
+  sourceLineFixture,
+  storeOrderFixture,
+} from "@/tests/store-orders-fixture";
 
+vi.mock("@/components/stock-receipt-dialog", () => import("@/tests/stock-receipt-dialog-mock"));
 vi.mock("@/lib/client-api", async () => {
   const { createStoreOrderApiMock } = await import("@/tests/store-orders-fixture");
   return createStoreOrderApiMock();
@@ -109,6 +114,33 @@ describe("Store order actions", () => {
     expect(await screen.findByRole("button", { name: "Chuẩn bị hàng" })).toBeVisible();
     expect(vi.mocked(api).mock.calls[1][0]).toBe(`admin/store-orders/${item.id}/confirm`);
     expect(body(1)).toEqual({ idempotency_key: "00000000-0000-4000-8000-000000000001" });
+  });
+
+  it("fills in the Farm Core suggests once the order is confirmed", async () => {
+    // Core suggests no Farm while the order waits, however much stock there is.
+    const waiting = storeOrderFixture();
+    const source = sourceLineFixture(
+      waiting.lines[0],
+      [{ farm_id: farmA, farm_name: "Vườn A", available_quantity: 3, eligible: false }],
+      null,
+      farmA,
+    );
+    view({
+      ...waiting,
+      source_inventory: {
+        refresh_required_before_prepare: true,
+        lines: [source],
+        product_reservations: [],
+        candidates: [],
+      },
+    });
+    const dialog = await open("Xác nhận đơn");
+    vi.mocked(api).mockResolvedValueOnce(preparing({ confirmed_at: "2026-10-31T10:00:00Z" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Xác nhận đơn" }));
+    expect(await screen.findByRole("button", { name: "Chuẩn bị hàng" })).toBeEnabled();
+    const farm = screen.getByRole("combobox", { name: /Trang trại cung cấp/ });
+    expect(farm).toHaveValue("Vườn A · Còn 3");
+    expect(farm).not.toHaveAttribute("aria-invalid", "true");
   });
 
   it("prepares a zero-total order without recording payment", async () => {
@@ -719,6 +751,17 @@ describe("Editing lines while preparing", () => {
     expect(screen.queryByText("Cải ngọt")).toBeNull();
     expect(screen.getByRole("button", { name: "Chuẩn bị hàng" })).toBeDisabled();
     expect(screen.getByText("Lưu thay đổi trước khi chuẩn bị xong.")).toBeVisible();
+    // Beside "Add product", above the lines.
+    expect(
+      screen
+        .getByRole("button", { name: "Thêm sản phẩm" })
+        .compareDocumentPosition(screen.getByRole("button", { name: "Lưu thay đổi" })),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(
+      screen
+        .getByRole("button", { name: "Lưu thay đổi" })
+        .compareDocumentPosition(screen.getAllByRole("listitem")[0]),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
     const [kept, removed] = item.lines;
     const saved = editable({
@@ -786,7 +829,7 @@ describe("Editing lines while preparing", () => {
     expect(screen.getByRole("button", { name: "Lưu thay đổi" })).toBeEnabled();
   });
 
-  it("shows a problem about a Product no row holds under the list", async () => {
+  it("shows a problem about a Product no row holds above the list", async () => {
     const item = editable();
     view(item);
     const quantity = (
@@ -806,9 +849,47 @@ describe("Editing lines while preparing", () => {
       }),
     );
     fireEvent.change(quantity, { target: { value: "9" } });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Kho không còn đủ cho số lượng này.",
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Kho không còn đủ cho số lượng này.");
+    expect(alert.compareDocumentPosition(screen.getAllByRole("listitem")[0])).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
     );
+  });
+
+  it("reads the Farms of the order's own lines again once stock came in", async () => {
+    const item = editable();
+    const [short, other] = item.lines;
+    const stocked = (available: number) => ({
+      ...item,
+      source_inventory: {
+        refresh_required_before_prepare: true,
+        product_reservations: [],
+        candidates: [],
+        lines: [short, other].map((line) => {
+          const count = line === short ? available : 9;
+          const eligible = count >= line.quantity;
+          return sourceLineFixture(
+            line,
+            [{ farm_id: farmA, farm_name: "Vườn A", available_quantity: count, eligible }],
+            eligible ? farmA : null,
+            farmA,
+          );
+        }),
+      },
+    });
+    view(stocked(1));
+    const farm = await screen.findByRole("combobox", { name: /Trang trại cung cấp Rau muống/ });
+    expect(farm).toHaveAttribute("aria-invalid", "true");
+    // An edit not saved yet stays.
+    vi.mocked(api).mockResolvedValue(stocked(5));
+    const quantity = screen.getByRole("textbox", { name: "Số lượng thực tế · Cải ngọt" });
+    fireEvent.change(quantity, { target: { value: "2" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Nhập hàng cho Rau muống" }));
+    fireEvent.click(screen.getByRole("button", { name: "Received enough" }));
+    await waitFor(() => expect(farm).toHaveValue("Vườn A · Còn 5"));
+    expect(farm).not.toHaveAttribute("aria-invalid", "true");
+    expect(quantity).toHaveValue("2");
   });
 
   it("keeps the last item: it cannot be removed", async () => {
@@ -885,6 +966,23 @@ describe("Editing lines while preparing", () => {
     });
   });
 
+  it("shows what coins leave to collect after the save, as Core counts them", async () => {
+    const item = editable({
+      subtotal_vnd: "180000",
+      total_vnd: "195000",
+      coins_used: "150000",
+      amount_due_vnd: "45000",
+    });
+    view(item);
+    fireEvent.click(await screen.findByRole("button", { name: "Xóa Cải ngọt" }));
+    vi.mocked(api).mockResolvedValueOnce({
+      data: editable({ total_vnd: "105000", coins_used: "105000", amount_due_vnd: "0" }),
+      meta: { quota_eligible_product_ids: [] },
+    });
+    expect(await screen.findByText(/^Còn phải thu: 0\D*$/u)).toBeVisible();
+    expect(screen.getByText("Xu trả lại khách: 45.000 xu")).toBeVisible();
+  });
+
   it("keeps the customer's CSA round order to quantities and Farms", async () => {
     const item = editable({ allowed_actions: ["prepare", "cancel"] });
     view(item);
@@ -895,4 +993,74 @@ describe("Editing lines while preparing", () => {
     expect(screen.queryByRole("button", { name: "Xóa Cải ngọt" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Lưu thay đổi" })).toBeNull();
   });
+});
+
+it.each([
+  { quantity: "2", due: /^Còn phải thu\D*0\D*$/u, returned: "25.000 xu" },
+  { quantity: "5", due: /65\.000/u, returned: null },
+])("shows what coins leave to collect when $quantity are prepared", async (expected) => {
+  const item = preparing({ coins_used: "100000", amount_due_vnd: "5000" });
+  item.source_inventory.lines[0].farms[0].available_quantity = 5;
+  view(item);
+  fireEvent.change(await screen.findByRole("textbox", { name: "Số lượng thực tế · Rau muống" }), {
+    target: { value: expected.quantity },
+  });
+  const dialog = await open("Chuẩn bị hàng");
+  const row = (label: string) =>
+    within(dialog).queryByText(label, { selector: "dt" })?.parentElement ?? null;
+  expect(row("Còn phải thu")).toHaveTextContent(expected.due);
+  if (expected.returned) expect(row("Xu trả lại khách")).toHaveTextContent(expected.returned);
+  else expect(row("Xu trả lại khách")).toBeNull();
+});
+
+it("asks only for the money coins did not cover", async () => {
+  view(
+    storeOrderFixture({
+      ...coinOrderFields,
+      status: "delivered",
+      delivered_at: "2026-10-31T09:00:00Z",
+    }),
+  );
+  const dialog = await open("Ghi nhận thanh toán");
+  const due = within(dialog).getByText("Còn phải thu", { selector: "dt" }).parentElement!;
+  expect(due).toHaveTextContent(/80.000/);
+  fireEvent.click(within(dialog).getByRole("combobox", { name: "Phương thức thanh toán" }));
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Tiền mặt",
+    "Chuyển khoản",
+  ]);
+});
+
+it("cancels an order paid only in coins without asking about money", async () => {
+  const item = preparing({
+    coins_used: "105000",
+    amount_due_vnd: "0",
+    payment_status: "received",
+    payment_method: "coins",
+  });
+  view(item);
+  const dialog = await open("Hủy đơn");
+  expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
+  const coins = within(dialog).getByText("Xu trả lại khách", { selector: "dt" }).parentElement!;
+  expect(coins).toHaveTextContent("105.000 xu");
+  expect(within(dialog).queryByText("Tiền trả lại khách")).not.toBeInTheDocument();
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Lý do hủy" }), {
+    target: { value: "Khách đổi ý" },
+  });
+  vi.mocked(api).mockResolvedValueOnce({ ...item, status: "cancelled" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Hủy đơn" }));
+  await waitFor(() => expect(vi.mocked(api).mock.calls).toHaveLength(2));
+  expect(body(1)).toEqual({ idempotency_key: expect.any(String), reason: "Khách đổi ý" });
+});
+
+it("splits what a cancelled order gives back into coins and money", async () => {
+  view(preparing({ ...coinOrderFields, payment_status: "received", payment_method: "cash" }));
+  const dialog = await open("Hủy đơn");
+  expect(
+    within(dialog).getByRole("checkbox", { name: /đã hoàn tiền cho khách/ }),
+  ).not.toBeChecked();
+  const value = (label: string) =>
+    within(dialog).getByText(label, { selector: "dt" }).parentElement!;
+  expect(value("Xu trả lại khách")).toHaveTextContent("25.000 xu");
+  expect(value("Tiền trả lại khách")).toHaveTextContent(/80.000/);
 });

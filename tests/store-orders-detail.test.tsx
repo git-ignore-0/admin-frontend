@@ -383,6 +383,7 @@ describe("Store order detail", () => {
         shipping_fee_vnd: "0",
         total_vnd: "0",
         ordered_total_vnd: "0",
+        amount_due_vnd: "0",
         payment_status: "not_required",
         lines: [
           {
@@ -405,7 +406,7 @@ describe("Store order detail", () => {
     const header = screen.getByRole("heading", { name: "NFV-STORE-001" }).closest("header")!;
     expect(header.querySelectorAll(".mantine-Badge-root")).toHaveLength(1);
     expect(screen.queryByText("Dùng điểm CSA")).not.toBeInTheDocument();
-    const total = within(screen.getByRole("complementary")).getByText("Tổng phải trả");
+    const total = within(screen.getByRole("complementary")).getByText("Tổng cộng");
     expect(within(total.parentElement!).getByText(/^0\s*₫$/u)).toBeVisible();
     expect(
       screen.queryByRole("heading", { name: "Thông tin chuyển khoản" }),

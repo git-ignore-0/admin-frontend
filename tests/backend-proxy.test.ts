@@ -460,6 +460,7 @@ describe("admin backend proxy", () => {
       { suffix: [], tail: "?has_csa_membership=true&include_csa=true&csa_status=frozen&locale=en" },
       { suffix: [userId], tail: `/${userId}?locale=en` },
       { suffix: [userId, "invited-users"], tail: `/${userId}/invited-users?page=2` },
+      { suffix: [userId, "coins"], tail: `/${userId}/coins?page=1` },
       { suffix: [userId, "points"], tail: `/${userId}/points?page=3` },
     ])("preserves GET /users$tail", async ({ suffix, tail }) => {
       const path = ["admin", "users", ...suffix];
@@ -1328,6 +1329,9 @@ describe("admin backend proxy", () => {
     { path: ["admin", "users", membershipId, "invited-users"], search: "?page=10001" },
     { path: ["admin", "users", membershipId, "invited-users"], search: "?page=1&page=2" },
     { path: ["admin", "users", membershipId, "invited-users"], search: "?locale=en" },
+    { path: ["admin", "users", membershipId, "coins"], search: "?page=0" },
+    { path: ["admin", "users", membershipId, "coins"], search: "?page=1&page=2" },
+    { path: ["admin", "users", membershipId, "coins"], search: "?locale=en" },
     { path: ["admin", "users", "invalid", "invited-users"], search: "?page=1" },
     { path: ["admin", "users"], search: "?page=10001" },
     { path: ["admin", "users"], search: "?locale=en" },

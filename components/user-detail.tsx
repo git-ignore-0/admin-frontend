@@ -26,7 +26,6 @@ import {
   type ComponentProps,
   type MouseEvent,
   type ReactNode,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -41,12 +40,14 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { useIsAdminQueryScopeCurrent } from "@/components/admin-query-provider";
 import { ListState } from "@/components/list-state";
 import { Status } from "@/components/nfv-controls";
-import { Pagination } from "@/components/pagination";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { recordDetailDrawer } from "@/components/record-detail-drawer";
 import { RecoveryAlert } from "@/components/recovery-alert";
 import { useToast } from "@/components/toast-provider";
 import { UserAccountDialog, type UserAccountDialogAction } from "@/components/user-account-dialog";
+import { UserCoinsSection } from "@/components/user-coins";
+import { UserDetailSection } from "@/components/user-detail-section";
+import { UserDetailTable, type UserTableNavigation } from "@/components/user-detail-table";
 import { UserEmail } from "@/components/user-email";
 import { UserInternalTextsSection } from "@/components/user-internal-texts";
 import { UserShippingAddressSection } from "@/components/user-shipping-address";
@@ -62,7 +63,7 @@ import {
 import { UUID_PATH_SEGMENT } from "@/lib/backend-target";
 import { api } from "@/lib/client-api";
 import { requestErrorMessage, type ClientApiError } from "@/lib/client-error";
-import type { AdminAccountSummary, AdminUserDetail, PaginationMeta } from "@/lib/types";
+import type { AdminAccountSummary, AdminUserDetail } from "@/lib/types";
 
 const drawerZIndex = getDefaultZIndex("modal") - 1;
 const longText = { overflowWrap: "anywhere" } as const;
@@ -282,6 +283,9 @@ function UserDetailView({
           <UserDetails
             user={user}
             navigationBlocked={navigationBlocked}
+            coinsSection={
+              <UserCoinsSection userId={userId} navigationBlocked={navigationBlocked} />
+            }
             addressSection={
               <UserShippingAddressSection
                 key={
@@ -490,19 +494,6 @@ function UserDetailIdentity({ title, user }: { title: ReactNode; user?: AdminUse
   );
 }
 
-function UserDetailSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <Paper component="section" p="md">
-      <Stack gap="sm">
-        <Title order={2} size="md" fw={600}>
-          {title}
-        </Title>
-        {children}
-      </Stack>
-    </Paper>
-  );
-}
-
 function UserSummaryContent({
   icon,
   title,
@@ -578,11 +569,13 @@ function UserDetails({
   navigationBlocked,
   addressSection,
   textsSection,
+  coinsSection,
 }: {
   user: AdminUserDetail;
   navigationBlocked: boolean;
   addressSection: ReactNode;
   textsSection: ReactNode;
+  coinsSection: ReactNode;
 }) {
   const { locale, t } = useAdminI18n();
   const csa = user.csa_summary;
@@ -630,17 +623,13 @@ function UserDetails({
           description={user.points_balance === 1 ? t.users.pointUnit : t.users.pointsUnit}
         />
       </SimpleGrid>
+      {coinsSection}
       {addressSection}
       {textsSection}
       <UserReferrals key={user.id} user={user} navigationBlocked={navigationBlocked} />
     </>
   );
 }
-
-type InviteesNavigation = {
-  page: number;
-  previous?: { meta: PaginationMeta; accessRevision: number };
-};
 
 function UserReferrals({
   user,
@@ -651,7 +640,7 @@ function UserReferrals({
 }) {
   const { locale, t } = useAdminI18n();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [navigation, setNavigation] = useState<InviteesNavigation>({ page: 1 });
+  const [navigation, setNavigation] = useState<UserTableNavigation>({ page: 1 });
   const clipboard = useClipboard({ timeout: 1_000 });
   const helperId = useId();
   const count = new Intl.NumberFormat(locale).format(user.invited_count);
@@ -748,132 +737,61 @@ function UserReferrals({
 
 function InvitedUsersPage({
   userId,
-  navigation: { page, previous },
+  navigation,
   label,
   navigationBlocked,
   onNavigate,
 }: {
   userId: string;
-  navigation: InviteesNavigation;
+  navigation: UserTableNavigation;
   label: string;
   navigationBlocked: boolean;
-  onNavigate: (navigation: InviteesNavigation) => void;
+  onNavigate: (navigation: UserTableNavigation) => void;
 }) {
   const { t } = useAdminI18n();
-  const query = useAdminInvitedUsers(userId, page);
-  const list = useRef<HTMLDivElement>(null);
-  const { accessRevision, accessDenied } = query;
-  const { data: invitees, meta } = query.data ?? {};
-  const lastPage = meta ? Math.max(1, Math.ceil(meta.total / meta.page_size)) : page;
-  const lastAuthorizedMeta =
-    previous && previous.accessRevision === accessRevision ? previous.meta : undefined;
-  const pager = accessDenied ? undefined : (meta ?? lastAuthorizedMeta);
-
-  useEffect(() => {
-    if (meta && page > lastPage) {
-      onNavigate({ page: lastPage, previous: { meta, accessRevision } });
-    }
-  }, [accessRevision, lastPage, meta, onNavigate, page]);
-  const error = query.accessDenied
-    ? t.common.forbidden
-    : query.error
-      ? requestErrorMessage(query.error, t)
-      : query.waitingForConnection
-        ? t.users.offline
-        : "";
-  const loading = query.isFetching || ((query.isPending || page > lastPage) && !error);
-
-  function preserveFocus() {
-    if (list.current?.contains(document.activeElement)) {
-      list.current.focus({ preventScroll: true });
-    }
-  }
+  const query = useAdminInvitedUsers(userId, navigation.page);
 
   return (
-    <Stack ref={list} role="group" aria-label={label} tabIndex={-1} miw={0} gap="xs">
-      {invitees && invitees.length > 0 && (
-        <Table.ScrollContainer
-          type="native"
-          minWidth={400}
-          role="group"
-          aria-label={label}
-          tabIndex={0}
-          style={{ outlineOffset: -2 }}
-        >
-          <Table
-            aria-label={label}
-            withRowBorders
-            highlightOnHover={false}
-            horizontalSpacing="xs"
-            verticalSpacing="xs"
-            layout="fixed"
-            styles={{ th: { backgroundColor: "transparent" } }}
-          >
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th scope="col" w="50%">
-                  {t.common.users}
-                </Table.Th>
-                <Table.Th scope="col">{t.users.shortStatus}</Table.Th>
-                <Table.Th scope="col">{t.users.invitedAt}</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {invitees.map((invitee) => (
-                <Table.Tr key={invitee.id}>
-                  <Table.Td>
-                    <Stack gap={0} style={longText}>
-                      <Text size="md" fw={600}>
-                        {invitee.name}
-                      </Text>
-                      <Text size="sm" c="dimmed">
-                        {invitee.email || t.users.emailMissing}
-                      </Text>
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>
-                    <UserStatus status={invitee.status} />
-                  </Table.Td>
-                  <Table.Td style={{ whiteSpace: "nowrap" }}>
-                    <Text component="time" dateTime={invitee.referred_at} size="md">
-                      {formatAdminDate(invitee.referred_at)}
-                    </Text>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
+    <UserDetailTable
+      query={query}
+      navigation={navigation}
+      onNavigate={onNavigate}
+      navigationBlocked={navigationBlocked}
+      label={label}
+      minWidth={400}
+      loadingLabel={t.users.invitedLoading}
+      empty={t.users.invitedEmpty}
+      columns={
+        <>
+          <Table.Th scope="col" w="50%">
+            {t.common.users}
+          </Table.Th>
+          <Table.Th scope="col">{t.users.shortStatus}</Table.Th>
+          <Table.Th scope="col">{t.users.invitedAt}</Table.Th>
+        </>
+      }
+      renderRow={(invitee) => (
+        <>
+          <Table.Td>
+            <Stack gap={0} style={longText}>
+              <Text size="md" fw={600}>
+                {invitee.name}
+              </Text>
+              <Text size="sm" c="dimmed">
+                {invitee.email || t.users.emailMissing}
+              </Text>
+            </Stack>
+          </Table.Td>
+          <Table.Td>
+            <UserStatus status={invitee.status} />
+          </Table.Td>
+          <Table.Td style={{ whiteSpace: "nowrap" }}>
+            <Text component="time" dateTime={invitee.referred_at} size="md">
+              {formatAdminDate(invitee.referred_at)}
+            </Text>
+          </Table.Td>
+        </>
       )}
-      <ListState
-        embedded
-        hasData={invitees !== undefined}
-        isEmpty={invitees?.length === 0}
-        loading={loading}
-        loadingLabel={t.users.invitedLoading}
-        empty={t.users.invitedEmpty}
-        error={error}
-        onRetry={() => {
-          preserveFocus();
-          void query.refetch({ cancelRefetch: false });
-        }}
-        retryLabel={t.common.retry}
-      />
-      {pager && page <= lastPage && pager.total > pager.page_size && (
-        <Pagination
-          disabled={navigationBlocked || query.isFetching || query.waitingForConnection}
-          page={page}
-          total={pager.total}
-          pageSize={pager.page_size}
-          onPage={(nextPage) => {
-            preserveFocus();
-            onNavigate({ page: nextPage, previous: { meta: pager, accessRevision } });
-          }}
-          previousLabel={t.common.previous}
-          nextLabel={t.common.next}
-          summary={t.common.pagination}
-        />
-      )}
-    </Stack>
+    />
   );
 }

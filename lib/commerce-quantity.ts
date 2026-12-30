@@ -37,6 +37,11 @@ export function formatCommerceMoney(value: string, locale: AdminLocale) {
   }).format(amount);
 }
 
+/** Coins, worth one đồng each. */
+export function formatXu(value: string, locale: AdminLocale) {
+  return `${new Intl.NumberFormat(locale).format(/^\d+$/u.test(value) ? BigInt(value) : 0n)} xu`;
+}
+
 export function formatCommercePrice(value: string, locale: AdminLocale, mode?: CommerceSaleMode) {
   const amount = formatCommerceMoney(value, locale);
   return mode === "weight" ? `${amount}/kg` : amount;

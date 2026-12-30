@@ -73,6 +73,8 @@ export type StoreOrderQuoteInput = {
   customer_note?: string;
   /** Waiting orders of a system user only; Core checks it as it does at the website checkout. */
   coupon_code?: string;
+  /** System users only: spend as many of their coins as the total takes. */
+  use_coins?: true;
   shipping_fee_vnd?: StoreOrderMoneyInput;
   locale?: AdminLocale;
   include_line_snapshot: true;
@@ -124,6 +126,8 @@ export type StoreOrderQuote = {
   shipping_fee_vnd: string | null;
   suggested_shipping_fee_vnd: string | null;
   total_vnd: string | null;
+  /** Only when the request asked for coins; null while the total is unknown. */
+  coins_used?: string | null;
   lines: StoreOrderQuoteLine[];
   confirmation: string;
 };
@@ -336,7 +340,8 @@ function matchesRequestedCoupon(coupon: unknown, code: string | undefined) {
 }
 
 function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrderQuote {
-  if (!isApiObject(value) || Object.keys(value).length !== 15) throw invalidApiResponse();
+  if (!isApiObject(value) || Object.keys(value).length !== (requested.use_coins ? 16 : 15))
+    throw invalidApiResponse();
   const {
     delivery_date,
     shipping_address,
@@ -375,6 +380,14 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
   const suggested_shipping_fee_vnd = requireOptionalQuoteAmount(value.suggested_shipping_fee_vnd);
   const total_vnd = requireOptionalQuoteAmount(value.total_vnd);
   const discount_amount_vnd = requireQuoteAmount(value.discount_amount_vnd);
+  const coins_used = requested.use_coins && requireOptionalQuoteAmount(value.coins_used);
+  if (
+    coins_used !== undefined &&
+    ((coins_used === null) !== (total_vnd === null) ||
+      (coins_used !== null && BigInt(coins_used) > BigInt(total_vnd!)))
+  ) {
+    throw invalidApiResponse();
+  }
   const fee = requested.shipping_fee_vnd;
   if (
     fee === undefined
@@ -418,6 +431,7 @@ function requireQuote(value: unknown, requested: StoreOrderQuoteInput): StoreOrd
     shipping_fee_vnd,
     suggested_shipping_fee_vnd,
     total_vnd,
+    ...(coins_used !== undefined && { coins_used }),
     lines,
     confirmation,
   };

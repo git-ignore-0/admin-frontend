@@ -3,7 +3,7 @@
 import { StoreOrderPrintHeader } from "@/components/store-order-print-header";
 import { formatAdminDate } from "@/lib/admin-date";
 import type { AdminLocale } from "@/lib/admin-i18n";
-import { formatCommerceQuantity, formatCommercePrice } from "@/lib/commerce-quantity";
+import { formatCommerceQuantity, formatCommercePrice, formatXu } from "@/lib/commerce-quantity";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import {
   invoiceLineLabels,
@@ -12,7 +12,7 @@ import {
   storeOrderInvoiceSeller,
   storeOrderQrImageUrl,
 } from "@/lib/store-order-invoice";
-import { formatStoreMoney } from "@/lib/store-orders";
+import { formatStoreMoney, storeCoinOrderDue, isRefundedInCoins } from "@/lib/store-orders";
 import { storeOrdersCopy } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
 
@@ -47,7 +47,8 @@ export function StoreOrderInvoice({
 
   const seller = storeOrderInvoiceSeller;
   const recipient = order.shipping_address;
-  const total = formatStoreMoney(order.total_vnd, locale);
+  const amountDue = storeCoinOrderDue(order);
+  const coinsLabel = order.status === "cancelled" ? "coinsReturned" : "coinsUsed";
   const money = (value: string) => formatStoreMoney(value, locale);
 
   return (
@@ -88,7 +89,12 @@ export function StoreOrderInvoice({
         )}
         <dt>{pair(c.paymentStatus, sub.paymentStatus)}</dt>
         <dd>
-          {pair(c.paymentStatuses[order.payment_status], sub.paymentStatuses[order.payment_status])}
+          {isRefundedInCoins(order)
+            ? pair(orders.refundedInCoins, secondaryOrders.refundedInCoins)
+            : pair(
+                c.paymentStatuses[order.payment_status],
+                sub.paymentStatuses[order.payment_status],
+              )}
         </dd>
       </dl>
 
@@ -178,8 +184,23 @@ export function StoreOrderInvoice({
           </tr>
           <tr className={styles.strong}>
             <th scope="row">{pair(c.total, sub.total)}</th>
-            <td>{total}</td>
+            <td>{money(order.total_vnd)}</td>
           </tr>
+          {order.coins_used !== "0" && (
+            <tr>
+              <th scope="row">{pair(orders[coinsLabel], secondaryOrders[coinsLabel])}</th>
+              <td>
+                {coinsLabel === "coinsUsed" && "−"}
+                {formatXu(order.coins_used, locale)}
+              </td>
+            </tr>
+          )}
+          {amountDue !== null && (
+            <tr className={styles.strong}>
+              <th scope="row">{pair(orders.amountDue, secondaryOrders.amountDue)}</th>
+              <td>{money(amountDue)}</td>
+            </tr>
+          )}
         </tbody>
       </table>
 
@@ -211,7 +232,7 @@ export function StoreOrderInvoice({
 
       <footer className={styles.footer}>
         <span>
-          {order.reference_code} · {total}
+          {order.reference_code} · {money(amountDue ?? order.total_vnd)}
         </span>
       </footer>
     </article>
