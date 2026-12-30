@@ -215,7 +215,11 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return path.length === 3 && normalizedMethod === "GET";
     if (action === "return")
-      return path.length === 5 && normalizedMethod === "POST" && /^(approve|reject)$/u.test(extra!);
+      return (
+        path.length === 5 &&
+        normalizedMethod === "POST" &&
+        /^(preview|approve|reject)$/u.test(extra!)
+      );
     if (action === "edit-lines" && path.length === 5)
       return normalizedMethod === "POST" && extra === "preview";
     return (
@@ -279,7 +283,7 @@ export function isAllowedBackendRequest(method: string, path: string[]) {
     if (!UUID_PATH_SEGMENT.test(id)) return false;
     if (action === undefined) return READ.has(normalizedMethod);
     if (action === "points") return CRUD_COLLECTION.has(normalizedMethod);
-    if (action === "invited-users") return READ.has(normalizedMethod);
+    if (action === "invited-users" || action === "coins") return READ.has(normalizedMethod);
     if (action === "shipping-address" || action === "internal-texts") {
       return normalizedMethod === "PUT";
     }

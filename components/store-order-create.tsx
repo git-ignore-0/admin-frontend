@@ -37,6 +37,7 @@ import { StoreOrderProductPicker } from "@/components/store-order-product-picker
 import { useToast } from "@/components/toast-provider";
 import { useVietnamDay } from "@/components/use-vietnam-day";
 import { formatAdminDate } from "@/lib/admin-date";
+import { useAdminUserCoins } from "@/lib/admin-users-query";
 import {
   getAdminStoreOrderFarmOptions,
   storeOrderFarmOptionsKey,
@@ -227,7 +228,7 @@ export function StoreOrderCreate({
       setDraft(draft);
       setShowErrors(true);
       if (isUnsupportedAreaRejection(issue)) refreshRejectedArea(draft);
-      refreshRejectedFarmOptions(issue);
+      refreshRejectedChoices(issue);
     },
     onAccessDenied: resetDraft,
   });
@@ -239,6 +240,7 @@ export function StoreOrderCreate({
   const protectedError = quoteError && isProtectedDataError(quoteError);
   const locked = Boolean(intent || recovery || protectedError);
   const buyer = useStoreOrderBuyer(baseDraft.buyerType === "user" ? baseDraft.userId : null);
+  const coins = useAdminUserCoins(baseDraft.buyerType === "user" ? baseDraft.userId : null, 1);
   const guestAddress = useAddressFields(
     baseDraft.guest,
     baseDraft.buyerType === "guest" && !locked,
@@ -385,8 +387,9 @@ export function StoreOrderCreate({
     void guestAddress.query.refetch({ cancelRefetch: false });
   }
 
-  function refreshRejectedFarmOptions(error: unknown) {
+  function refreshRejectedChoices(error: unknown) {
     if (!(error instanceof Error) || isProtectedDataError(error)) return;
+    if (error.message === "store_requote_required" && draft.useCoins) void coins.refetch();
     if (
       error.message === "store_stock_changed" ||
       error.message === "store_farm_invalid" ||
@@ -456,7 +459,7 @@ export function StoreOrderCreate({
     reportQuoteError(error);
     setValidationAttempt((version) => version + 1);
     if (isUnsupportedAreaRejection(error)) refreshRejectedArea(draft);
-    refreshRejectedFarmOptions(error);
+    refreshRejectedChoices(error);
   }
 
   async function reviewOrder(event: FormEvent<HTMLFormElement>) {
@@ -970,6 +973,9 @@ export function StoreOrderCreate({
                       ? (couponCode) => update((previous) => ({ ...previous, couponCode }))
                       : undefined
                   }
+                  coinBalance={coins.data?.meta.balance}
+                  useCoins={draft.useCoins}
+                  onUseCoinsChange={(useCoins) => update((previous) => ({ ...previous, useCoins }))}
                   onShippingChange={(shippingFee, shippingFeeRejected = false) =>
                     update((previous) => ({
                       ...previous,
@@ -985,6 +991,14 @@ export function StoreOrderCreate({
                     retryLabel={t.common.retry}
                     loading={feeQuery.isFetching}
                     onRetry={() => void feeQuery.refetch()}
+                  />
+                )}
+                {coins.error && !locked && (
+                  <RecoveryAlert
+                    message={copy.coinsLoadError}
+                    retryLabel={t.common.retry}
+                    loading={coins.isFetching}
+                    onRetry={() => void coins.refetch()}
                   />
                 )}
               </Stack>

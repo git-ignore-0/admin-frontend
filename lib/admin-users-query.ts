@@ -16,6 +16,7 @@ import {
   requireAdminCsaSummary,
   requireAdminUserDetail,
   requireAdminUserRecord,
+  requireCoinTransaction,
   requireInvitedUserRecord,
 } from "@/lib/admin-users";
 import { requirePaginatedList } from "@/lib/api-response";
@@ -29,6 +30,8 @@ import type {
   AdminUserListItem,
   AdminUserSort,
   AdminUserStatus,
+  CoinHistoryMeta,
+  CoinTransaction,
   InvitedAdminUser,
   MembershipStatus,
   PaginationMeta,
@@ -55,6 +58,7 @@ const usersKey = ["users"] as const;
 const listKey = [...usersKey, "list"] as const;
 const userKey = (id: string | null) => [...usersKey, "detail", id] as const;
 const invitedKey = (id: string | null, page: number) => [...usersKey, "invited", id, page] as const;
+const coinsKey = (id: string | null, page: number) => [...usersKey, "coins", id, page] as const;
 const accessKey = ["users-access"] as const;
 type UsersAccess = { status: "granted" | "denied"; revision: number };
 type UsersSnapshot<T> = { payload: T; accessRevision: number };
@@ -362,6 +366,29 @@ export function useAdminInvitedUsers(userId: string | null, page: number) {
             requireInvitedUserRecord,
             page,
           )
+      : null,
+  );
+}
+
+export function useAdminUserCoins(userId: string | null, page: number) {
+  const id = userId && UUID_PATH_SEGMENT.test(userId) ? userId.toLowerCase() : null;
+  return useAdminUsersRead(
+    coinsKey(id, page),
+    id
+      ? async (signal) => {
+          const result = requirePaginatedList(
+            await apiEnvelope<CoinTransaction[], CoinHistoryMeta>(
+              `admin/users/${id}/coins?page=${page}`,
+              { signal },
+            ),
+            requireCoinTransaction,
+            page,
+          );
+          if (!Number.isSafeInteger(result.meta.balance) || result.meta.balance < 0) {
+            throw invalidApiResponse();
+          }
+          return result;
+        }
       : null,
   );
 }

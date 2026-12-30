@@ -169,7 +169,7 @@ function invalidBackendQuery(request: NextRequest, path: string[]) {
             "csa_status",
             "locale",
           ]
-        : action === "invited-users"
+        : action === "invited-users" || action === "coins"
           ? ["page"]
           : ["locale"];
     if ([...params.keys()].some((key) => !allowed.includes(key) || params.getAll(key).length !== 1))

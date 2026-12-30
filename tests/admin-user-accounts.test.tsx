@@ -25,6 +25,8 @@ const router = vi.hoisted(() => ({
   prefetch: vi.fn(),
 }));
 const { push } = router;
+// It reads on its own; user-coins.test.tsx covers it inside the user detail.
+vi.mock("@/components/user-coins", () => ({ UserCoinsSection: () => null }));
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
   usePathname: () => window.location.pathname,

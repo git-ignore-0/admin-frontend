@@ -1042,7 +1042,7 @@ describe("Store order list", () => {
     selectOption(screen.getByRole("combobox", { name: "Trạng thái tiền" }), "unconfirmed");
     expect(screen.queryByRole("combobox", { name: "Sắp xếp" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Tổng phải trả" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tổng cộng" }));
 
     await waitFor(() => {
       const path = vi.mocked(apiEnvelope).mock.calls.at(-1)?.[0] as string;
@@ -1095,10 +1095,10 @@ describe("Store order list", () => {
 
     await screen.findByText("NFV-STORE-001");
     expect(heading("Đơn hàng")).toHaveAttribute("aria-sort", "descending");
-    expect(heading("Tổng phải trả")).not.toHaveAttribute("aria-sort");
+    expect(heading("Tổng cộng")).not.toHaveAttribute("aria-sort");
     for (const [name, sort, direction] of [
-      ["Tổng phải trả", "total_desc", "descending"],
-      ["Tổng phải trả", "total_asc", "ascending"],
+      ["Tổng cộng", "total_desc", "descending"],
+      ["Tổng cộng", "total_asc", "ascending"],
       ["Ngày giao", "delivery_date_desc", "descending"],
       ["Người nhận", "recipient_asc", "ascending"],
       ["Người nhận", "recipient_desc", "descending"],
@@ -1226,7 +1226,7 @@ it.each([
       "Người nhận",
       "Nguồn đơn",
       "Ngày giao",
-      "Tổng phải trả",
+      "Tổng cộng",
       "Trạng thái",
       "Trạng thái tiền",
       "Thao tác đơn hàng",
@@ -1239,7 +1239,7 @@ it.each([
       "Recipient",
       "Order source",
       "Delivery date",
-      "Amount due",
+      "Total",
       "Status",
       "Payment status",
       "Order actions",
@@ -1758,3 +1758,14 @@ it.each(["My draft", ""])(
     expect(next.getByRole("button", { name: "Save note" })).toBeDisabled();
   },
 );
+
+it("marks an order that was returned in part, which stays completed", async () => {
+  const row = storeOrderFixture({ status: "completed", partially_returned: true });
+  vi.mocked(apiEnvelope).mockResolvedValue({
+    data: [row],
+    meta: { page: 1, page_size: 20, total: 1 },
+  });
+  view("en");
+  expect(await screen.findByText("Partly returned")).toBeTruthy();
+  expect(screen.getAllByText("Completed").length).toBeGreaterThan(0);
+});

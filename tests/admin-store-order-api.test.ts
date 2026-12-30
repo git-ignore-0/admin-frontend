@@ -115,6 +115,34 @@ describe("Admin Store order quote contract", () => {
     expect(new Headers(request.headers).get("x-nfv-admin-request")).toBe("1");
   });
 
+  describe("with the buyer's coins", () => {
+    const withCoins = { ...input, use_coins: true } satisfies StoreOrderQuoteInput;
+
+    it("asks for them and reads how many the order would use", async () => {
+      const fetch = respond({ data: { ...quote, coins_used: "50000" } });
+      await expect(quoteAdminStoreOrder(withCoins)).resolves.toMatchObject({
+        coins_used: "50000",
+        total_vnd: "120000",
+      });
+      expect(JSON.parse(fetch.mock.calls[0][1].body).use_coins).toBe(true);
+    });
+
+    it.each([
+      ["no count although asked", {}],
+      ["more than the total", { coins_used: "120001" }],
+      ["no count beside a total", { coins_used: null }],
+      ["a malformed count", { coins_used: 5 }],
+    ])("rejects %s", async (_, coins) => {
+      respond({ data: { ...quote, ...coins } });
+      await expect(quoteAdminStoreOrder(withCoins)).rejects.toThrow("invalid_response");
+    });
+
+    it("rejects a count nobody asked for", async () => {
+      respond({ data: { ...quote, coins_used: "0" } });
+      await expect(quoteAdminStoreOrder(input)).rejects.toThrow("invalid_response");
+    });
+  });
+
   describe("with a discount code", () => {
     const coupon = {
       code: "SALE10",

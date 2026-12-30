@@ -611,6 +611,48 @@ describe("Store order products and sources", () => {
     expect(onEdit).not.toHaveBeenCalled();
   });
 
+  it("puts the receipt after the Farm, or after the quantity when no Farm shows", () => {
+    const base = storeOrderFixture({ status: "preparing" });
+    const [line] = base.lines;
+    const farm = { farm_id: "farm-a", farm_name: "Vườn A", eligible: true, available_quantity: 4 };
+    const order = {
+      ...base,
+      source_inventory: {
+        refresh_required_before_prepare: true,
+        candidates: [],
+        product_reservations: [],
+        lines: [sourceLineFixture(line, [farm], farm.farm_id)],
+      },
+    };
+    const edit = {
+      rows: storeLineEditDraftFromOrder<StoreProduct>(order, "vi"),
+      errors: new Map(),
+      disabled: false,
+      onAdd: vi.fn(),
+      onEdit: vi.fn(),
+      onRemove: vi.fn(),
+      onStockReceived: vi.fn(),
+    };
+    const list = (withFarm: boolean) => (
+      <AdminI18nProvider initialLocale="vi">
+        <StoreOrderProducts
+          order={order}
+          edit={edit}
+          prepare={withFarm ? prepareProps(order, vi.fn()) : undefined}
+        />
+      </AdminI18nProvider>
+    );
+    const { rerender } = render(list(true));
+    const receive = () => screen.getAllByRole("button", { name: "Nhập hàng cho Rau muống" });
+    const select = screen.getByRole("combobox", { name: /Trang trại cung cấp Rau muống/ });
+    expect(receive()).toHaveLength(1);
+    expect(select.compareDocumentPosition(receive()[0])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    rerender(list(false));
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(receive()).toHaveLength(1);
+  });
+
   it("locks an added Product's receipt until its Farms are read", () => {
     const order = storeOrderFixture({
       status: "preparing",

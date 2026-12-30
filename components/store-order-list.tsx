@@ -66,6 +66,7 @@ import {
   storeOrderStatuses,
   storeOrderListHref,
   type StoreOrderListContext,
+  isRefundedInCoins,
 } from "@/lib/store-orders";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import { storeOrdersCopy, storeOrderStatusLabel } from "@/lib/store-orders-copy";
@@ -370,7 +371,10 @@ export function StoreOrderList({ publicOrigin }: { publicOrigin: string | null }
                     </Stack>
                   </Table.Td>
                   <Table.Td>
-                    <StoreOrderPaymentStatus status={item.payment_status} />
+                    <StoreOrderPaymentStatus
+                      status={item.payment_status}
+                      inCoins={isRefundedInCoins(item)}
+                    />
                   </Table.Td>
                   <Table.Td>
                     <OrderMenu

@@ -51,6 +51,8 @@ export function createStoreOrderApiMock() {
     const [path, init] = args;
     // A preview is not a write: the queued snapshot is its whole envelope.
     if (path.endsWith("/edit-lines/preview")) return api(...args);
+    // Core previews a return as plain data; tests queue the data itself.
+    if (path.endsWith("/return/preview")) return { data: await api(...args) };
     const match = /^admin\/store-orders\/([^/]+)\/(return\/[^/]+|[^/]+)$/.exec(path);
     if (!match || init?.method !== "POST") throw new Error(`Unexpected request: ${path}`);
     const [, order_id, action] = match;
@@ -118,6 +120,8 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
     shipping_discount_reason: null,
     total_vnd: "105000",
     ordered_total_vnd: "105000",
+    coins_used: "0",
+    amount_due_vnd: "105000",
     coupon: null,
     discount_amount_vnd: "0",
     ordered_discount_amount_vnd: "0",
@@ -153,6 +157,8 @@ export function storeOrderFixture(overrides: Partial<StoreOrder> = {}): StoreOrd
     allocations: [],
     ...overrides,
   };
+  if (!Object.hasOwn(overrides, "amount_due_vnd"))
+    item.amount_due_vnd = (BigInt(item.total_vnd) - BigInt(item.coins_used)).toString();
   if (!Object.hasOwn(overrides, "allowed_actions")) item.allowed_actions = allowedActions(item);
   if (item.source_inventory && !Object.hasOwn(overrides, "source_inventory"))
     // Core lists only the lines still to prepare, not those removed while preparing.
@@ -201,6 +207,9 @@ function allowedActions(order: StoreOrder) {
     .concat(order.source === "admin" ? ["delete"] : []);
 }
 
+/** The fixture's 105.000đ, part of it paid in coins. */
+export const coinOrderFields = { coins_used: "25000", amount_due_vnd: "80000" };
+
 /** 10% off the fixture's 90.000đ of goods, ordered and not yet changed. */
 export const discountedOrderFields = {
   coupon: {
@@ -212,5 +221,6 @@ export const discountedOrderFields = {
   discount_amount_vnd: "9000",
   ordered_discount_amount_vnd: "9000",
   total_vnd: "96000",
+  amount_due_vnd: "96000",
   ordered_total_vnd: "96000",
 };

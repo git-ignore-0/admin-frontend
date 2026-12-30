@@ -5,11 +5,14 @@ import { AdminNavigationLink } from "@/components/admin-navigation-link";
 import { Status } from "@/components/nfv-controls";
 import { RecordDetailField, RecordDetailFields } from "@/components/record-detail-fields";
 import { couponOffer } from "@/lib/csa-coupons";
+import { formatXu } from "@/lib/commerce-quantity";
 import { formatVietnamPhone } from "@/lib/phone-number";
 import {
   formatStoreDeliveryDate,
   formatStoreMoney,
   formatStoreShippingBenefitDate,
+  storeCoinOrderDue,
+  isRefundedInCoins,
 } from "@/lib/store-orders";
 import {
   storeOrdersCopy,
@@ -32,7 +35,7 @@ export function PaymentRow({
   emphasis = false,
   caption,
 }: {
-  label: string;
+  label: ReactNode;
   children: ReactNode;
   emphasis?: boolean;
   caption?: string;
@@ -75,13 +78,21 @@ export function PaymentRow({
   );
 }
 
-export function StoreOrderPaymentStatus({ status }: { status: StorePaymentStatus }) {
+export function StoreOrderPaymentStatus({
+  status,
+  inCoins = false,
+}: {
+  status: StorePaymentStatus;
+  /** A refund that gave only coins back. */
+  inCoins?: boolean;
+}) {
   const { locale } = useAdminI18n();
+  const c = storeOrdersCopy(locale);
   return (
     <Status
       status={status}
       color={paymentStatusColors[status]}
-      label={storeOrdersCopy(locale).paymentStatuses[status]}
+      label={inCoins ? c.refundedInCoins : c.paymentStatuses[status]}
     />
   );
 }
@@ -95,6 +106,7 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
     0n,
   );
   const goods = BigInt(order.subtotal_vnd) + covered;
+  const amountDue = storeCoinOrderDue(order);
   const shippingBenefit =
     order.shipping_discount_reason === "csa_companion_delivery" && order.shipping_benefit;
 
@@ -102,7 +114,10 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
     <>
       <Stack component="dl" m={0} gap="xs">
         <PaymentRow label={c.detailPaymentStatus}>
-          <StoreOrderPaymentStatus status={order.payment_status} />
+          <StoreOrderPaymentStatus
+            status={order.payment_status}
+            inCoins={isRefundedInCoins(order)}
+          />
         </PaymentRow>
         <PaymentRow label={c.listedSubtotal}>
           {formatStoreMoney(goods.toString(), locale)}
@@ -161,6 +176,20 @@ function StoreOrderTotals({ order }: { order: StoreOrder }) {
           {formatStoreMoney(order.total_vnd, locale)}
         </PaymentRow>
       </Box>
+      {order.coins_used !== "0" && (
+        <Stack component="dl" m={0} gap="xs">
+          {order.status === "cancelled" ? (
+            <PaymentRow label={c.coinsReturned}>{formatXu(order.coins_used, locale)}</PaymentRow>
+          ) : (
+            <PaymentRow label={c.coinsUsed}>−{formatXu(order.coins_used, locale)}</PaymentRow>
+          )}
+          {amountDue !== null && (
+            <PaymentRow label={c.amountDue} emphasis>
+              {formatStoreMoney(amountDue, locale)}
+            </PaymentRow>
+          )}
+        </Stack>
+      )}
     </>
   );
 }

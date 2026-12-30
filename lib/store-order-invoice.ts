@@ -127,7 +127,7 @@ const copy = {
     qrTitle: "Quét mã để thanh toán",
     qrAlt: "Mã QR chuyển khoản",
     transferContent: "Nội dung chuyển khoản",
-    paymentMethods: { bank_transfer: "Chuyển khoản", cash: "Tiền mặt" },
+    paymentMethods: { bank_transfer: "Chuyển khoản", cash: "Tiền mặt", coins: "Xu" },
     paymentStatuses: {
       not_required: "Không cần thanh toán",
       unconfirmed: "Chưa thanh toán",
@@ -159,7 +159,7 @@ const copy = {
     qrTitle: "Scan to pay",
     qrAlt: "Bank transfer QR code",
     transferContent: "Transfer content",
-    paymentMethods: { bank_transfer: "Bank transfer", cash: "Cash" },
+    paymentMethods: { bank_transfer: "Bank transfer", cash: "Cash", coins: "Xu" },
     paymentStatuses: {
       not_required: "No payment required",
       unconfirmed: "Not paid yet",

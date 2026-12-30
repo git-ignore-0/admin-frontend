@@ -454,3 +454,27 @@ describe("giving a guest an account", () => {
     },
   );
 });
+
+describe("the buyer's coins", () => {
+  const member = { buyerType: "user", userId, useCoins: true } as const;
+  const sent = (overrides: Partial<StoreOrderDraft>) =>
+    validateStoreOrderDraft(draft({ ...member, ...overrides }), "vi", now).input;
+
+  it("are used only when the Admin ticks them for a system user, whatever the status", () => {
+    expect(blankStoreOrderDraft(now).useCoins).toBe(false);
+    expect(sent({})).toMatchObject({ use_coins: true });
+    expect(
+      sent({ status: "delivered", placedAt: { date: "31/12/2026", time: "09:00" } }),
+    ).toMatchObject({ use_coins: true });
+    expect(sent({ useCoins: false })).not.toHaveProperty("use_coins");
+    expect(sent({ buyerType: "guest", userId: null })).not.toHaveProperty("use_coins");
+  });
+
+  it("belong to one buyer, so another buyer starts without them", () => {
+    const ticked = draft(member);
+    expect(changeStoreOrderBuyer(ticked, { userId: null }).useCoins).toBe(false);
+    expect(changeStoreOrderBuyer(ticked, { buyerType: "guest" }).useCoins).toBe(false);
+    expect(giveStoreOrderAccount(ticked, userId).useCoins).toBe(false);
+    expect(changeStoreOrderStatus(ticked, "delivered").useCoins).toBe(true);
+  });
+});

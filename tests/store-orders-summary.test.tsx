@@ -11,7 +11,11 @@ import { useAdministrativeUnitNames } from "@/lib/use-administrative-unit-names"
 import { storeShippingDiscountReason } from "@/lib/store-orders-copy";
 import type { StoreOrder } from "@/lib/types";
 import { formatStoreMoney } from "@/lib/store-orders";
-import { discountedOrderFields, storeOrderFixture } from "@/tests/store-orders-fixture";
+import {
+  coinOrderFields,
+  discountedOrderFields,
+  storeOrderFixture,
+} from "@/tests/store-orders-fixture";
 
 vi.mock("@/lib/use-administrative-unit-names", () => ({
   useAdministrativeUnitNames: vi.fn(() => ({ provinceName: null, wardName: null })),
@@ -214,7 +218,7 @@ describe("Store voucher snapshot totals", () => {
     expect(field("Tiền hàng").getByText(/90.000/)).toBeVisible();
     expect(field("Điểm CSA").getByText(/−60.000/)).toBeVisible();
     expect(field("Phí giao hàng").getByText(/15.000/)).toBeVisible();
-    expect(field("Tổng phải trả").getByText(/45.000/)).toBeVisible();
+    expect(field("Tổng cộng").getByText(/45.000/)).toBeVisible();
     expect(screen.queryByText("Mã voucher")).not.toBeInTheDocument();
     expect(screen.queryByText("Giảm giá voucher")).not.toBeInTheDocument();
   });
@@ -232,12 +236,12 @@ describe("Store voucher snapshot totals", () => {
       "en",
     );
 
-    expect(field("Amount due").getByText(/₫0/)).toBeVisible();
+    expect(field("Total").getByText(/₫0/)).toBeVisible();
   });
 
   it("shows the ordered total before the prepared total when they differ", () => {
     renderTotals({ ...storeOrderFixture(), total_vnd: "85000", ordered_total_vnd: "105000" });
-    expect(field("Tổng phải trả").getByText(/105.000.*→.*85.000/)).toBeVisible();
+    expect(field("Tổng cộng").getByText(/105.000.*→.*85.000/)).toBeVisible();
   });
 });
 
@@ -406,9 +410,7 @@ it.each([
     </AdminI18nProvider>,
   );
   expect(screen.getByRole("link", { name: "Đợt CSA" })).toHaveAttribute("title", label);
-  expect(
-    within(screen.getByText("Tổng phải trả").parentElement!).getByText(/105.000/),
-  ).toBeVisible();
+  expect(within(screen.getByText("Tổng cộng").parentElement!).getByText(/105.000/)).toBeVisible();
 });
 
 describe("Store order summary discount", () => {
@@ -493,4 +495,78 @@ it.each([
 it("shows no order note block when the buyer left none", () => {
   renderSummary("en");
   expect(screen.queryByText("Order note")).not.toBeInTheDocument();
+});
+
+describe("Orders paid with coins", () => {
+  function show(overrides: Partial<StoreOrder>, locale: "vi" | "en" = "vi") {
+    render(
+      <AdminI18nProvider initialLocale={locale}>
+        <StoreOrderSummary order={storeOrderFixture({ ...coinOrderFields, ...overrides })} />
+      </AdminI18nProvider>,
+    );
+  }
+
+  it("shows the coins used and what is still to collect", () => {
+    show({});
+    expect(field("Tổng cộng").getByText(/105.000/)).toBeVisible();
+    expect(field("Đã dùng xu").getByText("−25.000 xu")).toBeVisible();
+    expect(field("Còn phải thu").getByText(/80.000/)).toBeVisible();
+  });
+
+  it("has nothing left to collect once paid", () => {
+    show({ status: "completed", payment_status: "received", payment_method: "cash" });
+    expect(field("Đã dùng xu").getByText("−25.000 xu")).toBeVisible();
+    expect(screen.queryByText("Còn phải thu")).not.toBeInTheDocument();
+  });
+
+  it("says a cancelled order gave the coins back", () => {
+    show({ status: "cancelled" });
+    expect(field("Xu trả lại khách").getByText("25.000 xu")).toBeVisible();
+    expect(screen.queryByText("Đã dùng xu")).not.toBeInTheDocument();
+    expect(screen.queryByText("Còn phải thu")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Đã hoàn xu", { status: "cancelled", payment_method: "coins" }],
+    ["Đã hoàn tiền", { status: "cancelled", payment_method: "cash" }],
+    ["Đã hoàn xu", { status: "returned", payment_method: "cash", refund_coins: "90000" }],
+    ["Đã hoàn tiền", { status: "returned", payment_method: "cash", refund_coins: "0" }],
+  ] as const)("says %s for %o", (label, { status, payment_method, ...rest }) => {
+    show({
+      status,
+      payment_method,
+      payment_status: "refunded",
+      return_request:
+        "refund_coins" in rest
+          ? {
+              status: "approved",
+              reason: "Dập",
+              rejection_reason: null,
+              created_at: "2026-10-31T10:00:00Z",
+              decided_at: "2026-10-31T11:00:00Z",
+              refund_vnd: "90000",
+              refund_coins: rest.refund_coins,
+              lines: [],
+              images: [],
+            }
+          : null,
+    });
+    expect(field("Trạng thái thanh toán").getByText(label)).toBeVisible();
+  });
+
+  it("names coins as the payment method", () => {
+    show({
+      coins_used: "105000",
+      amount_due_vnd: "0",
+      payment_status: "received",
+      payment_method: "coins",
+    });
+    expect(field("Phương thức thanh toán").getByText("Xu")).toBeVisible();
+  });
+
+  it("says nothing about coins on other orders", () => {
+    show({ coins_used: "0", amount_due_vnd: "105000" });
+    expect(screen.queryByText("Đã dùng xu")).not.toBeInTheDocument();
+    expect(screen.queryByText("Còn phải thu")).not.toBeInTheDocument();
+  });
 });

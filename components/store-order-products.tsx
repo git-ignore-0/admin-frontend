@@ -90,10 +90,16 @@ type StoreOrderProductsProps = {
       >,
     ) => void;
     onRemove: (key: string) => void;
-    /** Stock came in from a line's "+": read the Farms and the preview again; `false` when
-     * the Farms could not be read. */
+    /** Stock came in from a line's "+": read the order, the Farms and the preview again;
+     * `false` when the Farms of the Products added could not be read. */
     onStockReceived: () => Promise<boolean>;
-    /** Totals, messages and the save button, under the lines. */
+    /** The save button, beside "Add product". */
+    save?: ReactNode;
+    /** What to do before going on, above the lines. */
+    saveNote?: string;
+    /** A problem no line shows, near the save button. */
+    error?: string;
+    /** The edited order's totals, under the lines. */
     footer?: ReactNode;
   };
   /** While the order is being prepared: the actual quantity and Farm of each line. */
@@ -157,6 +163,7 @@ function SupplyingFarmSelect({
   labelId,
   labelledBy,
   disabled,
+  action,
   onChange,
 }: {
   selection: FarmSelection;
@@ -164,6 +171,8 @@ function SupplyingFarmSelect({
   labelId: string;
   labelledBy: string;
   disabled: boolean;
+  /** Beside the field, level with its input, such as receiving more stock. */
+  action?: ReactNode;
   onChange: (farmId: string) => void;
 }) {
   const { locale } = useAdminI18n();
@@ -193,6 +202,7 @@ function SupplyingFarmSelect({
       label={c.supplyingFarm}
       labelProps={{ id: labelId }}
       inputWrapperOrder={["label", "input", "description", "error"]}
+      inputContainer={inputWithAction(action)}
       aria-labelledby={labelledBy}
       placeholder={
         selection.error === "farmUnavailable" ? c.farmUnavailableOption : c.chooseFarmPlaceholder
@@ -459,21 +469,29 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
             {c.productsTitle}
           </Title>
           {edit && (
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              leftSection={<IconPlus size={16} aria-hidden />}
-              disabled={edit.disabled || edit.rows.length >= MAX_ORDER_LINES}
-              onClick={edit.onAdd}
-            >
-              {createCopy.addProduct}
-            </Button>
+            <Group gap="xs">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                leftSection={<IconPlus size={16} aria-hidden />}
+                disabled={edit.disabled || edit.rows.length >= MAX_ORDER_LINES}
+                onClick={edit.onAdd}
+              >
+                {createCopy.addProduct}
+              </Button>
+              {edit.save}
+            </Group>
           )}
         </Group>
-        {edit && (
+        {edit?.saveNote && (
           <Text size="sm" c="dimmed">
-            {c.editLinesHint}
+            {edit.saveNote}
+          </Text>
+        )}
+        {edit?.error && (
+          <Text size="sm" c="danger" role="alert">
+            {edit.error}
           </Text>
         )}
         {order ? (
@@ -546,7 +564,8 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                     error={editError === "outOfRange" ? editError : undefined}
                     min={storeLineEditMinimum(row)}
                     disabled={edit.disabled}
-                    action={picksFarm ? undefined : receipt}
+                    // After the Farm, as when recording an order; here when no Farm shows.
+                    action={picksFarm || (prepare && selection) ? undefined : receipt}
                     onChange={(change) => edit.onEdit(key, change)}
                   />
                 );
@@ -583,6 +602,7 @@ export function StoreOrderProducts({ order, prepare, edit }: StoreOrderProductsP
                     labelId={farmLabelId}
                     labelledBy={`${farmLabelId} ${productLabelId} ${skuLabelId}`}
                     disabled={prepare.disabled}
+                    action={receipt}
                     onChange={(farmId) => prepare.onChange(key, { farmId })}
                   />
                 );

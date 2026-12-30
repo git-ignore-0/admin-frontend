@@ -16,6 +16,7 @@ import type {
   AdminUserAccountAction,
   AdminUserDetail,
   AdminUserListItem,
+  CoinTransaction,
   InvitedAdminUser,
   UserInternalTexts,
   UserShippingAddress,
@@ -82,6 +83,23 @@ export function requireInvitedUserRecord(invitee: InvitedAdminUser) {
     !adminUserStatuses.some((status) => status === invitee.status) ||
     (invitee.email !== null && typeof invitee.email !== "string") ||
     typeof invitee.referred_at !== "string"
+  ) {
+    throw invalidApiResponse();
+  }
+}
+
+export function requireCoinTransaction(item: CoinTransaction) {
+  requireResponseEntity(item);
+  if (
+    typeof item.kind !== "string" ||
+    !Number.isSafeInteger(item.amount) ||
+    item.amount === 0 ||
+    typeof item.by_shop !== "boolean" ||
+    !isApiObject(item.order) ||
+    (item.order.id !== null && typeof item.order.id !== "string") ||
+    typeof item.order.reference_code !== "string" ||
+    (item.actor !== null && (!isApiObject(item.actor) || typeof item.actor.name !== "string")) ||
+    typeof item.created_at !== "string"
   ) {
     throw invalidApiResponse();
   }

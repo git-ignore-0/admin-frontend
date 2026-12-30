@@ -23,10 +23,10 @@ const auditedRoutes = readFileSync(
 describe("backend API target", () => {
   const origin = "http://127.0.0.1:8000";
 
-  it("covers the 129 canonical route shapes and 187 audited method–route pairs", () => {
-    expect(auditedRoutes).toHaveLength(129);
-    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(129);
-    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(187);
+  it("covers the 131 canonical route shapes and 189 audited method–route pairs", () => {
+    expect(auditedRoutes).toHaveLength(131);
+    expect(new Set(auditedRoutes.map(({ shape }) => shape)).size).toBe(131);
+    expect(auditedRoutes.flatMap(({ allowed }) => allowed)).toHaveLength(189);
     for (const { allowed } of auditedRoutes) {
       expect(allowed.every((method) => methods.includes(method))).toBe(true);
       expect(new Set(allowed).size).toBe(allowed.length);
@@ -110,6 +110,7 @@ describe("backend API target", () => {
       { suffix: [uuid], allowed: ["GET"] },
       { suffix: [uuid, "points"], allowed: ["GET", "POST"] },
       { suffix: [uuid, "invited-users"], allowed: ["GET"] },
+      { suffix: [uuid, "coins"], allowed: ["GET"] },
       { suffix: [uuid, "shipping-address"], allowed: ["PUT"] },
       { suffix: [uuid, "suspend"], allowed: ["POST"] },
       { suffix: [uuid, "reactivate"], allowed: ["POST"] },
