@@ -3,20 +3,29 @@
 @layer legacy {
   * {
     box-sizing: border-box;
+    scrollbar-width: thin;
   }
 
   html {
     background: var(--background);
-    scrollbar-gutter: stable;
+    scrollbar-color: color-mix(in srgb, var(--text-muted) 70%, transparent) transparent;
   }
 
+  /* Every page shows the scrollbar, so nothing moves between a short page and a long one. Set on
+     `body`, not on `html`: Mantine's scroll lock hides the overflow of `body`. */
   body {
     margin: 0;
+    overflow-y: scroll;
     color: var(--text);
     background: var(--background);
     font-family: var(--mantine-font-family);
     font-size: var(--mantine-font-size-md);
     line-height: var(--mantine-line-height);
+  }
+
+  /* When one dialog replaces another, the lock also adds its own margin as padding. */
+  body[data-scroll-locked] {
+    padding-right: 0 !important;
   }
 
   button,
@@ -1135,7 +1144,6 @@
   /* Keep the document on one named page type, including the space after the portal. */
   html:has(> body > .store-order-invoice-portal) {
     page: store-order-invoice;
-    scrollbar-gutter: auto;
   }
 
   /* Outrank the body[data-scroll-locked] rule Mantine injects when the dialog opens. */

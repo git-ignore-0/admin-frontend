@@ -1,8 +1,6 @@
 .strip {
   overflow-x: auto;
   padding: 3px 3px 7px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
 }
 
 .tile {
