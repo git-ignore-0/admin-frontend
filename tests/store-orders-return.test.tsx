@@ -112,7 +112,6 @@ function corePreview(body: string, changes: Partial<StoreReturnPreview> = {}): S
   return {
     refund_vnd: String(lines.reduce((total, line) => total + Number(line.refund_vnd), 0)),
     refund_method: "coins",
-    referral_points: 0,
     lines,
     ...changes,
   };

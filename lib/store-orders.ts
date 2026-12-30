@@ -741,7 +741,6 @@ export async function previewStoreReturn(
     !isApiObject(data) ||
     !isVnd(data.refund_vnd) ||
     (data.refund_method !== "coins" && data.refund_method !== "manual") ||
-    !count(data.referral_points) ||
     !Array.isArray(data.lines) ||
     data.lines.length !== lines.length ||
     !lines.every(({ line_id, quantity }) =>

@@ -260,11 +260,6 @@ export function StoreOrderReturnFields({
           <RecordDetailField label={refundLabel(refund, c)}>
             {refundAmount(refund, locale)}
           </RecordDetailField>
-          {preview && preview.referral_points > 0 && (
-            <RecordDetailField label={c.returnReferral}>
-              {preview.referral_points}
-            </RecordDetailField>
-          )}
         </RecordDetailFields>
       )}
     </Stack>

@@ -1036,7 +1036,6 @@ export type StoreReturnRequest = {
 export type StoreReturnPreview = {
   refund_vnd: string;
   refund_method: "coins" | "manual";
-  referral_points: number;
   lines: Array<
     StoreReturnLine & {
       refund_vnd: string;
