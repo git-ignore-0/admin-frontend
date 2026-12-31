@@ -1,6 +1,6 @@
 import { Table } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, expect, it } from "vitest";
 
 import { SortableTh } from "@/components/sortable-th";
@@ -9,10 +9,14 @@ import type { ListSort } from "@/lib/types";
 afterEach(cleanup);
 
 /** Like the lists: loading swaps in another table, which remounts every heading. */
-function Harness({ cached = false }) {
+function Harness({ cached = false, onCommit = () => {} }) {
   const focusRef = useRef<string | null>(null);
   const [sort, setSort] = useState<ListSort>("total_desc");
   const [loading, setLoading] = useState(false);
+  // Runs once the headings are in the page, before the browser paints or handles a key.
+  useLayoutEffect(() => {
+    onCommit();
+  });
   return (
     <>
       <input aria-label="other" />
@@ -60,6 +64,14 @@ it("gives focus back to the clicked heading once its rows have loaded", () => {
   expect(document.body).toHaveFocus();
   press("loaded");
   expect(heading()).toHaveFocus();
+});
+
+it("never shows the rows before focus is back on the clicked heading", () => {
+  const focused: (Element | null)[] = [];
+  render(<Harness onCommit={() => focused.push(document.activeElement)} />);
+  sortByTotal();
+  press("loaded");
+  expect(focused.at(-1)).toBe(heading());
 });
 
 it("leaves focus where the user moved it while loading", () => {

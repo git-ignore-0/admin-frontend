@@ -2,7 +2,7 @@
 
 import { Group, Table, UnstyledButton, type TableThProps } from "@mantine/core";
 import { IconChevronDown, IconChevronUp, IconSelector } from "@tabler/icons-react";
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { useLayoutEffect, useRef, type MutableRefObject } from "react";
 
 import type { ListSort, SortDirection } from "@/lib/types";
 
@@ -27,8 +27,10 @@ export function SortableTh<C extends string>({
   focusRef: MutableRefObject<string | null>;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  // Loading replaces the table, so the clicked button is gone by the time its rows arrive.
-  useEffect(() => {
+  // Loading replaces the table, so the clicked button is gone by the time its rows arrive. A plain
+  // effect may run after the new button is already on screen: a key pressed by then goes nowhere,
+  // and a click is forgotten.
+  useLayoutEffect(() => {
     if (disabled || focusRef.current !== column) return;
     focusRef.current = null;
     if (document.activeElement === document.body) button.current?.focus({ preventScroll: true });
